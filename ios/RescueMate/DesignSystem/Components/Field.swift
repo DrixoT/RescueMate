@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Smoked-glass text field with label above in `footnote` and error below in `amber` with an icon.
 /// Never uses placeholder text as a substitute for a visible label (DESIGN.md §6, §8, §9).
-struct Field: View {
+struct Field<TrailingAccessory: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
     @FocusState private var isFocused: Bool
@@ -20,6 +20,41 @@ struct Field: View {
     var textContentType: UITextContentType? = nil
     var submitLabel: SubmitLabel = .done
     var onSubmit: (() -> Void)? = nil
+    private let hasTrailingAccessory: Bool
+    private let trailingAccessory: TrailingAccessory
+
+    init(
+        label: String,
+        text: Binding<String>,
+        placeholder: String = "",
+        helperText: String? = nil,
+        error: String? = nil,
+        systemImage: String? = nil,
+        isSecure: Bool = false,
+        isLoading: Bool = false,
+        isDisabled: Bool = false,
+        keyboardType: UIKeyboardType = .default,
+        textContentType: UITextContentType? = nil,
+        submitLabel: SubmitLabel = .done,
+        onSubmit: (() -> Void)? = nil,
+        @ViewBuilder trailingAccessory: () -> TrailingAccessory
+    ) {
+        self.label = label
+        self._text = text
+        self.placeholder = placeholder
+        self.helperText = helperText
+        self.error = error
+        self.systemImage = systemImage
+        self.isSecure = isSecure
+        self.isLoading = isLoading
+        self.isDisabled = isDisabled
+        self.keyboardType = keyboardType
+        self.textContentType = textContentType
+        self.submitLabel = submitLabel
+        self.onSubmit = onSubmit
+        self.hasTrailingAccessory = true
+        self.trailingAccessory = trailingAccessory()
+    }
 
     private var hasError: Bool {
         if let error {
@@ -83,9 +118,18 @@ struct Field: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel("Clear \(label)")
                 }
+
+                if hasTrailingAccessory {
+                    trailingAccessory
+                }
             }
             .padding(.leading, Spacing.l)
-            .padding(.trailing, (!text.isEmpty && isFocused && !isDisabled && !isLoading) ? Spacing.xs : Spacing.l)
+            .padding(
+                .trailing,
+                (hasTrailingAccessory || (!text.isEmpty && isFocused && !isDisabled && !isLoading))
+                    ? Spacing.xs
+                    : Spacing.l
+            )
             .frame(minHeight: Metrics.fieldHeight)
             .smokedGlass(
                 cornerRadius: Radius.control,
@@ -130,6 +174,40 @@ struct Field: View {
             TextField(label, text: $text, prompt: promptText)
                 .accessibilityLabel(label)
         }
+    }
+}
+
+extension Field where TrailingAccessory == EmptyView {
+    init(
+        label: String,
+        text: Binding<String>,
+        placeholder: String = "",
+        helperText: String? = nil,
+        error: String? = nil,
+        systemImage: String? = nil,
+        isSecure: Bool = false,
+        isLoading: Bool = false,
+        isDisabled: Bool = false,
+        keyboardType: UIKeyboardType = .default,
+        textContentType: UITextContentType? = nil,
+        submitLabel: SubmitLabel = .done,
+        onSubmit: (() -> Void)? = nil
+    ) {
+        self.label = label
+        self._text = text
+        self.placeholder = placeholder
+        self.helperText = helperText
+        self.error = error
+        self.systemImage = systemImage
+        self.isSecure = isSecure
+        self.isLoading = isLoading
+        self.isDisabled = isDisabled
+        self.keyboardType = keyboardType
+        self.textContentType = textContentType
+        self.submitLabel = submitLabel
+        self.onSubmit = onSubmit
+        self.hasTrailingAccessory = false
+        self.trailingAccessory = EmptyView()
     }
 }
 

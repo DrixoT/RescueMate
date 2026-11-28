@@ -6,6 +6,7 @@ import SwiftUI
 struct SOSCore: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     let diameter: CGFloat
     let isPaused: Bool
@@ -47,43 +48,39 @@ struct SOSCore: View {
 
     private var activePrompt: String {
         if isLoading { return "Starting alert" }
-        if isPaused { return "Protection paused" }
         if isHolding { return "Keep holding" }
         return prompt
     }
 
     private var promptColor: Color {
-        if isPaused || isDisabled { return Color.rm.textTertiary }
         if isHolding { return Color.rm.ember }
+        if isPaused || isDisabled { return Color.rm.textTertiary }
         return Color.rm.textSecondary
     }
 
+    private var shieldSize: CGFloat {
+        dynamicTypeSize.isAccessibilitySize ? Metrics.sosShieldSize * 0.72 : Metrics.sosShieldSize
+    }
+
     var body: some View {
-        VStack(spacing: Spacing.l) {
-            ZStack {
-                SOSRingVisual(
-                    diameter: diameter,
-                    progress: visualProgress,
-                    isHolding: isHolding,
-                    isPaused: isPaused,
-                    highContrast: contrast == .increased
-                )
+        ZStack {
+            SOSRingVisual(
+                diameter: diameter,
+                progress: visualProgress,
+                isHolding: isHolding,
+                isPaused: isPaused,
+                highContrast: contrast == .increased
+            )
 
-                centerGlyph
-            }
-            .frame(width: diameter, height: diameter)
-            .scaleEffect(isHolding && !reduceMotion ? Motion.pressScale : 1.0)
-            .animation(Motion.resolved(Motion.press, reduceMotion: reduceMotion), value: isHolding)
-            .contentShape(Circle())
-            .gesture(holdGesture)
-            .opacity(isDisabled ? Metrics.disabledOpacity : 1.0)
-
-            TelemetryLabel(activePrompt, color: promptColor)
-                .padding(.horizontal, Spacing.m)
-                .padding(.vertical, Spacing.xs)
-                .eclipseScrim(.radial)
-                .animation(Motion.resolved(Motion.press, reduceMotion: reduceMotion), value: activePrompt)
+            centerContent
+                .padding(.horizontal, Spacing.xxl)
         }
+        .frame(width: diameter, height: diameter)
+        .scaleEffect(isHolding && !reduceMotion ? Motion.pressScale : 1.0)
+        .animation(Motion.resolved(Motion.press, reduceMotion: reduceMotion), value: isHolding)
+        .contentShape(Circle())
+        .highPriorityGesture(holdGesture)
+        .opacity(isDisabled ? Metrics.disabledOpacity : 1.0)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("SOS. Double-tap and hold to alert your circle")
         .accessibilityValue(accessibilityValueText)
@@ -98,29 +95,35 @@ struct SOSCore: View {
         }
     }
 
-    private var centerGlyph: some View {
-        ZStack {
+    private var centerContent: some View {
+        VStack(spacing: Spacing.m) {
             if isLoading {
                 ProgressView()
                     .tint(Color.rm.textPrimary)
                     .controlSize(.large)
             } else {
                 Image(systemName: isPaused ? "shield.slash" : "checkmark.shield")
-                    .font(.system(size: Metrics.sosShieldSize, weight: .light))
+                    .font(.system(size: shieldSize, weight: .light))
                     .foregroundStyle(glyphColor)
                     .symbolRenderingMode(.hierarchical)
-                    .scaleEffect(isHolding && !reduceMotion ? Motion.pressScale : 1.0)
-                    .animation(Motion.resolved(Motion.press, reduceMotion: reduceMotion), value: isHolding)
+                    .contentTransition(.symbolEffect(.replace))
             }
+
+            Text(activePrompt)
+                .textStyle(.telemetry)
+                .foregroundStyle(promptColor)
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .minimumScaleFactor(0.7)
+                .animation(Motion.resolved(Motion.press, reduceMotion: reduceMotion), value: activePrompt)
         }
         .accessibilityHidden(true)
     }
 
     private var glyphColor: Color {
-        if isPaused || isDisabled {
-            return Color.rm.textTertiary
-        }
-        return isHolding ? Color.rm.ember : Color.rm.textPrimary
+        if isHolding { return Color.rm.ember }
+        if isPaused || isDisabled { return Color.rm.textTertiary }
+        return Color.rm.textPrimary
     }
 
     private var accessibilityValueText: String {
@@ -192,10 +195,11 @@ struct SOSCore: View {
         Haptics.shared.sosTriggered()
         onTrigger()
 
+        // Reset the local ring without dropping Eclipse charging back to 0 so the orb morphs
+        // continuously into the countdown without a flash.
         withAnimation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion)) {
             visualProgress = 0
         }
-        reportProgress(0)
     }
 
     private func cancelHold(animateReset: Bool) {
