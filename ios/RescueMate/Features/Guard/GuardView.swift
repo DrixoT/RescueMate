@@ -53,46 +53,12 @@ struct GuardView: View {
     }
 
     var body: some View {
-        GeometryReader { screen in
-            let globalOriginY = screen.frame(in: .global).minY
-            let fullSize = CGSize(
-                width: screen.size.width,
-                height: screen.size.height + globalOriginY
-            )
-            let orbCenterGlobal = EclipseGeometry.guardOrbCenter(in: fullSize)
-            let orbCenter = CGPoint(
-                x: orbCenterGlobal.x,
-                y: orbCenterGlobal.y - globalOriginY
-            )
-            let orbDiameter = EclipseGeometry.guardOrbDiameter(in: fullSize)
-            let topSafe = screen.safeAreaInsets.top
-            let bottomSafe = screen.safeAreaInsets.bottom
-
-            ZStack(alignment: .top) {
-                if needsScrollLayout {
-                    scrollingLayout(
-                        orbCenter: orbCenter,
-                        orbDiameter: orbDiameter,
-                        topSafe: topSafe,
-                        bottomSafe: bottomSafe
-                    )
-                } else {
-                    fittedLayout(
-                        orbCenter: orbCenter,
-                        orbDiameter: orbDiameter,
-                        topSafe: topSafe,
-                        bottomSafe: bottomSafe
-                    )
-                }
-
-                topBar(topSafe: topSafe)
-                    .opacity(hasArrived || reduceMotion ? 1 : 0)
-                    .offset(y: hasArrived || reduceMotion ? 0 : -Motion.staggerRise * 0.5)
-            }
-            .frame(width: screen.size.width, height: screen.size.height)
+        // The outer reader keeps the real safe-area insets (status bar, tab bar); the inner one fills
+        // the whole screen so the SOS control can sit exactly on the Eclipse orb.
+        GeometryReader { safe in
+            let insets = safe.safeAreaInsets
+            fullScreen(topSafe: insets.top, bottomSafe: insets.bottom)
         }
-        .ignoresSafeArea()
-        .toolbar(.hidden, for: .navigationBar)
         .eclipse(eclipseState, isActive: isGuardVisible)
         .onAppear {
             seedHeartRateIfNeeded()
@@ -135,6 +101,46 @@ struct GuardView: View {
         }
     }
 
+    private func fullScreen(topSafe: CGFloat, bottomSafe: CGFloat) -> some View {
+        GeometryReader { screen in
+            let globalOriginY = screen.frame(in: .global).minY
+            let fullSize = CGSize(
+                width: screen.size.width,
+                height: screen.size.height + globalOriginY
+            )
+            let orbCenterGlobal = EclipseGeometry.guardOrbCenter(in: fullSize)
+            let orbCenter = CGPoint(
+                x: orbCenterGlobal.x,
+                y: orbCenterGlobal.y - globalOriginY
+            )
+            let orbDiameter = EclipseGeometry.guardOrbDiameter(in: fullSize)
+
+            ZStack(alignment: .top) {
+                if needsScrollLayout {
+                    scrollingLayout(
+                        orbCenter: orbCenter,
+                        orbDiameter: orbDiameter,
+                        topSafe: topSafe,
+                        bottomSafe: bottomSafe
+                    )
+                } else {
+                    fittedLayout(
+                        orbCenter: orbCenter,
+                        orbDiameter: orbDiameter,
+                        topSafe: topSafe,
+                        bottomSafe: bottomSafe
+                    )
+                }
+
+                topBar(topSafe: topSafe)
+                    .opacity(hasArrived || reduceMotion ? 1 : 0)
+                    .offset(y: hasArrived || reduceMotion ? 0 : -Motion.staggerRise * 0.5)
+            }
+            .frame(width: screen.size.width, height: screen.size.height)
+        }
+        .ignoresSafeArea()
+    }
+
     // MARK: - Top Bar
 
     private func topBar(topSafe: CGFloat) -> some View {
@@ -142,6 +148,7 @@ struct GuardView: View {
             Wordmark()
             Spacer(minLength: Spacing.s)
             statusControl
+                .layoutPriority(1)
         }
         .padding(.horizontal, Spacing.gutter)
         .padding(.top, topSafe + Spacing.s)

@@ -38,12 +38,13 @@ between states instead of cutting. It is never a picture of something; it is the
 | `paused` | Home, protection off | Same orb | Corona at 30%, no breathing, no pink label |
 | `charging` | SOS being held | Same orb | Energy and interior plasma follow hold progress 0→1 |
 | `countdown` | Phase 1 | Orb grows to 86% of width | One shockwave pulse per second; interior plasma at 60% |
-| `alerting` | Phase 2 | Orb fills, rim turns white-hot | Steady high energy, no pulses |
+| `alerting` | Phase 2 | A white-hot cap cropped by the top edge; content starts below its rim | Steady high energy, no pulses |
 | `voice` | Assist | Orb, diameter 44% of width | Corona and plasma follow the audio level |
-| `ambient` | Every other screen | Low arc under the bottom edge, 45% brightness | Barely moving; content owns the screen |
+| `ambient` | Every other screen | Low arc just under the bottom edge, 45% brightness; only its haze shows | Barely moving; content owns the screen, and the tab bar's glass is never flooded |
 
 Rules:
-- There is exactly one Eclipse. Screens set its state; they do not draw their own glows, orbs or gradients.
+- There is exactly one Eclipse. Screens claim it while they are on screen (the most recent claim wins and
+  hands back when it leaves); they do not draw their own glows, orbs or gradients.
 - The orb on Home **is** the SOS control. No second panic button anywhere.
 - With Reduce Motion on, the shader renders a still frame per state and cross-fades between states; no
   shockwaves, no star parallax, no breathing.
@@ -88,18 +89,19 @@ Three faces, three jobs, the same split the website uses.
 
 | Role | Face | Use |
 |---|---|---|
-| Brand / numerals | **Orbitron** (bundled, SIL OFL), weights 600–800 | The wordmark, the countdown, heart-rate and other hero numbers. Never sentences. |
-| Interface | **SF Pro** (system), expanded width for screen titles | Everything a person reads: titles, body, buttons, forms |
+| Brand | **Orbitron** (bundled, SIL OFL), weights 700–800 | The wordmark and the countdown. Nothing else. |
+| Interface | **SF Pro** (system), expanded width for screen titles and hero numbers | Everything a person reads: titles, body, buttons, forms, and vital values (heart rate, blood type, accuracy) |
 | Telemetry | **SF Mono** (system), uppercase, tracked | Status words and eyebrows: `PROTECTED`, `// LIVE LOCATION`, `SENSOR 72 BPM` |
 
 The website sets body copy in Rajdhani. The app does not: medical details and emergency instructions must be
-as legible as the system allows and must scale with Dynamic Type.
+as legible as the system allows and must scale with Dynamic Type. For the same reason vital values are not
+set in Orbitron: its 7, 1 and O misread at a glance.
 
 | Style | Spec | Scales with |
 |---|---|---|
 | `wordmark` | Orbitron 700, 17 pt, tracking +3 | fixed |
 | `countdown` | Orbitron 800, 112 pt, monospaced digits | fixed (already the largest thing on screen) |
-| `heroNumber` | Orbitron 700, 44 pt, monospaced digits | `.largeTitle` |
+| `heroNumber` | SF Pro Expanded bold, 44 pt, monospaced digits | `.largeTitle` |
 | `screenTitle` | SF Pro Expanded semibold, 28 pt, tracking −0.4 | `.title` |
 | `sectionTitle` | SF Pro semibold, 20 pt | `.title3` |
 | `headline` | SF Pro semibold, 17 pt | `.headline` |
@@ -251,7 +253,7 @@ flow covers the tab bar entirely; nothing else is reachable until it resolves.
 
 - A second glowing object, orb or panic button.
 - Fake or placeholder data in a live screen ("SEARCHING..." that never resolves, sample heart rates).
-- Orbitron for anything a person has to read as a sentence.
+- Orbitron for anything a person has to read as a sentence, or for a vital value.
 - Pink used as decoration; purple, blue or rainbow gradients; neon outlines on content cards.
 - Drop shadows, glass on glass, cards inside cards.
 - Emoji, exclamation marks, jargon, all-caps SF Pro.

@@ -8,7 +8,7 @@ enum RMTextStyle: Sendable {
     case wordmark
     /// Orbitron 800, 112 pt, monospaced digits, fixed.
     case countdown
-    /// Orbitron 700, 44 pt, monospaced digits, scales with `.largeTitle`.
+    /// SF Pro Expanded bold, 44 pt, monospaced digits, scales with `.largeTitle`.
     case heroNumber
     /// SF Pro Expanded semibold, 28 pt, tracking −0.4, scales with `.title`.
     case screenTitle
@@ -131,13 +131,11 @@ struct RMTextStyleModifier: ViewModifier {
                 .monospacedDigit()
 
         case .heroNumber:
-            return Font.custom(
-                RMTextStyle.orbitronFamilyName,
-                size: style.baseSize,
-                relativeTo: .largeTitle
-            )
-            .weight(isBoldText ? .heavy : .bold)
-            .monospacedDigit()
+            // SF Pro, not Orbitron: a heart rate or blood type has to read at a glance, and
+            // Orbitron's 7, 1 and O do not.
+            return Font.system(size: effectiveSize, weight: isBoldText ? .heavy : .bold)
+                .width(.expanded)
+                .monospacedDigit()
 
         case .screenTitle:
             return Font.system(size: effectiveSize, weight: isBoldText ? .bold : .semibold)

@@ -183,6 +183,8 @@ nonisolated enum Metrics {
     static let sliderChevronsRestOpacity: Double = 0.48
     /// How far a radial scrim extends past its content, so it fades out instead of ending at the content's edge.
     static let scrimBleed: CGFloat = 28
+    /// The least the wordmark may shrink to stay on one line.
+    static let wordmarkMinimumScale: CGFloat = 0.8
     static let scrimEdgeHeight: CGFloat = 140
     static let incomingMapHeight: CGFloat = 240
 }
