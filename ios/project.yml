@@ -51,7 +51,6 @@ targets:
         NSBluetoothAlwaysUsageDescription: RescueMate connects to your heart-rate sensor to watch for an unusual heart rate.
         NSContactsUsageDescription: Choose people from your contacts to add to your circle. Only the people you pick are saved.
         NSFaceIDUsageDescription: Face ID keeps your medical details private on this iPhone.
-        NSHealthShareUsageDescription: RescueMate reads your heart rate from Health to notice when it is unusually high or low.
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.drixot.rescuemate.ios
@@ -66,8 +65,6 @@ targets:
         com.apple.developer.applesignin:
           - Default
         aps-environment: development
-        com.apple.developer.healthkit: true
-        com.apple.developer.healthkit.access: []
         com.apple.developer.usernotifications.time-sensitive: true
   RescueMateTests:
     type: bundle.unit-test
