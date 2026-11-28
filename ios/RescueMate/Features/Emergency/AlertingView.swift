@@ -88,40 +88,42 @@ struct AlertingView: View {
         let hasNobodyToAlert = model.emergency.state.hasNobodyToAlert
         let needsDirectFallback = model.emergency.state.canFallBackToDirectCall
 
-        return ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: Spacing.xl) {
-                headerSection(
-                    event: event,
-                    since: since,
-                    remote: remote,
-                    hasNobodyToAlert: hasNobodyToAlert,
-                    needsDirectFallback: needsDirectFallback
-                )
+        return GeometryReader { proxy in
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: Spacing.xl) {
+                    headerSection(
+                        event: event,
+                        since: since,
+                        remote: remote,
+                        hasNobodyToAlert: hasNobodyToAlert,
+                        needsDirectFallback: needsDirectFallback
+                    )
 
-                if needsDirectFallback {
-                    directFallbackCard(event: event, remote: remote)
-                        .transition(.opacity.combined(with: .move(edge: .top)))
-                }
+                    if needsDirectFallback {
+                        directFallbackCard(event: event, remote: remote)
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
 
-                if !hasNobodyToAlert {
-                    contactsSection(attempts: attempts)
-                    locationCard
+                    if !hasNobodyToAlert {
+                        contactsSection(attempts: attempts)
+                        locationCard(remote: remote)
+                    }
                 }
+                .padding(.horizontal, Spacing.gutter)
+                .padding(.top, EmergencyHelpers.alertingContentTop(in: proxy))
+                .padding(.bottom, Spacing.section)
+                .animation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion), value: needsDirectFallback)
             }
-            .padding(.horizontal, Spacing.gutter)
-            .padding(.top, Spacing.hero)
-            .padding(.bottom, Spacing.section)
-            .animation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion), value: needsDirectFallback)
-        }
-        .scrollContentBackground(.hidden)
-        .scrollBounceBehavior(.basedOnSize)
-        .background(alignment: .top) {
-            EclipseScrim(placement: .top)
-                .frame(height: Metrics.scrimEdgeHeight)
-                .ignoresSafeArea(edges: .top)
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            activeBottomBar(hasNobodyToAlert: hasNobodyToAlert)
+            .scrollContentBackground(.hidden)
+            .scrollBounceBehavior(.basedOnSize)
+            .background(alignment: .top) {
+                EclipseScrim(placement: .top)
+                    .frame(height: Metrics.scrimEdgeHeight)
+                    .ignoresSafeArea(edges: .top)
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                activeBottomBar(hasNobodyToAlert: hasNobodyToAlert)
+            }
         }
         .onAppear {
             syncReachedHaptics(attempts: attempts, announce: false)
@@ -286,7 +288,7 @@ struct AlertingView: View {
         )
 
         return VStack(alignment: .leading, spacing: Spacing.m) {
-            TelemetryLabel("Contacts", prefixed: true, color: Color.rm.textSecondary)
+            TelemetryLabel("Contacts", color: Color.rm.textSecondary)
 
             GlassCard(padding: Spacing.l) {
                 VStack(spacing: 0) {
@@ -328,37 +330,45 @@ struct AlertingView: View {
 
     // MARK: - Location Card
 
-    private var locationCard: some View {
+    /// Says the location is shared only once the backend has this emergency; until then it shows
+    /// what this iPhone knows and that it has not been sent.
+    private func locationCard(remote: RemoteStatus) -> some View {
         let coordinate = activeLocation
-        let hasLocation = coordinate != nil
+        let isShared = coordinate != nil && remote == .confirmed
+        let isRefused: Bool = if case .refused = remote { true } else { false }
+        let tone: StatusTone = coordinate == nil || isRefused ? .amber : (isShared ? .signal : .neutral)
 
         return GlassCard(padding: Spacing.l) {
             HStack(spacing: Spacing.m) {
                 ZStack {
                     Circle()
-                        .fill(hasLocation ? Color.rm.signalSoft : Color.rm.amberSoft)
-                    Image(systemName: hasLocation ? "location.fill" : "location.slash.fill")
+                        .fill(tone.softBackground)
+                    Image(systemName: coordinate == nil ? "location.slash.fill" : "location.fill")
                         .font(.callout.weight(.semibold))
-                        .foregroundStyle(hasLocation ? Color.rm.signal : Color.rm.amber)
+                        .foregroundStyle(tone.foreground)
                 }
                 .frame(width: Metrics.avatarSize, height: Metrics.avatarSize)
                 .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: Spacing.xs) {
-                    Text(hasLocation ? "Sharing your live location" : "Location unavailable")
-                        .textStyle(.headline)
-                        .foregroundStyle(Color.rm.textPrimary)
-                        .fixedSize(horizontal: false, vertical: true)
-
                     if let coordinate {
-                        let label = placeName ?? coordinate.formattedCoordinates
-                        Text("\(label), \(coordinate.formattedAccuracy.lowercased())")
+                        let place = "\(placeName ?? coordinate.formattedCoordinates), \(coordinate.formattedAccuracy.lowercased())"
+                        Text(isShared ? "Sharing your live location" : "Your location: \(place)")
+                            .textStyle(.headline)
+                            .foregroundStyle(Color.rm.textPrimary)
+                            .contentTransition(.numericText())
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(isShared ? place : (isRefused ? "Could not be sent" : "Not sent yet"))
                             .textStyle(.footnote)
-                            .foregroundStyle(Color.rm.textSecondary)
+                            .foregroundStyle(isRefused ? Color.rm.amber : Color.rm.textSecondary)
                             .contentTransition(.numericText())
                             .fixedSize(horizontal: false, vertical: true)
                     } else {
-                        Text("Your circle is being alerted without a map pin.")
+                        Text("Location unavailable")
+                            .textStyle(.headline)
+                            .foregroundStyle(Color.rm.textPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text("This iPhone has no location to send yet.")
                             .textStyle(.footnote)
                             .foregroundStyle(Color.rm.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -372,38 +382,27 @@ struct AlertingView: View {
     // MARK: - Bottom Action Bar
 
     private func activeBottomBar(hasNobodyToAlert: Bool) -> some View {
+        // Ending an alert tells the circle, so it is a slide, never a tap.
         VStack(spacing: Spacing.m) {
-            if hasNobodyToAlert {
-                PrimaryButton("Call \(model.emergencyNumber)", systemImage: "phone.fill") {
-                    Haptics.shared.selection()
-                    if let url = EmergencyHelpers.phoneURL(for: model.emergencyNumber) {
-                        openURL(url)
-                    }
-                }
+            SlideToCancel(
+                label: hasNobodyToAlert ? "Slide to end the alert" : "Slide to tell your circle you're safe",
+                accessibilityActionLabel: "I'm safe"
+            ) {
+                model.emergency.markSafe()
+            }
 
-                QuietButton("I'm safe") {
-                    Haptics.shared.cancelled()
-                    model.emergency.markSafe()
-                }
-            } else {
-                SecondaryButton("Call \(model.emergencyNumber)", systemImage: "phone.fill") {
-                    Haptics.shared.selection()
-                    if let url = EmergencyHelpers.phoneURL(for: model.emergencyNumber) {
-                        openURL(url)
-                    }
-                }
-
-                PrimaryButton("I'm safe") {
-                    Haptics.shared.cancelled()
-                    model.emergency.markSafe()
+            PrimaryButton("Call \(model.emergencyNumber)", systemImage: "phone.fill") {
+                Haptics.shared.selection()
+                if let url = EmergencyHelpers.phoneURL(for: model.emergencyNumber) {
+                    openURL(url)
                 }
             }
         }
         .padding(.horizontal, Spacing.gutter)
-        .padding(.top, Spacing.l)
+        .padding(.top, Spacing.xl)
         .padding(.bottom, Spacing.l)
         .background(alignment: .bottom) {
-            EclipseScrim(placement: .bottom)
+            BottomFade()
                 .ignoresSafeArea(edges: .bottom)
         }
     }
@@ -478,7 +477,7 @@ struct AlertingView: View {
             .padding(.horizontal, Spacing.gutter)
             .padding(.bottom, Spacing.l)
             .background(alignment: .bottom) {
-                EclipseScrim(placement: .bottom)
+                BottomFade()
                     .ignoresSafeArea(edges: .bottom)
             }
         }

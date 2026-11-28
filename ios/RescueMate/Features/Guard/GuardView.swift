@@ -20,8 +20,11 @@ struct GuardView: View {
     @State private var showingPauseConfirmation = false
     @State private var showingEmptyCircleSOS = false
     @State private var requestingPermission: Permission?
+    /// Bumped by the status pill to bring the first card that needs attention into view.
+    @State private var attentionRequest = 0
 
     private static let maxHeartSamples = 16
+    private static let cardsAnchor = "guard.cards"
 
     private var isProtectionOn: Bool {
         model.data.settings.isProtectionOn
@@ -46,10 +49,9 @@ struct GuardView: View {
         return .guarding(heartRate: model.emergency.heartRate.map { Double($0.bpm) })
     }
 
-    private var needsScrollLayout: Bool {
-        dynamicTypeSize.isAccessibilitySize
-            || !model.readiness.isEmpty
-            || model.storageProblem != nil
+    /// Protection is on, but something it depends on is missing or broken.
+    private var needsAttention: Bool {
+        !model.readiness.isEmpty || model.storageProblem != nil
     }
 
     var body: some View {
@@ -116,21 +118,13 @@ struct GuardView: View {
             let orbDiameter = EclipseGeometry.guardOrbDiameter(in: fullSize)
 
             ZStack(alignment: .top) {
-                if needsScrollLayout {
-                    scrollingLayout(
-                        orbCenter: orbCenter,
-                        orbDiameter: orbDiameter,
-                        topSafe: topSafe,
-                        bottomSafe: bottomSafe
-                    )
-                } else {
-                    fittedLayout(
-                        orbCenter: orbCenter,
-                        orbDiameter: orbDiameter,
-                        topSafe: topSafe,
-                        bottomSafe: bottomSafe
-                    )
-                }
+                // Pinned to the Eclipse orb in every layout: only the cards below it scroll.
+                sosControl(diameter: orbDiameter)
+                    .position(orbCenter)
+                    .opacity(hasArrived || reduceMotion ? 1 : 0)
+                    .scaleEffect(hasArrived || reduceMotion ? 1 : 0.94)
+
+                cardsArea(top: orbCenter.y + orbDiameter / 2 + Spacing.s, bottomSafe: bottomSafe)
 
                 topBar(topSafe: topSafe)
                     .opacity(hasArrived || reduceMotion ? 1 : 0)
@@ -162,89 +156,65 @@ struct GuardView: View {
 
     private var statusControl: some View {
         Button {
-            Haptics.shared.selection()
-            if isProtectionOn {
-                showingPauseConfirmation = true
+            if !isProtectionOn {
+                resumeProtection()
+            } else if needsAttention {
+                Haptics.shared.selection()
+                attentionRequest += 1
             } else {
-                model.setProtection(true)
-                UIAccessibility.post(notification: .announcement, argument: "Protection resumed")
+                Haptics.shared.selection()
+                showingPauseConfirmation = true
             }
         } label: {
             Group {
-                if isProtectionOn {
-                    StatusPill.protected
-                } else {
+                if !isProtectionOn {
                     StatusPill.paused
+                } else if needsAttention {
+                    StatusPill.needsAttention
+                } else {
+                    StatusPill.protected
                 }
             }
             .frame(minWidth: Metrics.minHitTarget, minHeight: Metrics.minHitTarget)
             .contentShape(Rectangle())
         }
         .buttonStyle(TactileControlButtonStyle())
-        .accessibilityLabel(isProtectionOn ? "Status: Protected" : "Status: Paused")
-        .accessibilityHint(
-            isProtectionOn
-                ? "Double-tap to pause automatic protection"
-                : "Double-tap to resume automatic protection"
-        )
+        .accessibilityLabel(statusAccessibilityLabel)
+        .accessibilityHint(statusAccessibilityHint)
     }
 
-    // MARK: - Layouts
-
-    /// Default layout at standard text size with no readiness issues: fits on every supported iPhone
-    /// without scrolling, with `SOSCore` pinned to the exact Eclipse orb coordinates.
-    private func fittedLayout(
-        orbCenter: CGPoint,
-        orbDiameter: CGFloat,
-        topSafe: CGFloat,
-        bottomSafe: CGFloat
-    ) -> some View {
-        let orbBottom = orbCenter.y + orbDiameter / 2
-
-        return ZStack(alignment: .top) {
-            sosControl(diameter: orbDiameter)
-                .position(orbCenter)
-                .opacity(hasArrived || reduceMotion ? 1 : 0)
-                .scaleEffect(hasArrived || reduceMotion ? 1 : 0.94)
-
-            VStack(spacing: 0) {
-                Spacer(minLength: orbBottom + Spacing.l)
-
-                VStack(spacing: Spacing.m) {
-                    vitalTilesRow
-                    circleSummaryCard
-                }
-                .padding(.horizontal, Spacing.gutter)
-                .padding(.bottom, bottomSafe + Spacing.l)
-                .opacity(hasArrived || reduceMotion ? 1 : 0)
-                .offset(y: hasArrived || reduceMotion ? 0 : Motion.staggerRise)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-        }
+    private var statusAccessibilityLabel: String {
+        if !isProtectionOn { return "Status: Paused" }
+        return needsAttention ? "Status: Needs attention" : "Status: Protected"
     }
 
-    /// Graceful scrolling layout when readiness items appear or at accessibility Dynamic Type sizes.
-    /// At scroll offset 0, `SOSCore` still lands on the exact Eclipse orb coordinates.
-    private func scrollingLayout(
-        orbCenter: CGPoint,
-        orbDiameter: CGFloat,
-        topSafe: CGFloat,
-        bottomSafe: CGFloat
-    ) -> some View {
-        let orbTop = orbCenter.y - orbDiameter / 2
-        let topBarClearance = topSafe + Metrics.minHitTarget + Spacing.l
-        let spacerHeight = max(topBarClearance, orbTop)
+    private var statusAccessibilityHint: String {
+        if !isProtectionOn { return "Double-tap to resume automatic protection" }
+        return needsAttention
+            ? "Double-tap to see what needs attention"
+            : "Double-tap to pause automatic protection"
+    }
 
-        return ScrollView(.vertical, showsIndicators: false) {
-            VStack(spacing: 0) {
-                Color.clear
-                    .frame(height: spacerHeight)
+    private func resumeProtection() {
+        Haptics.shared.selection()
+        model.setProtection(true)
+        UIAccessibility.post(notification: .announcement, argument: "Protection resumed")
+    }
 
-                sosControl(diameter: orbDiameter)
-                    .opacity(hasArrived || reduceMotion ? 1 : 0)
-                    .scaleEffect(hasArrived || reduceMotion ? 1 : 0.94)
+    // MARK: - Cards
 
+    /// The cards below the orb. They scroll only inside this area, which starts under the orb and ends
+    /// above the tab bar, so nothing slides under the SOS control or collides with the tab bar. When
+    /// everything fits, the cards rest at the bottom of the area.
+    private func cardsArea(top: CGFloat, bottomSafe: CGFloat) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView(.vertical, showsIndicators: false) {
                 VStack(spacing: Spacing.m) {
+                    if !isProtectionOn {
+                        pausedNotice
+                            .staggerReveal(index: 0)
+                    }
+
                     if let storageProblem = model.storageProblem {
                         ReadinessRow(
                             title: "Saved details need attention",
@@ -265,13 +235,56 @@ struct GuardView: View {
                         .staggerReveal(index: model.readiness.count + 1)
                 }
                 .padding(.horizontal, Spacing.gutter)
-                .padding(.top, Spacing.xxl)
-                .padding(.bottom, bottomSafe + Spacing.xl)
+                .padding(.top, Spacing.s)
+                .padding(.bottom, Spacing.xxl)
+                .id(Self.cardsAnchor)
+            }
+            .scrollContentBackground(.hidden)
+            .scrollBounceBehavior(.basedOnSize)
+            .defaultScrollAnchor(.bottom, for: .alignment)
+            .mask {
+                VStack(spacing: 0) {
+                    LinearGradient(
+                        colors: [.clear, Color.rm.void],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: Spacing.l)
+                    Color.rm.void
+                }
+            }
+            .overlay(alignment: .bottom) {
+                BottomFade()
+                    .frame(height: Spacing.xxl)
+            }
+            .onChange(of: attentionRequest) { _, _ in
+                withAnimation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion)) {
+                    proxy.scrollTo(Self.cardsAnchor, anchor: .top)
+                }
+                let first = model.storageProblem != nil
+                    ? "Saved details need attention"
+                    : model.readiness.first?.title
+                if let first {
+                    UIAccessibility.post(notification: .announcement, argument: first)
+                }
             }
         }
-        .scrollContentBackground(.hidden)
-        .scrollBounceBehavior(.basedOnSize)
-        .ignoresSafeArea()
+        .padding(.top, top)
+        .padding(.bottom, bottomSafe)
+    }
+
+    private var pausedNotice: some View {
+        VStack(spacing: Spacing.m) {
+            Text("Fall and heart-rate watching is paused. SOS still works.")
+                .textStyle(.callout)
+                .foregroundStyle(Color.rm.textSecondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+
+            SecondaryButton("Resume protection", systemImage: "checkmark.shield") {
+                resumeProtection()
+            }
+        }
     }
 
     // MARK: - SOS Control
@@ -281,7 +294,6 @@ struct GuardView: View {
             diameter: diameter,
             isPaused: !isProtectionOn,
             isLoading: isTriggeringSOS,
-            prompt: "Hold for SOS",
             onProgressChange: { progress in
                 guard !isTriggeringSOS else { return }
                 holdProgress = progress
