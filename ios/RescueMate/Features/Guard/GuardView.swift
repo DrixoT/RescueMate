@@ -1,18 +1,729 @@
+import RescueMateCore
 import SwiftUI
+import UIKit
 
-/// Placeholder. Home. The orb is the SOS control (`model.emergency.triggerSOS()`); readiness from
-/// `model.readiness`.
+/// Home screen over the living Eclipse orb (DESIGN.md §7.4).
+/// The Eclipse orb itself is the SOS control; `SOSCore` shares the exact full-screen geometry
+/// constants so its 60-tick ring and progress arc coincide with the corona on every iPhone size.
 struct GuardView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.openURL) private var openURL
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    var body: some View {
-        Text("Guard")
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .eclipse(eclipseState)
+    @State private var holdProgress: Double = 0
+    @State private var isTriggeringSOS = false
+    @State private var hasArrived = false
+    @State private var heartSamples: [Double] = []
+    @State private var placeName: String?
+    @State private var showingPauseConfirmation = false
+    @State private var showingEmptyCircleSOS = false
+    @State private var requestingPermission: Permission?
+
+    private static let maxHeartSamples = 16
+
+    private var isProtectionOn: Bool {
+        model.data.settings.isProtectionOn
+    }
+
+    /// True only while Guard is the visible screen so covered tabs never overwrite an active emergency.
+    private var isGuardVisible: Bool {
+        model.emergency.state.isIdle
+            && model.incomingAlert == nil
+            && model.selectedTab == .guard
+            && model.guardPath.isEmpty
     }
 
     private var eclipseState: EclipseState {
-        guard model.data.settings.isProtectionOn else { return .paused }
+        if isTriggeringSOS {
+            return .charging(progress: 1.0)
+        }
+        if holdProgress > 0 {
+            return .charging(progress: holdProgress)
+        }
+        guard isProtectionOn else { return .paused }
         return .guarding(heartRate: model.emergency.heartRate.map { Double($0.bpm) })
     }
+
+    private var needsScrollLayout: Bool {
+        dynamicTypeSize.isAccessibilitySize
+            || !model.readiness.isEmpty
+            || model.storageProblem != nil
+    }
+
+    var body: some View {
+        // The outer reader keeps the real safe-area insets (status bar, tab bar); the inner one fills
+        // the whole screen so the SOS control can sit exactly on the Eclipse orb.
+        GeometryReader { safe in
+            let insets = safe.safeAreaInsets
+            fullScreen(topSafe: insets.top, bottomSafe: insets.bottom)
+        }
+        .eclipse(eclipseState, isActive: isGuardVisible)
+        .onAppear {
+            seedHeartRateIfNeeded()
+            if !hasArrived {
+                withAnimation(Motion.resolved(Motion.settle, reduceMotion: reduceMotion)) {
+                    hasArrived = true
+                }
+            }
+        }
+        .onChange(of: model.emergency.heartRate) { _, sample in
+            appendHeartRate(sample)
+        }
+        .onChange(of: model.emergency.state) { _, newState in
+            if !newState.isIdle {
+                isTriggeringSOS = false
+                holdProgress = 0
+            }
+        }
+        .task(id: model.location) {
+            await resolveLocationName()
+        }
+        .confirmationDialog(
+            "Pause automatic protection?",
+            isPresented: $showingPauseConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("Pause protection") {
+                Haptics.shared.selection()
+                model.setProtection(false)
+            }
+            Button("Keep protection on", role: .cancel) {}
+        } message: {
+            Text("Fall and unusual heart-rate detection will turn off until you resume. Holding SOS on this screen still works.")
+        }
+        .sheet(isPresented: $showingEmptyCircleSOS) {
+            emptyCircleSOSSheet
+                .presentationDetents([.medium])
+                .presentationDragIndicator(.visible)
+                .preferredColorScheme(.dark)
+        }
+    }
+
+    private func fullScreen(topSafe: CGFloat, bottomSafe: CGFloat) -> some View {
+        GeometryReader { screen in
+            let globalOriginY = screen.frame(in: .global).minY
+            let fullSize = CGSize(
+                width: screen.size.width,
+                height: screen.size.height + globalOriginY
+            )
+            let orbCenterGlobal = EclipseGeometry.guardOrbCenter(in: fullSize)
+            let orbCenter = CGPoint(
+                x: orbCenterGlobal.x,
+                y: orbCenterGlobal.y - globalOriginY
+            )
+            let orbDiameter = EclipseGeometry.guardOrbDiameter(in: fullSize)
+
+            ZStack(alignment: .top) {
+                if needsScrollLayout {
+                    scrollingLayout(
+                        orbCenter: orbCenter,
+                        orbDiameter: orbDiameter,
+                        topSafe: topSafe,
+                        bottomSafe: bottomSafe
+                    )
+                } else {
+                    fittedLayout(
+                        orbCenter: orbCenter,
+                        orbDiameter: orbDiameter,
+                        topSafe: topSafe,
+                        bottomSafe: bottomSafe
+                    )
+                }
+
+                topBar(topSafe: topSafe)
+                    .opacity(hasArrived || reduceMotion ? 1 : 0)
+                    .offset(y: hasArrived || reduceMotion ? 0 : -Motion.staggerRise * 0.5)
+            }
+            .frame(width: screen.size.width, height: screen.size.height)
+        }
+        .ignoresSafeArea()
+    }
+
+    // MARK: - Top Bar
+
+    private func topBar(topSafe: CGFloat) -> some View {
+        HStack(spacing: Spacing.m) {
+            Wordmark()
+            Spacer(minLength: Spacing.s)
+            statusControl
+                .layoutPriority(1)
+        }
+        .padding(.horizontal, Spacing.gutter)
+        .padding(.top, topSafe + Spacing.s)
+        .padding(.bottom, Spacing.m)
+        .background(alignment: .top) {
+            EclipseScrim(placement: .top)
+                .frame(height: topSafe + Metrics.scrimEdgeHeight * 0.72)
+                .ignoresSafeArea(edges: .top)
+        }
+    }
+
+    private var statusControl: some View {
+        Button {
+            Haptics.shared.selection()
+            if isProtectionOn {
+                showingPauseConfirmation = true
+            } else {
+                model.setProtection(true)
+                UIAccessibility.post(notification: .announcement, argument: "Protection resumed")
+            }
+        } label: {
+            Group {
+                if isProtectionOn {
+                    StatusPill.protected
+                } else {
+                    StatusPill.paused
+                }
+            }
+            .frame(minWidth: Metrics.minHitTarget, minHeight: Metrics.minHitTarget)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(TactileControlButtonStyle())
+        .accessibilityLabel(isProtectionOn ? "Status: Protected" : "Status: Paused")
+        .accessibilityHint(
+            isProtectionOn
+                ? "Double-tap to pause automatic protection"
+                : "Double-tap to resume automatic protection"
+        )
+    }
+
+    // MARK: - Layouts
+
+    /// Default layout at standard text size with no readiness issues: fits on every supported iPhone
+    /// without scrolling, with `SOSCore` pinned to the exact Eclipse orb coordinates.
+    private func fittedLayout(
+        orbCenter: CGPoint,
+        orbDiameter: CGFloat,
+        topSafe: CGFloat,
+        bottomSafe: CGFloat
+    ) -> some View {
+        let orbBottom = orbCenter.y + orbDiameter / 2
+
+        return ZStack(alignment: .top) {
+            sosControl(diameter: orbDiameter)
+                .position(orbCenter)
+                .opacity(hasArrived || reduceMotion ? 1 : 0)
+                .scaleEffect(hasArrived || reduceMotion ? 1 : 0.94)
+
+            VStack(spacing: 0) {
+                Spacer(minLength: orbBottom + Spacing.l)
+
+                VStack(spacing: Spacing.m) {
+                    vitalTilesRow
+                    circleSummaryCard
+                }
+                .padding(.horizontal, Spacing.gutter)
+                .padding(.bottom, bottomSafe + Spacing.l)
+                .opacity(hasArrived || reduceMotion ? 1 : 0)
+                .offset(y: hasArrived || reduceMotion ? 0 : Motion.staggerRise)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        }
+    }
+
+    /// Graceful scrolling layout when readiness items appear or at accessibility Dynamic Type sizes.
+    /// At scroll offset 0, `SOSCore` still lands on the exact Eclipse orb coordinates.
+    private func scrollingLayout(
+        orbCenter: CGPoint,
+        orbDiameter: CGFloat,
+        topSafe: CGFloat,
+        bottomSafe: CGFloat
+    ) -> some View {
+        let orbTop = orbCenter.y - orbDiameter / 2
+        let topBarClearance = topSafe + Metrics.minHitTarget + Spacing.l
+        let spacerHeight = max(topBarClearance, orbTop)
+
+        return ScrollView(.vertical, showsIndicators: false) {
+            VStack(spacing: 0) {
+                Color.clear
+                    .frame(height: spacerHeight)
+
+                sosControl(diameter: orbDiameter)
+                    .opacity(hasArrived || reduceMotion ? 1 : 0)
+                    .scaleEffect(hasArrived || reduceMotion ? 1 : 0.94)
+
+                VStack(spacing: Spacing.m) {
+                    if let storageProblem = model.storageProblem {
+                        ReadinessRow(
+                            title: "Saved details need attention",
+                            detail: storageProblem,
+                            systemImage: "internaldrive"
+                        )
+                        .staggerReveal(index: 0)
+                    }
+
+                    if !model.readiness.isEmpty {
+                        readinessSection
+                    }
+
+                    vitalTilesRow
+                        .staggerReveal(index: model.readiness.count)
+
+                    circleSummaryCard
+                        .staggerReveal(index: model.readiness.count + 1)
+                }
+                .padding(.horizontal, Spacing.gutter)
+                .padding(.top, Spacing.xxl)
+                .padding(.bottom, bottomSafe + Spacing.xl)
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .scrollBounceBehavior(.basedOnSize)
+        .ignoresSafeArea()
+    }
+
+    // MARK: - SOS Control
+
+    private func sosControl(diameter: CGFloat) -> some View {
+        SOSCore(
+            diameter: diameter,
+            isPaused: !isProtectionOn,
+            isLoading: isTriggeringSOS,
+            prompt: "Hold for SOS",
+            onProgressChange: { progress in
+                guard !isTriggeringSOS else { return }
+                holdProgress = progress
+            },
+            onTrigger: {
+                handleSOSTrigger()
+            }
+        )
+    }
+
+    private func handleSOSTrigger() {
+        guard !model.data.contacts.isEmpty else {
+            holdProgress = 0
+            showingEmptyCircleSOS = true
+            return
+        }
+        isTriggeringSOS = true
+        model.emergency.triggerSOS()
+    }
+
+    // MARK: - Readiness Rows
+
+    private var readinessSection: some View {
+        VStack(spacing: Spacing.m) {
+            ForEach(Array(model.readiness.enumerated()), id: \.element.id) { index, item in
+                readinessRow(for: item)
+                    .staggerReveal(index: index)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func readinessRow(for item: ReadinessItem) -> some View {
+        let icon = readinessIcon(for: item.id)
+        if let fix = item.fix, let actionLabel = readinessActionLabel(for: fix) {
+            let isLoading: Bool = {
+                if case .allow(let permission) = fix {
+                    return requestingPermission == permission
+                }
+                return false
+            }()
+            ReadinessRow(
+                title: item.title,
+                detail: item.detail,
+                actionLabel: actionLabel,
+                systemImage: icon,
+                isLoading: isLoading
+            ) {
+                performReadinessFix(fix)
+            }
+        } else {
+            ReadinessRow(
+                title: item.title,
+                detail: item.detail,
+                systemImage: icon
+            )
+        }
+    }
+
+    private func readinessIcon(for kind: ReadinessItem.Kind) -> String {
+        switch kind {
+        case .noContacts: "person.badge.plus"
+        case .offline: "wifi.slash"
+        case .location: "location.slash.fill"
+        case .notifications: "bell.slash.fill"
+        case .motion: "figure.fall"
+        case .sensor: "heart.slash"
+        }
+    }
+
+    private func readinessActionLabel(for fix: ReadinessItem.Fix) -> String? {
+        switch fix {
+        case .addContact: "Add"
+        case .allow: "Allow"
+        case .openSettings: "Settings"
+        case .connectSensor: "Connect"
+        }
+    }
+
+    private func performReadinessFix(_ fix: ReadinessItem.Fix) {
+        Haptics.shared.selection()
+        switch fix {
+        case .addContact:
+            model.selectedTab = .circle
+        case .connectSensor:
+            model.selectedTab = .you
+        case .openSettings:
+            if let url = URL(string: UIApplication.openSettingsURLString) {
+                openURL(url)
+            }
+        case .allow(let permission):
+            guard requestingPermission == nil else { return }
+            requestingPermission = permission
+            Task {
+                let result = await model.env.permissions.request(permission)
+                if result == .granted {
+                    Haptics.shared.contactReached()
+                } else if result == .denied {
+                    Haptics.shared.error()
+                }
+                requestingPermission = nil
+                await model.sceneBecameActive()
+            }
+        }
+    }
+
+    // MARK: - Vitals Row (Heart Rate & Location)
+
+    private var vitalTilesRow: some View {
+        let isAccessible = dynamicTypeSize.isAccessibilitySize
+        let layout = isAccessible
+            ? AnyLayout(VStackLayout(spacing: Spacing.m))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: Spacing.m))
+
+        return layout {
+            heartRateTile(fillHeight: !isAccessible)
+            locationTile(fillHeight: !isAccessible)
+        }
+        .fixedSize(horizontal: false, vertical: !isAccessible)
+    }
+
+    private func heartRateTile(fillHeight: Bool) -> some View {
+        if let sample = model.emergency.heartRate {
+            return VitalTile(
+                label: "Heart rate",
+                systemImage: "heart.fill",
+                value: "\(sample.bpm)",
+                unit: "bpm",
+                traceSamples: heartSamples,
+                accentColor: Color.rm.signal,
+                fillHeight: fillHeight
+            )
+        }
+
+        let icon: String
+        let emptyCaption: String
+        let accent: Color
+        let isLoading: Bool
+
+        switch model.sensor {
+        case .none:
+            icon = "heart.slash"
+            emptyCaption = "Pair a sensor"
+            accent = Color.rm.textTertiary
+            isLoading = false
+        case .connecting(let sensor):
+            icon = "heart.fill"
+            emptyCaption = "Connecting to \(sensor.name)"
+            accent = Color.rm.signal
+            isLoading = true
+        case .lost(let sensor):
+            icon = "heart.slash"
+            emptyCaption = "\(sensor.name) disconnected"
+            accent = Color.rm.amber
+            isLoading = false
+        case .connected:
+            icon = "heart.fill"
+            emptyCaption = "Waiting for reading"
+            accent = Color.rm.signal
+            isLoading = true
+        }
+
+        return VitalTile(
+            label: "Heart rate",
+            systemImage: icon,
+            value: nil,
+            emptyCaption: emptyCaption,
+            accentColor: accent,
+            fillHeight: fillHeight,
+            isLoading: isLoading
+        ) {
+            Haptics.shared.selection()
+            model.selectedTab = .you
+        }
+    }
+
+    private func locationTile(fillHeight: Bool) -> some View {
+        if let coordinate = model.location, coordinate.isValidLocation {
+            return VitalTile(
+                label: "Location",
+                systemImage: "location.fill",
+                value: placeName ?? coordinate.formattedCoordinates,
+                caption: coordinate.formattedAccuracy,
+                accentColor: Color.rm.signal,
+                valueStyle: .sectionTitle,
+                fillHeight: fillHeight
+            ) {
+                Haptics.shared.selection()
+                model.guardPath.append(.liveLocation)
+            }
+        }
+
+        let emptyCaption = model.permissions[.location] == .denied
+            ? "Location off"
+            : "Location unavailable"
+
+        return VitalTile(
+            label: "Location",
+            systemImage: "location.slash",
+            value: nil,
+            emptyCaption: emptyCaption,
+            accentColor: Color.rm.amber,
+            valueStyle: .sectionTitle,
+            fillHeight: fillHeight
+        ) {
+            Haptics.shared.selection()
+            model.guardPath.append(.liveLocation)
+        }
+    }
+
+    // MARK: - Circle Summary Card
+
+    private var circleSummaryCard: some View {
+        let contacts = model.data.contacts
+        let isEmpty = contacts.isEmpty
+        let firstContact = contacts.first
+        let borderColor: Color = {
+            if isEmpty {
+                return contrast == .increased
+                    ? Color.rm.amber
+                    : Color.rm.amber.opacity(Metrics.wordmarkInnerGlowOpacity)
+            }
+            return Color.rm.line
+        }()
+
+        return Button {
+            Haptics.shared.selection()
+            model.selectedTab = .circle
+        } label: {
+            GlassCard(padding: Spacing.l, borderColor: borderColor) {
+                HStack(spacing: Spacing.m) {
+                    if isEmpty {
+                        ZStack {
+                            Circle()
+                                .fill(Color.rm.amberSoft)
+                            Image(systemName: "person.badge.plus")
+                                .font(.callout.weight(.semibold))
+                                .foregroundStyle(Color.rm.amber)
+                        }
+                        .frame(width: Metrics.avatarSize, height: Metrics.avatarSize)
+                        .accessibilityHidden(true)
+                    } else {
+                        avatarStack(for: contacts)
+                    }
+
+                    VStack(alignment: .leading, spacing: Spacing.xs) {
+                        if isEmpty {
+                            Text("No one in your circle")
+                                .textStyle(.headline)
+                                .foregroundStyle(Color.rm.textPrimary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text("Add someone so RescueMate can alert them")
+                                .textStyle(.footnote)
+                                .foregroundStyle(Color.rm.textSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } else {
+                            let count = contacts.count
+                            Text("\(count) \(count == 1 ? "person" : "people") ready")
+                                .textStyle(.headline)
+                                .foregroundStyle(Color.rm.textPrimary)
+                                .contentTransition(.numericText())
+                                .fixedSize(horizontal: false, vertical: true)
+                            if let first = firstContact {
+                                Text("\(EmergencyHelpers.firstName(of: first.name)) is called first")
+                                    .textStyle(.footnote)
+                                    .foregroundStyle(Color.rm.textSecondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+
+                    Spacer(minLength: Spacing.s)
+
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(isEmpty ? Color.rm.amber : Color.rm.textTertiary)
+                        .accessibilityHidden(true)
+                }
+            }
+        }
+        .buttonStyle(TactileControlButtonStyle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(circleAccessibilityLabel(contacts: contacts))
+        .accessibilityHint("Opens your Circle tab")
+        .accessibilityAddTraits(.isButton)
+    }
+
+    private func avatarStack(for contacts: [EmergencyContact]) -> some View {
+        let preview = Array(contacts.prefix(3))
+        let size = Metrics.avatarSize - Spacing.s
+        let overlap = -Spacing.s
+
+        return HStack(spacing: overlap) {
+            ForEach(Array(preview.enumerated()), id: \.element.id) { index, contact in
+                ZStack {
+                    Circle()
+                        .fill(Color.rm.ink)
+                    Circle()
+                        .fill(Color.rm.neutralSoft)
+                    Circle()
+                        .strokeBorder(
+                            contrast == .increased ? Color.rm.lineHighContrast : Color.rm.lineStrong,
+                            lineWidth: Stroke.hairline
+                        )
+                    Text(initials(for: contact.name))
+                        .textStyle(.telemetry)
+                        .foregroundStyle(Color.rm.textPrimary)
+                }
+                .frame(width: size, height: size)
+                .zIndex(Double(preview.count - index))
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private func initials(for name: String) -> String {
+        let parts = name.split(whereSeparator: \.isWhitespace).prefix(2)
+        let letters = parts.compactMap(\.first).map(String.init).joined()
+        return letters.isEmpty ? "?" : letters.uppercased()
+    }
+
+    private func circleAccessibilityLabel(contacts: [EmergencyContact]) -> String {
+        guard let first = contacts.first else {
+            return "No one in your circle. Add someone so RescueMate can alert them."
+        }
+        let count = contacts.count
+        let people = "\(count) \(count == 1 ? "person" : "people") ready"
+        return "\(people). \(EmergencyHelpers.firstName(of: first.name)) is called first."
+    }
+
+    // MARK: - Empty-Circle SOS Sheet
+
+    private var emptyCircleSOSSheet: some View {
+        VStack(alignment: .leading, spacing: Spacing.xl) {
+            StatusPill("No circle", tone: .amber, systemImage: "person.slash.fill", isLive: false)
+
+            VStack(alignment: .leading, spacing: Spacing.s) {
+                Text("No one is in your circle")
+                    .textStyle(.screenTitle)
+                    .foregroundStyle(Color.rm.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+
+                Text("Nobody is set up to receive alerts yet. Call \(model.emergencyNumber) directly if you need help now, or add someone to your circle.")
+                    .textStyle(.body)
+                    .foregroundStyle(Color.rm.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: Spacing.s)
+
+            VStack(spacing: Spacing.m) {
+                PrimaryButton("Call \(model.emergencyNumber)", systemImage: "phone.fill") {
+                    showingEmptyCircleSOS = false
+                    if let url = EmergencyHelpers.phoneURL(for: model.emergencyNumber) {
+                        openURL(url)
+                    }
+                }
+
+                SecondaryButton("Add a contact", systemImage: "person.badge.plus") {
+                    showingEmptyCircleSOS = false
+                    model.selectedTab = .circle
+                }
+
+                QuietButton("Cancel") {
+                    showingEmptyCircleSOS = false
+                }
+            }
+        }
+        .padding(.horizontal, Spacing.gutter)
+        .padding(.top, Spacing.xxl)
+        .padding(.bottom, Spacing.l)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(Color.rm.void.ignoresSafeArea())
+    }
+
+    // MARK: - Live Data Updates
+
+    private func seedHeartRateIfNeeded() {
+        if heartSamples.isEmpty, let current = model.emergency.heartRate {
+            heartSamples = [Double(current.bpm)]
+        }
+    }
+
+    private func appendHeartRate(_ sample: HeartRateSample?) {
+        guard let sample else {
+            heartSamples = []
+            return
+        }
+        heartSamples.append(Double(sample.bpm))
+        if heartSamples.count > Self.maxHeartSamples {
+            heartSamples.removeFirst(heartSamples.count - Self.maxHeartSamples)
+        }
+    }
+
+    private func resolveLocationName() async {
+        guard let coordinate = model.location, coordinate.isValidLocation else {
+            placeName = nil
+            return
+        }
+        if let cached = PlaceNameCache.shared.cachedPlace(for: coordinate) {
+            placeName = cached.shortName
+            return
+        }
+        if let resolved = await PlaceNameCache.shared.resolve(for: coordinate) {
+            placeName = resolved.shortName
+        }
+    }
+}
+
+private struct TactileControlButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        let isPressed = configuration.isPressed && isEnabled
+        configuration.label
+            .scaleEffect(isPressed && !reduceMotion ? Motion.pressScale : 1.0)
+            .opacity(isEnabled ? (isPressed ? Metrics.pressedOpacity : 1.0) : Metrics.disabledOpacity)
+            .animation(Motion.resolved(Motion.press, reduceMotion: reduceMotion), value: isPressed)
+    }
+}
+
+// MARK: - Previews
+
+#Preview("Guard · Protected") {
+    GuardView()
+        .previewApp(.guard)
+}
+
+#Preview("Guard · Paused") {
+    GuardView()
+        .previewApp(.guardPaused)
+}
+
+#Preview("Guard · Attention") {
+    GuardView()
+        .previewApp(.guardAttention)
+}
+
+#Preview("Guard · AX3") {
+    GuardView()
+        .previewApp(.guard)
+        .environment(\.dynamicTypeSize, .accessibility3)
 }

@@ -1,13 +1,428 @@
+import RescueMateCore
 import SwiftUI
+import UIKit
 
-/// Placeholder. `EmergencyState.countdown`, and `.resolved` with outcome `.cancelled`. Slide to call
-/// `model.emergency.imOK()`; "Alert now" calls `alertNow()`; `dismiss()` closes a resolved emergency.
+/// Phase 1 emergency countdown and its resolved cancelled state (DESIGN.md §7.5).
+/// Reads remaining time strictly from the machine's absolute deadline via `TimelineView`,
+/// drives one shockwave, haptic tick, and rising synthesised tone per second, and stops
+/// all sound immediately on cancel or alert-now.
 struct CountdownView: View {
     @Environment(AppModel.self) private var model
+    @Environment(EclipseController.self) private var eclipse
+    @Environment(\.openURL) private var openURL
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    @State private var alarm = EmergencyAlarmAudio()
+    @State private var lastTickSecond: Int?
+    @State private var hasAnnouncedStart = false
+    @State private var hasRevealedResolved = false
+
+    private var eclipseState: EclipseState {
+        switch model.emergency.state {
+        case .countdown:
+            return .countdown
+        case .resolved:
+            guard model.data.settings.isProtectionOn else { return .paused }
+            return .guarding(heartRate: model.emergency.heartRate.map { Double($0.bpm) })
+        case .alerting:
+            return .alerting
+        case .idle:
+            return model.data.settings.isProtectionOn
+                ? .guarding(heartRate: model.emergency.heartRate.map { Double($0.bpm) })
+                : .paused
+        }
+    }
 
     var body: some View {
-        Text("Countdown")
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .eclipse(.countdown)
+        ZStack {
+            switch model.emergency.state {
+            case .countdown(let event, let deadline, let remote):
+                activeCountdownView(event: event, deadline: deadline, remote: remote)
+                    .transition(.opacity)
+            case .resolved(_, .cancelled, _, let remote):
+                cancelledView(remote: remote)
+                    .transition(.opacity)
+            default:
+                EmptyView()
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .eclipse(eclipseState)
+        .animation(Motion.resolved(Motion.morph, reduceMotion: reduceMotion), value: isResolved)
+        .onChange(of: isResolved) { _, resolved in
+            if resolved {
+                alarm.stop()
+            }
+        }
+        .onDisappear {
+            alarm.stop()
+        }
     }
+
+    private var isResolved: Bool {
+        if case .resolved = model.emergency.state { return true }
+        return false
+    }
+
+    // MARK: - Active Countdown
+
+    private func activeCountdownView(
+        event: EmergencyEvent,
+        deadline: Date,
+        remote: RemoteStatus
+    ) -> some View {
+        let hasNobodyToAlert = remote == .noCircle
+
+        return TimelineView(.periodic(from: .now, by: 0.2)) { context in
+            let remaining = max(0, Int(ceil(deadline.timeIntervalSince(context.date))))
+
+            Group {
+                if dynamicTypeSize.isAccessibilitySize {
+                    accessibleCountdownLayout(
+                        event: event,
+                        remaining: remaining,
+                        remote: remote,
+                        hasNobodyToAlert: hasNobodyToAlert
+                    )
+                } else {
+                    orbAlignedCountdownLayout(
+                        event: event,
+                        remaining: remaining,
+                        remote: remote,
+                        hasNobodyToAlert: hasNobodyToAlert
+                    )
+                }
+            }
+            .onAppear {
+                handleTickIfNeeded(remaining: remaining, event: event, hasNobodyToAlert: hasNobodyToAlert)
+            }
+            .onChange(of: remaining) { _, next in
+                handleTickIfNeeded(remaining: next, event: event, hasNobodyToAlert: hasNobodyToAlert)
+            }
+        }
+    }
+
+    /// Aligns `CountdownNumerals` directly to the Eclipse countdown orb centre (`EclipseGeometry`)
+    /// so the numerals stay centred inside the expanding 86%-width orb on every iPhone size.
+    private func orbAlignedCountdownLayout(
+        event: EmergencyEvent,
+        remaining: Int,
+        remote: RemoteStatus,
+        hasNobodyToAlert: Bool
+    ) -> some View {
+        GeometryReader { screen in
+            let globalOriginY = screen.frame(in: .global).minY
+            let fullSize = CGSize(
+                width: screen.size.width,
+                height: screen.size.height + globalOriginY
+            )
+            let orbCenterGlobal = EclipseGeometry.countdownOrbCenter(in: fullSize)
+            let orbCenter = CGPoint(
+                x: orbCenterGlobal.x,
+                y: orbCenterGlobal.y - globalOriginY
+            )
+            let orbDiameter = EclipseGeometry.countdownOrbDiameter(in: fullSize)
+            let orbTop = orbCenter.y - orbDiameter / 2
+            let orbBottom = orbCenter.y + orbDiameter / 2
+            let topSafe = screen.safeAreaInsets.top
+            let bottomSafe = screen.safeAreaInsets.bottom
+
+            ZStack(alignment: .top) {
+                // Header positioned cleanly above the countdown orb rim.
+                VStack(spacing: Spacing.xs) {
+                    Text(hasNobodyToAlert ? "Emergency countdown" : "Alerting your circle in")
+                        .textStyle(.sectionTitle)
+                        .foregroundStyle(Color.rm.textPrimary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
+                }
+                .padding(.horizontal, Spacing.gutter)
+                .frame(maxWidth: .infinity)
+                .position(
+                    x: screen.size.width / 2,
+                    y: max(topSafe + Spacing.xxl, orbTop - Spacing.section)
+                )
+                .background(alignment: .top) {
+                    EclipseScrim(placement: .top)
+                        .frame(height: topSafe + Metrics.scrimEdgeHeight)
+                        .ignoresSafeArea(edges: .top)
+                }
+
+                // Numerals centred strictly inside the Eclipse countdown orb.
+                CountdownNumerals(
+                    seconds: remaining,
+                    showScrim: true,
+                    announceMilestones: true
+                )
+                .position(orbCenter)
+
+                // Reason & server acknowledgement below the orb rim, above the controls.
+                VStack(spacing: Spacing.s) {
+                    reasonAndStatusBlock(event: event, remote: remote)
+                }
+                .padding(.horizontal, Spacing.gutter)
+                .frame(maxWidth: .infinity)
+                .offset(y: orbBottom + Spacing.l)
+
+                // Bottom emergency controls.
+                VStack(spacing: Spacing.m) {
+                    bottomControls(hasNobodyToAlert: hasNobodyToAlert)
+                }
+                .padding(.horizontal, Spacing.gutter)
+                .padding(.top, Spacing.xl)
+                .padding(.bottom, bottomSafe + Spacing.l)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                .background(alignment: .bottom) {
+                    EclipseScrim(placement: .bottom)
+                        .frame(height: bottomSafe + Metrics.scrimEdgeHeight * 1.6)
+                        .ignoresSafeArea(edges: .bottom)
+                }
+            }
+            .frame(width: screen.size.width, height: screen.size.height)
+        }
+        .ignoresSafeArea()
+    }
+
+    /// Scrolling layout for AX1–AX5 so enlarged headings, reasons, and controls never overlap or clip.
+    private func accessibleCountdownLayout(
+        event: EmergencyEvent,
+        remaining: Int,
+        remote: RemoteStatus,
+        hasNobodyToAlert: Bool
+    ) -> some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(spacing: Spacing.xl) {
+                Text(hasNobodyToAlert ? "Emergency countdown" : "Alerting your circle in")
+                    .textStyle(.sectionTitle)
+                    .foregroundStyle(Color.rm.textPrimary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                    .eclipseScrim(.radial)
+
+                CountdownNumerals(
+                    seconds: remaining,
+                    showScrim: true,
+                    announceMilestones: true
+                )
+
+                reasonAndStatusBlock(event: event, remote: remote)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, Spacing.gutter)
+            .padding(.top, Spacing.section)
+            .padding(.bottom, Spacing.xxl)
+        }
+        .scrollContentBackground(.hidden)
+        .scrollBounceBehavior(.basedOnSize)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: Spacing.m) {
+                bottomControls(hasNobodyToAlert: hasNobodyToAlert)
+            }
+            .padding(.horizontal, Spacing.gutter)
+            .padding(.top, Spacing.l)
+            .padding(.bottom, Spacing.l)
+            .background(alignment: .bottom) {
+                EclipseScrim(placement: .bottom)
+                    .ignoresSafeArea(edges: .bottom)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func reasonAndStatusBlock(event: EmergencyEvent, remote: RemoteStatus) -> some View {
+        VStack(spacing: Spacing.s) {
+            Text(event.kind.selfReason)
+                .textStyle(.callout)
+                .foregroundStyle(Color.rm.textSecondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+
+            switch remote {
+            case .confirmed:
+                Text("Your circle will be alerted at zero even if you leave the app.")
+                    .textStyle(.footnote)
+                    .foregroundStyle(Color.rm.textTertiary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+
+            case .pending:
+                Text("Connecting to our servers. Your countdown is running on this iPhone.")
+                    .textStyle(.footnote)
+                    .foregroundStyle(Color.rm.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+
+            case .failing:
+                Text(
+                    model.isOnline
+                        ? "Still connecting to our servers. Your countdown is running on this iPhone."
+                        : "You're offline. Your countdown is running on this iPhone."
+                )
+                .textStyle(.footnote)
+                .foregroundStyle(Color.rm.textSecondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+
+            case .refused(let refusal):
+                HStack(alignment: .top, spacing: Spacing.xs) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Color.rm.amber)
+                        .accessibilityHidden(true)
+                    Text(refusal.message)
+                        .textStyle(.footnote)
+                        .foregroundStyle(Color.rm.amber)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+            case .noCircle:
+                HStack(alignment: .top, spacing: Spacing.xs) {
+                    Image(systemName: "person.slash.fill")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Color.rm.amber)
+                        .accessibilityHidden(true)
+                    Text("No one is in your circle. Call \(model.emergencyNumber) if you need help.")
+                        .textStyle(.footnote)
+                        .foregroundStyle(Color.rm.amber)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .padding(.horizontal, Spacing.m)
+        .padding(.vertical, Spacing.s)
+        .eclipseScrim(.radial)
+    }
+
+    @ViewBuilder
+    private func bottomControls(hasNobodyToAlert: Bool) -> some View {
+        SlideToCancel(
+            label: "Slide if you're OK",
+            accessibilityActionLabel: "I'm OK"
+        ) {
+            alarm.stop()
+            model.emergency.imOK()
+        }
+
+        if hasNobodyToAlert {
+            SecondaryButton("Call \(model.emergencyNumber)", systemImage: "phone.fill") {
+                alarm.stop()
+                Haptics.shared.selection()
+                if let url = EmergencyHelpers.phoneURL(for: model.emergencyNumber) {
+                    openURL(url)
+                }
+            }
+        } else {
+            SecondaryButton("Alert now") {
+                alarm.stop()
+                Haptics.shared.selection()
+                model.emergency.alertNow()
+            }
+        }
+    }
+
+    // MARK: - Per-Second Pulse, Haptic, Audio & Announcement
+
+    private func handleTickIfNeeded(
+        remaining: Int,
+        event: EmergencyEvent,
+        hasNobodyToAlert: Bool
+    ) {
+        if !hasAnnouncedStart {
+            hasAnnouncedStart = true
+            let intro = hasNobodyToAlert
+                ? "Emergency countdown, \(remaining) seconds. No one is in your circle."
+                : "Alerting your circle in \(remaining) seconds. \(event.kind.selfReason)."
+            UIAccessibility.post(notification: .announcement, argument: intro)
+        }
+
+        guard remaining > 0, lastTickSecond != remaining else { return }
+        lastTickSecond = remaining
+
+        eclipse.pulse()
+        Haptics.shared.countdownTick(isFinalTen: remaining <= Metrics.countdownUrgentThreshold)
+        alarm.tick(remaining: remaining, total: max(1, model.data.settings.countdownSeconds))
+    }
+
+    // MARK: - Resolved (Cancelled)
+
+    private func cancelledView(remote: RemoteStatus) -> some View {
+        VStack(spacing: 0) {
+            Spacer(minLength: Spacing.hero)
+
+            VStack(spacing: Spacing.l) {
+                StatusPill("Cancelled", tone: .signal, systemImage: "checkmark.circle.fill", isLive: false)
+
+                Text("Cancelled. Nobody was alerted.")
+                    .textStyle(.screenTitle)
+                    .foregroundStyle(Color.rm.textPrimary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+
+                Text(cancelledDetailText(remote: remote))
+                    .textStyle(.body)
+                    .foregroundStyle(Color.rm.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, Spacing.gutter)
+            .eclipseScrim(.radial)
+            .opacity(hasRevealedResolved || reduceMotion ? 1 : 0)
+            .offset(y: hasRevealedResolved || reduceMotion ? 0 : Motion.staggerRise)
+
+            Spacer(minLength: Spacing.hero)
+
+            PrimaryButton("Return to Guard") {
+                Haptics.shared.selection()
+                model.emergency.dismiss()
+            }
+            .padding(.horizontal, Spacing.gutter)
+            .padding(.bottom, Spacing.l)
+            .background(alignment: .bottom) {
+                EclipseScrim(placement: .bottom)
+                    .ignoresSafeArea(edges: .bottom)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear {
+            alarm.stop()
+            UIAccessibility.post(notification: .announcement, argument: "Cancelled. Nobody was alerted.")
+            withAnimation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion)) {
+                hasRevealedResolved = true
+            }
+        }
+    }
+
+    private func cancelledDetailText(remote: RemoteStatus) -> String {
+        switch remote {
+        case .confirmed, .noCircle:
+            return model.data.settings.isProtectionOn
+                ? "Protection is still on. Return to Guard whenever you're ready."
+                : "Return to Guard whenever you're ready."
+        case .pending:
+            return "Confirming cancellation with our servers so no alert goes out."
+        case .failing:
+            return "We'll finish confirming with our servers as soon as you're back online. You can return to Guard now."
+        case .refused(let refusal):
+            return refusal.message
+        }
+    }
+}
+
+// MARK: - Previews
+
+#Preview("Countdown · Active") {
+    CountdownView()
+        .previewApp(.countdown)
+}
+
+#Preview("Countdown · AX3") {
+    CountdownView()
+        .previewApp(.countdown)
+        .environment(\.dynamicTypeSize, .accessibility3)
 }

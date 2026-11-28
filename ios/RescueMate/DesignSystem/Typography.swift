@@ -6,9 +6,9 @@ import SwiftUI
 enum RMTextStyle: Sendable {
     /// Orbitron 700, 17 pt, tracking +3, fixed.
     case wordmark
-    /// Orbitron 800, 112 pt, monospaced digits, fixed.
+    /// SF Pro Expanded heavy, 112 pt, monospaced digits, fixed size.
     case countdown
-    /// Orbitron 700, 44 pt, monospaced digits, scales with `.largeTitle`.
+    /// SF Pro Expanded bold, 44 pt, monospaced digits, scales with `.largeTitle`.
     case heroNumber
     /// SF Pro Expanded semibold, 28 pt, tracking −0.4, scales with `.title`.
     case screenTitle
@@ -126,18 +126,17 @@ struct RMTextStyleModifier: ViewModifier {
                 .weight(isBoldText ? .heavy : .bold)
 
         case .countdown:
-            return Font.custom(RMTextStyle.orbitronFamilyName, fixedSize: style.baseSize)
-                .weight(isBoldText ? .black : .heavy)
+            // SF Pro, like every other number: the countdown is the one value that must never misread.
+            return Font.system(size: style.baseSize, weight: isBoldText ? .black : .heavy)
+                .width(.expanded)
                 .monospacedDigit()
 
         case .heroNumber:
-            return Font.custom(
-                RMTextStyle.orbitronFamilyName,
-                size: style.baseSize,
-                relativeTo: .largeTitle
-            )
-            .weight(isBoldText ? .heavy : .bold)
-            .monospacedDigit()
+            // SF Pro, not Orbitron: a heart rate or blood type has to read at a glance, and
+            // Orbitron's 7, 1 and O do not.
+            return Font.system(size: effectiveSize, weight: isBoldText ? .heavy : .bold)
+                .width(.expanded)
+                .monospacedDigit()
 
         case .screenTitle:
             return Font.system(size: effectiveSize, weight: isBoldText ? .bold : .semibold)

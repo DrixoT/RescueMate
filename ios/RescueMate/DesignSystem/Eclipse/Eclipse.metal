@@ -138,16 +138,19 @@ inline float rmStarLayer(
     float t = time * (0.07 + 0.14 * energy + 0.25 * audio);
     float outside = max(d, 0.0);
     float scaleW = mix(22.0, 72.0, clamp(rad / 420.0, 0.0, 1.0));
-    float maxCoronaReach = scaleW * (1.0 + energy * 0.45 + audio * 1.4) * 5.2;
+    float energyFactor = 1.0 + energy * 0.45 + audio * 1.4;
+    // Extend reach well past the secondary halo decay and taper smoothly to zero before culling.
+    float maxCoronaReach = scaleW * energyFactor * 12.0;
 
     float3 coronaCol = float3(0.0);
     if (corona > 0.001 && outside < maxCoronaReach && d > -110.0) {
         float2 s = q * 1.7 - dir * t * 1.6;
         float n = rmFbm4(s * 1.9 + float2(3.1, 1.7));
-        float w = scaleW * (0.5 + n * 1.15) * (1.0 + energy * 0.45 + audio * 1.4);
+        float w = scaleW * (0.5 + n * 1.15) * energyFactor;
 
-        float n2 = (outsideMask > 0.001 && outside < w * 4.2)
-            ? rmFbm3(s * 4.3 - float2(t * 0.5, 0.0))
+        float n2Blend = smoothstep(w * 6.5, w * 4.0, outside);
+        float n2 = (outsideMask > 0.001 && n2Blend > 0.001)
+            ? mix(0.5, rmFbm3(s * 4.3 - float2(t * 0.5, 0.0)), n2Blend)
             : 0.5;
 
         // Gentle orbital directional lean so the corona carries physical depth.
@@ -156,11 +159,14 @@ inline float rmStarLayer(
         float lean = 0.5 + 0.5 * dot(dir, leanDir);
         float bright = (0.86 + 0.28 * lean) * (1.0 + energy * 0.45 + audio * 0.85);
 
-        float halo = exp(-outside / w) * (0.45 + 0.65 * n2) * outsideMask;
-        float halo2 = exp(-outside / (w * 2.4)) * 0.15 * outsideMask;
+        float outerFade = smoothstep(maxCoronaReach, maxCoronaReach * 0.42, outside);
+        float innerFade = smoothstep(-110.0, -70.0, d);
+
+        float halo = exp(-outside / w) * (0.45 + 0.65 * n2) * outsideMask * outerFade;
+        float halo2 = exp(-outside / (w * 2.4)) * 0.15 * outsideMask * outerFade;
         float rim = exp(-abs(d) / 1.7);
         float rimGlow = exp(-abs(d) / 9.0) * (0.8 + emberMix * 0.35);
-        float inset = exp(min(d, 0.0) / 22.0) * inside * 0.45;
+        float inset = exp(min(d, 0.0) / 22.0) * inside * 0.45 * innerFade;
 
         float3 glowTint = mix(RM_PINK, RM_EMBER, emberMix * 0.48);
         float3 rimTint = mix(RM_EMBER, RM_WHITE, emberMix);
@@ -190,8 +196,9 @@ inline float rmStarLayer(
 
     col += coronaCol;
 
-    // Gentle filmic shoulder to keep the hot core from clipping harshly.
-    col = col / (1.0 + col * 0.18);
+    // A bounded shoulder: every channel stays in 0...1, so the white-hot rim rolls off to white
+    // instead of clipping one channel at a time into an off-palette fringe.
+    col = 1.0 - exp(-col * 1.15);
 
     return half4(half3(col), 1.0h);
 }

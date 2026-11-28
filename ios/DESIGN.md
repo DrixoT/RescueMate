@@ -38,12 +38,13 @@ between states instead of cutting. It is never a picture of something; it is the
 | `paused` | Home, protection off | Same orb | Corona at 30%, no breathing, no pink label |
 | `charging` | SOS being held | Same orb | Energy and interior plasma follow hold progress 0→1 |
 | `countdown` | Phase 1 | Orb grows to 86% of width | One shockwave pulse per second; interior plasma at 60% |
-| `alerting` | Phase 2 | Orb fills, rim turns white-hot | Steady high energy, no pulses |
+| `alerting` | Phase 2 | A white-hot cap cropped by the top edge; content starts below its rim | Steady high energy, no pulses |
 | `voice` | Assist | Orb, diameter 44% of width | Corona and plasma follow the audio level |
-| `ambient` | Every other screen | Low arc under the bottom edge, 45% brightness | Barely moving; content owns the screen |
+| `ambient` | Every other screen | Low arc just under the bottom edge, 45% brightness; only its haze shows | Barely moving; content owns the screen, and the tab bar's glass is never flooded |
 
 Rules:
-- There is exactly one Eclipse. Screens set its state; they do not draw their own glows, orbs or gradients.
+- There is exactly one Eclipse. Screens claim it while they are on screen (the most recent claim wins and
+  hands back when it leaves); they do not draw their own glows, orbs or gradients.
 - The orb on Home **is** the SOS control. No second panic button anywhere.
 - With Reduce Motion on, the shader renders a still frame per state and cross-fades between states; no
   shockwaves, no star parallax, no breathing.
@@ -62,7 +63,9 @@ Black is real black (`#000000`) so the OLED panel turns off around the corona.
 | `line` | white 8% | Hairlines, card borders |
 | `lineStrong` | white 16% | Focused field border, selected row |
 | `pink` | `#FF005C` | The brand and the emergency color: the corona, the one primary action, emergency states |
-| `pinkHot` | `#FF4B8B` | Pressed and highlighted pink, gradient partner |
+| `pinkHot` | `#FF4B8B` | Highlighted pink in the corona and progress rings |
+| `pinkAction` | `#E60053` | Fill of the one primary button (white label at 4.68:1) |
+| `pinkActionDeep` | `#C70048` | Its gradient partner and pressed fill (white label at 5.97:1) |
 | `ember` | `#FF9EC7` | The white-hot rim; countdown numerals in the last 10 s |
 | `pinkSoft` | pink 16% | Selected pill background, pink-tinted chips |
 | `violet` | `#52056B` | Nebula only. Never a UI color. |
@@ -77,8 +80,9 @@ Rules:
 - Pink is spent once per screen besides the Eclipse: the primary action, or the thing that is in an
   emergency state. A screen with three pink things has no primary action.
 - State is never color alone. `signal`, `amber` and `pink` statuses always carry a word and an SF Symbol.
-- White text on `pink` is 3.9:1, so pink-filled buttons use 17 pt semibold or larger (large-text AA).
-- No other hues. No gradients except the corona itself and `pink → pinkHot` on the filled primary button.
+- White text on `pink` is only 3.9:1, so text never sits on raw `pink`: the filled primary button uses
+  `pinkAction → pinkActionDeep`, which keeps its white label above 4.5:1.
+- No other hues. No gradients except the corona itself and the primary button's fill.
 
 ---
 
@@ -88,18 +92,19 @@ Three faces, three jobs, the same split the website uses.
 
 | Role | Face | Use |
 |---|---|---|
-| Brand / numerals | **Orbitron** (bundled, SIL OFL), weights 600–800 | The wordmark, the countdown, heart-rate and other hero numbers. Never sentences. |
-| Interface | **SF Pro** (system), expanded width for screen titles | Everything a person reads: titles, body, buttons, forms |
-| Telemetry | **SF Mono** (system), uppercase, tracked | Status words and eyebrows: `PROTECTED`, `// LIVE LOCATION`, `SENSOR 72 BPM` |
+| Brand | **Orbitron** (bundled, SIL OFL), weight 700 | The wordmark. Nothing else. |
+| Interface | **SF Pro** (system), expanded width for screen titles and numbers | Everything a person reads: titles, body, buttons, forms, the countdown and vital values (heart rate, blood type, accuracy) |
+| Telemetry | **SF Mono** (system), uppercase, tracked | Status words and eyebrows: `PROTECTED`, `LIVE LOCATION`, `SENSOR 72 BPM` |
 
 The website sets body copy in Rajdhani. The app does not: medical details and emergency instructions must be
-as legible as the system allows and must scale with Dynamic Type.
+as legible as the system allows and must scale with Dynamic Type. For the same reason no number is set in
+Orbitron: its 7, 1 and O misread at a glance, and the countdown is the one value that must never misread.
 
 | Style | Spec | Scales with |
 |---|---|---|
 | `wordmark` | Orbitron 700, 17 pt, tracking +3 | fixed |
-| `countdown` | Orbitron 800, 112 pt, monospaced digits | fixed (already the largest thing on screen) |
-| `heroNumber` | Orbitron 700, 44 pt, monospaced digits | `.largeTitle` |
+| `countdown` | SF Pro Expanded heavy, 112 pt, monospaced digits | fixed (already the largest thing on screen) |
+| `heroNumber` | SF Pro Expanded bold, 44 pt, monospaced digits | `.largeTitle` |
 | `screenTitle` | SF Pro Expanded semibold, 28 pt, tracking −0.4 | `.title` |
 | `sectionTitle` | SF Pro semibold, 20 pt | `.title3` |
 | `headline` | SF Pro semibold, 17 pt | `.headline` |
@@ -109,8 +114,9 @@ as legible as the system allows and must scale with Dynamic Type.
 | `telemetry` | SF Mono medium, 11 pt, uppercase, tracking +1.6 | `.caption2` |
 | `telemetryLarge` | SF Mono medium, 13 pt, uppercase, tracking +2 | `.footnote` |
 
-Rules: telemetry labels are at most three words and never a sentence. An eyebrow may start with `// `, one per
-screen at most. Sentence case everywhere else; no all-caps titles in SF Pro.
+Rules: telemetry labels are at most three words and never a sentence. The website's `// ` eyebrow prefix is
+not used in the app: to anyone who is not a developer it is noise, and it would sit on the most stressful
+screens. Sentence case everywhere else; no all-caps titles in SF Pro.
 
 ---
 
@@ -147,7 +153,8 @@ explains a state change or follows a finger.
 - Entering the countdown is one continuous move: the orb grows from Home into the countdown screen (matched
   geometry), it does not push or cut.
 - Lists reveal with a 30 ms stagger, 12 pt rise, once. Never on scroll.
-- Numbers change with a numeric content transition, never a cross-fade of the whole label.
+- Numbers in tiles change with a numeric content transition, never a cross-fade of the whole label. The
+  countdown is the exception: its digits change at once, with no roll or blur.
 
 Haptics are part of the interface, not garnish, because a frightened person may not be looking:
 
@@ -167,15 +174,15 @@ Haptics are part of the interface, not garnish, because a frightened person may 
 | Component | What it is |
 |---|---|
 | `EclipseBackground` | The shader, driven by one `EclipseState`. Placed once at the app root. |
-| `SOSCore` | The hold target over the orb: shield glyph, tick ring, progress arc, `HOLD FOR SOS` label. Hold 1.5 s. |
-| `StatusPill` | Dot + telemetry word (`PROTECTED`, `PAUSED`, `OFFLINE`). Dot pulses only for live states. |
+| `SOSCore` | The hold target over the orb: the word SOS, tick ring, progress arc, "Hold to call for help". Hold 1.5 s; only a finger that is still down, with the app in the foreground, can complete it. It works whether or not automatic protection is paused. |
+| `StatusPill` | One mark and a telemetry word: a breathing dot for a live state (`PROTECTED`, `ALERTING`), a symbol for a still one (`PAUSED`, `OFFLINE`, `NEEDS ATTENTION`). It never says `PROTECTED` while something protection depends on is missing. |
 | `GlassCard` | Smoked-glass container, radius `card`, padding `l`. |
 | `VitalTile` | Hero number + telemetry label + optional live trace (heart rate). Shows `—` and "No sensor" when empty; never fake values. |
 | `ContactRow` | Initials avatar, name, relationship, live status during an emergency (calling, reached, texted, failed). |
-| `PrimaryButton` | Full-width, 56 pt, pink fill, 17 pt semibold. One per screen. |
+| `PrimaryButton` | Full-width, 56 pt, `pinkAction` fill, white 17 pt semibold. One per screen. A pinned one sits on a fade to black (`BottomFade`), never in a glass tray. |
 | `SecondaryButton` | Full-width, 56 pt, smoked glass, 1 px `lineStrong`. |
 | `QuietButton` | Text-only, `textSecondary`, 44 pt. |
-| `SlideToCancel` | The only way to cancel a countdown: a thumb dragged across a track. A tap cannot cancel by accident. |
+| `SlideToCancel` | A thumb dragged across a track: the only way to cancel a countdown, and the only way to tell the circle "I'm safe" during an alert. Neither can be done by an accidental tap. |
 | `Field` | Smoked-glass text field, 56 pt, label above in `footnote`, error below in `amber` with an icon. |
 | `TagPicker` | Searchable chips for conditions, allergies, medications. |
 | `TelemetryLabel` | The mono eyebrow. |
@@ -197,15 +204,19 @@ flow covers the tab bar entirely; nothing else is reachable until it resolves.
 2. **Sign in** (`horizon`): Sign in with Apple, Continue with Google, Continue with email. Wordmark above.
 3. **Setup** (`ambient`, 4 steps with a progress bar): You → Medical details → Your circle (at least one
    contact) → Permissions (each with one sentence of why). Ends on "You're protected".
-4. **Guard** (`guard` / `paused`): wordmark and `StatusPill` on top; the orb with `SOSCore` centred in the
-   upper half; below it a row of two `VitalTile`s (heart rate, location) and a circle summary
+4. **Guard** (`guard` / `paused`): wordmark and `StatusPill` on top (`PROTECTED`, `NEEDS ATTENTION` or
+   `PAUSED`); when paused, one line says what is paused and that SOS still works, with a visible "Resume
+   protection"; the orb with `SOSCore` centred in the upper half and fixed to the Eclipse even when the cards
+   below scroll; below it a row of two `VitalTile`s (heart rate, location) and a circle summary
    ("3 people ready"); `ReadinessRow`s appear above the tiles only when something is wrong.
 5. **Countdown** (`countdown`): "Alerting your circle in", the countdown numerals inside the orb, the reason
    ("You held SOS" / "Possible fall detected" / "Unusual heart rate"), `SlideToCancel` ("Slide if you're OK"),
-   and a `SecondaryButton` "Alert now".
+   and a `SecondaryButton` "Alert now". A held SOS counts down 10 seconds (the person has already asked for
+   help; the pause only catches an accidental hold); a fall or a heart-rate trigger uses the length set in
+   Detection (60 seconds by default).
 6. **Alerting** (`alerting`): "Your circle is being alerted", `ContactRow`s with live status, the location
-   being shared, a "Call 911" `SecondaryButton` that dials, the assistant listening. "I'm safe" ends it and
-   tells the circle.
+   (said to be shared only once the server has it), "Call <local emergency number>" as the `PrimaryButton`,
+   and a slide to tell the circle "I'm safe".
 7. **Incoming alert** (`alerting`, for a contact who has the app): "<Name> needs help", the reason, a map
    with their live position, Call and Directions.
 8. **Circle** (`ambient`): ordered list of contacts (drag to reorder; order is call order), add from Contacts,
@@ -251,7 +262,7 @@ flow covers the tab bar entirely; nothing else is reachable until it resolves.
 
 - A second glowing object, orb or panic button.
 - Fake or placeholder data in a live screen ("SEARCHING..." that never resolves, sample heart rates).
-- Orbitron for anything a person has to read as a sentence.
+- Orbitron for anything but the wordmark.
 - Pink used as decoration; purple, blue or rainbow gradients; neon outlines on content cards.
 - Drop shadows, glass on glass, cards inside cards.
 - Emoji, exclamation marks, jargon, all-caps SF Pro.

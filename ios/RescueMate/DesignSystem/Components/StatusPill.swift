@@ -39,7 +39,7 @@ enum StatusTone: Sendable {
     }
 }
 
-/// Compact status pill: indicator dot + SF Symbol + monospaced telemetry word (DESIGN.md §2, §6).
+/// Compact status pill: a dot (live) or an SF Symbol (still) + a monospaced telemetry word (DESIGN.md §2, §6).
 /// The indicator dot pulses solely for live states and freezes cleanly under Reduce Motion.
 struct StatusPill: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -68,6 +68,11 @@ struct StatusPill: View {
     // Convenience presets matching DESIGN.md §6 and §7.
     static var protected: StatusPill {
         StatusPill("Protected", tone: .signal, systemImage: "checkmark.shield.fill", isLive: true)
+    }
+
+    /// Protection is on but something it depends on is missing (location, notifications, a contact).
+    static var needsAttention: StatusPill {
+        StatusPill("Needs attention", tone: .amber, systemImage: "exclamationmark.triangle.fill", isLive: false)
     }
 
     static var paused: StatusPill {
@@ -100,11 +105,15 @@ struct StatusPill: View {
     var body: some View {
         let shape = Capsule(style: .continuous)
         HStack(spacing: Spacing.s) {
-            liveDot
-            Image(systemName: systemImage)
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(tone.foreground)
-                .accessibilityHidden(true)
+            // One mark, not two: a breathing dot for a live state, a symbol for a still one.
+            if isLive {
+                liveDot
+            } else {
+                Image(systemName: systemImage)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(tone.foreground)
+                    .accessibilityHidden(true)
+            }
             Text(label)
                 .textStyle(.telemetry)
                 .foregroundStyle(tone == .neutral ? Color.rm.textSecondary : Color.rm.textPrimary)

@@ -13,6 +13,8 @@ struct VitalTile: View {
     let emptyCaption: String
     let traceSamples: [Double]?
     let accentColor: Color
+    let valueStyle: RMTextStyle
+    let fillHeight: Bool
     let isLoading: Bool
     let isDisabled: Bool
     let action: (() -> Void)?
@@ -26,6 +28,8 @@ struct VitalTile: View {
         emptyCaption: String = "No sensor",
         traceSamples: [Double]? = nil,
         accentColor: Color = Color.rm.signal,
+        valueStyle: RMTextStyle = .heroNumber,
+        fillHeight: Bool = false,
         isLoading: Bool = false,
         isDisabled: Bool = false,
         action: (() -> Void)? = nil
@@ -38,6 +42,8 @@ struct VitalTile: View {
         self.emptyCaption = emptyCaption
         self.traceSamples = traceSamples
         self.accentColor = accentColor
+        self.valueStyle = valueStyle
+        self.fillHeight = fillHeight
         self.isLoading = isLoading
         self.isDisabled = isDisabled
         self.action = action
@@ -91,12 +97,21 @@ struct VitalTile: View {
                 }
 
                 HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
-                    Text(hasValue ? (value ?? "—") : "—")
-                        .textStyle(.heroNumber)
-                        .foregroundStyle(hasValue ? Color.rm.textPrimary : Color.rm.textTertiary)
-                        .contentTransition(.numericText())
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.55)
+                    if valueStyle == .heroNumber {
+                        Text(hasValue ? (value ?? "—") : "—")
+                            .textStyle(.heroNumber)
+                            .foregroundStyle(hasValue ? Color.rm.textPrimary : Color.rm.textTertiary)
+                            .contentTransition(.numericText())
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.55)
+                    } else {
+                        Text(hasValue ? (value ?? "—") : "—")
+                            .textStyle(hasValue ? valueStyle : .heroNumber)
+                            .foregroundStyle(hasValue ? Color.rm.textPrimary : Color.rm.textTertiary)
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.8)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
 
                     if hasValue, let unit {
                         Text(unit)
@@ -114,14 +129,20 @@ struct VitalTile: View {
                     HeartTrace(samples: traceSamples, tint: accentColor)
                 }
 
+                if fillHeight && (traceSamples == nil || !hasValue) && valueStyle == .heroNumber {
+                    Spacer(minLength: 0)
+                }
+
                 if let footerText = hasValue ? caption : emptyCaption {
                     Text(footerText)
                         .textStyle(.footnote)
                         .foregroundStyle(hasValue ? Color.rm.textSecondary : Color.rm.textTertiary)
+                        .contentTransition(.numericText())
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            .frame(maxHeight: fillHeight ? .infinity : nil, alignment: .topLeading)
         }
     }
 

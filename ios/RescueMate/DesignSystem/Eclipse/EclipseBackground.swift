@@ -216,9 +216,9 @@ private struct EclipseShaderCanvas: View {
             let chargeCorona = liveChargeProgress * 0.55
             let chargeEmber = max(0, (liveChargeProgress - 0.7) / 0.3) * 0.35
 
-            let voiceEnergy = liveVoiceLevel * 1.15
-            let voiceFill = liveVoiceLevel * 0.72
-            let voiceCorona = liveVoiceLevel * 0.55
+            let voiceEnergy = liveVoiceLevel * 0.45
+            let voiceFill = liveVoiceLevel * 0.5
+            let voiceCorona = liveVoiceLevel * 0.2
 
             let totalEnergy = max(0, morph.baseEnergy + chargeEnergy + voiceEnergy)
             let totalFill = min(1.0, max(0, morph.baseFill + chargeFill + voiceFill))
@@ -241,7 +241,8 @@ private struct EclipseShaderCanvas: View {
                         .float2(Float(radiusSize.width), Float(radiusSize.height)),
                         .float(Float(totalEnergy)),
                         .float(Float(totalFill)),
-                        .float(Float(liveVoiceLevel)),
+                        // Damped: the voice moves the rim and the plasma, it does not flood the screen.
+                        .float(Float(liveVoiceLevel * 0.3)),
                         .float(Float(totalCorona)),
                         .float(pulseAge),
                         .float(Float(totalEmber)),
@@ -351,12 +352,13 @@ nonisolated struct EclipseMorphParameters: Equatable, Sendable, VectorArithmetic
             )
 
         case .guarding:
-            // Orb, diameter 52% of width (radius 26%), centre at 40% of height.
+            // Orb, diameter 52% of width (at least 200 pt), centre at 40% of height.
+            let r = EclipseGeometry.guardRadiusInWidth(for: size.width)
             return EclipseMorphParameters(
-                centerX: 0.50,
-                centerY: 0.40,
-                radiusXInWidth: 0.26,
-                radiusYInWidth: 0.26,
+                centerX: EclipseGeometry.guardCenterX,
+                centerY: EclipseGeometry.guardCenterY,
+                radiusXInWidth: r,
+                radiusYInWidth: r,
                 baseEnergy: 0.22,
                 baseFill: 0.0,
                 baseCorona: 1.0,
@@ -365,11 +367,12 @@ nonisolated struct EclipseMorphParameters: Equatable, Sendable, VectorArithmetic
 
         case .paused:
             // Same orb; corona at 30%, no breathing.
+            let r = EclipseGeometry.guardRadiusInWidth(for: size.width)
             return EclipseMorphParameters(
-                centerX: 0.50,
-                centerY: 0.40,
-                radiusXInWidth: 0.26,
-                radiusYInWidth: 0.26,
+                centerX: EclipseGeometry.guardCenterX,
+                centerY: EclipseGeometry.guardCenterY,
+                radiusXInWidth: r,
+                radiusYInWidth: r,
                 baseEnergy: 0.0,
                 baseFill: 0.0,
                 baseCorona: 0.30,
@@ -378,11 +381,12 @@ nonisolated struct EclipseMorphParameters: Equatable, Sendable, VectorArithmetic
 
         case .charging:
             // Same orb; energy and interior plasma added directly from finger progress without lag.
+            let r = EclipseGeometry.guardRadiusInWidth(for: size.width)
             return EclipseMorphParameters(
-                centerX: 0.50,
-                centerY: 0.40,
-                radiusXInWidth: 0.26,
-                radiusYInWidth: 0.26,
+                centerX: EclipseGeometry.guardCenterX,
+                centerY: EclipseGeometry.guardCenterY,
+                radiusXInWidth: r,
+                radiusYInWidth: r,
                 baseEnergy: 0.22,
                 baseFill: 0.0,
                 baseCorona: 1.0,
@@ -391,11 +395,12 @@ nonisolated struct EclipseMorphParameters: Equatable, Sendable, VectorArithmetic
 
         case .countdown:
             // Orb grows to 86% of width (radius 43%); interior plasma at 60%; 1 Hz shockwave.
+            let r = EclipseGeometry.countdownDiameterInWidth / 2.0
             return EclipseMorphParameters(
-                centerX: 0.50,
-                centerY: 0.42,
-                radiusXInWidth: 0.43,
-                radiusYInWidth: 0.43,
+                centerX: EclipseGeometry.countdownCenterX,
+                centerY: EclipseGeometry.countdownCenterY,
+                radiusXInWidth: r,
+                radiusYInWidth: r,
                 baseEnergy: 0.85,
                 baseFill: 0.60,
                 baseCorona: 1.25,
@@ -403,25 +408,28 @@ nonisolated struct EclipseMorphParameters: Equatable, Sendable, VectorArithmetic
             )
 
         case .alerting:
-            // Orb fills, rim turns white-hot (`ember`), steady high energy, no pulses.
+            // A white-hot cap cropped by the top edge: steady high energy, no pulses, and the
+            // content below it stays clear of the bright rim.
+            let r = EclipseGeometry.alertingDiameterInWidth / 2.0
             return EclipseMorphParameters(
-                centerX: 0.50,
-                centerY: 0.40,
-                radiusXInWidth: 0.46,
-                radiusYInWidth: 0.46,
-                baseEnergy: 1.45,
-                baseFill: 0.92,
-                baseCorona: 1.40,
+                centerX: EclipseGeometry.alertingCenterX,
+                centerY: EclipseGeometry.alertingRimBottomY - r / aspect,
+                radiusXInWidth: r,
+                radiusYInWidth: r,
+                baseEnergy: 1.2,
+                baseFill: 0.5,
+                baseCorona: 1.25,
                 emberMix: 1.0
             )
 
         case .voice:
             // Orb, diameter 44% of width (radius 22%); corona and plasma follow live audio level.
+            let r = EclipseGeometry.voiceDiameterInWidth / 2.0
             return EclipseMorphParameters(
-                centerX: 0.50,
-                centerY: 0.38,
-                radiusXInWidth: 0.22,
-                radiusYInWidth: 0.22,
+                centerX: EclipseGeometry.voiceCenterX,
+                centerY: EclipseGeometry.voiceCenterY,
+                radiusXInWidth: r,
+                radiusYInWidth: r,
                 baseEnergy: 0.22,
                 baseFill: 0.16,
                 baseCorona: 0.95,
@@ -429,12 +437,13 @@ nonisolated struct EclipseMorphParameters: Equatable, Sendable, VectorArithmetic
             )
 
         case .ambient:
-            // Low arc under the bottom edge, 45% brightness, barely moving.
+            // Low arc just under the bottom edge, 45% brightness, barely moving: only its haze shows,
+            // so the tab bar's glass is never flooded by the rim.
             let ryInHeight = 0.28
             let ryInWidth = ryInHeight * aspect
             return EclipseMorphParameters(
                 centerX: 0.50,
-                centerY: 0.92 + ryInHeight,
+                centerY: 1.03 + ryInHeight,
                 radiusXInWidth: 1.15,
                 radiusYInWidth: ryInWidth,
                 baseEnergy: 0.02,

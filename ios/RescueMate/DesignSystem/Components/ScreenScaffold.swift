@@ -70,19 +70,17 @@ struct ScreenScaffold<HeaderAccessory: View, Content: View, BottomBar: View>: Vi
     }
 
     private var floatingBottomBar: some View {
-        GlassEffectContainer(spacing: Spacing.m) {
-            VStack(spacing: Spacing.m) {
-                bottomBar()
-            }
-            .padding(Spacing.l)
-            .frame(maxWidth: .infinity)
-            .liquidGlassChrome(cornerRadius: Radius.card)
+        // The action sits on a fade to black, not in a glass tray: scrolled content disappears
+        // beneath it instead of smearing through, and the button is never glass on glass.
+        VStack(spacing: Spacing.m) {
+            bottomBar()
         }
         .padding(.horizontal, Spacing.gutter)
-        .padding(.top, Spacing.s)
+        .padding(.top, Spacing.xl)
         .padding(.bottom, Spacing.s)
+        .frame(maxWidth: .infinity)
         .background(alignment: .bottom) {
-            EclipseScrim(placement: .bottom)
+            BottomFade()
                 .ignoresSafeArea(edges: .bottom)
         }
     }
@@ -126,4 +124,23 @@ extension ScreenScaffold where BottomBar == EmptyView {
     }
     .environment(eclipse)
     .preferredColorScheme(.dark)
+}
+
+/// Opaque black under a bottom action bar, feathering to clear above it. Content that scrolls behind a
+/// pinned action or the tab bar fades out instead of colliding with it.
+struct BottomFade: View {
+    var body: some View {
+        LinearGradient(
+            stops: [
+                .init(color: .clear, location: 0.0),
+                .init(color: Color.rm.void.opacity(Metrics.bottomFadeMidOpacity), location: 0.3),
+                .init(color: Color.rm.void, location: 0.55),
+                .init(color: Color.rm.void, location: 1.0),
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
 }

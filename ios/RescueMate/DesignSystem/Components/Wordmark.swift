@@ -11,6 +11,9 @@ struct Wordmark: View {
                 Text("RESCUEMATE")
                     .textStyle(.wordmark)
                     .foregroundStyle(Color.rm.textPrimary)
+                    // One line always: beside a status pill on a narrow phone it tightens, it never wraps.
+                    .lineLimit(1)
+                    .minimumScaleFactor(Metrics.wordmarkMinimumScale)
             }
         }
         .accessibilityElement(children: .ignore)
