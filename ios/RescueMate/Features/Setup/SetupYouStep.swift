@@ -60,15 +60,12 @@ struct SetupYouStep: View {
             dateOfBirthSection
             bloodTypeSection
         }
-        .onAppear {
-            if let birthDate, let date = Self.date(from: birthDate) {
-                pickerDate = date
-            }
-        }
     }
 
     // MARK: - Date of Birth (Optional)
 
+    /// The wheel's value is a draft: nothing reaches `birthDate` until "Done", so opening the picker
+    /// and leaving never saves a date the person didn't choose.
     private var dateOfBirthSection: some View {
         VStack(alignment: .leading, spacing: Spacing.s) {
             HStack {
@@ -86,68 +83,44 @@ struct SetupYouStep: View {
                 borderColor: birthDateError != nil ? Color.rm.amber : Color.rm.line
             ) {
                 VStack(alignment: .leading, spacing: Spacing.m) {
-                    HStack(spacing: Spacing.m) {
-                        Image(systemName: "calendar")
-                            .font(.body.weight(.regular))
-                            .foregroundStyle(birthDate == nil ? Color.rm.textTertiary : Color.rm.textPrimary)
-                            .accessibilityHidden(true)
+                    let rowLayout = dynamicTypeSize.isAccessibilitySize
+                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: Spacing.m))
+                        : AnyLayout(HStackLayout(spacing: Spacing.m))
 
-                        VStack(alignment: .leading, spacing: Spacing.xs) {
+                    rowLayout {
+                        HStack(spacing: Spacing.m) {
+                            Image(systemName: "calendar")
+                                .font(.body.weight(.regular))
+                                .foregroundStyle(birthDate == nil ? Color.rm.textTertiary : Color.rm.textPrimary)
+                                .accessibilityHidden(true)
+
                             Text(formattedBirthDate ?? "Not set")
                                 .textStyle(.body)
                                 .foregroundStyle(birthDate == nil ? Color.rm.textTertiary : Color.rm.textPrimary)
-                                .fixedSize(horizontal: false, vertical: true)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel("Date of birth, \(formattedBirthDate ?? "not set")")
+
+                        if !dynamicTypeSize.isAccessibilitySize {
+                            Spacer(minLength: Spacing.s)
                         }
 
-                        Spacer(minLength: Spacing.s)
-
-                        if birthDate != nil {
-                            Button {
-                                Haptics.shared.selection()
-                                withAnimation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion)) {
-                                    birthDate = nil
-                                    birthDateError = nil
+                        HStack(spacing: Spacing.s) {
+                            if isPickingDate {
+                                dateTextButton("Cancel", accessibilityLabel: "Cancel choosing date of birth") {
                                     isPickingDate = false
                                 }
-                            } label: {
-                                Text("Clear")
-                                    .textStyle(.footnote)
-                                    .foregroundStyle(Color.rm.textTertiary)
-                                    .frame(minWidth: Metrics.minHitTarget, minHeight: Metrics.minHitTarget)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("Clear date of birth")
-                        }
-
-                        Button {
-                            Haptics.shared.selection()
-                            withAnimation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion)) {
-                                if !isPickingDate {
-                                    if let existing = birthDate, let date = Self.date(from: existing) {
-                                        pickerDate = date
-                                    } else {
-                                        pickerDate = Self.defaultPickerDate
-                                        birthDate = Self.birthDate(from: pickerDate)
-                                    }
+                            } else if birthDate != nil {
+                                dateTextButton("Clear", accessibilityLabel: "Clear date of birth") {
+                                    birthDate = nil
                                     birthDateError = nil
                                 }
-                                isPickingDate.toggle()
                             }
-                        } label: {
-                            Text(isPickingDate ? "Done" : (birthDate == nil ? "Add" : "Change"))
-                                .textStyle(.footnote)
-                                .foregroundStyle(Color.rm.textPrimary)
-                                .padding(.horizontal, Spacing.m)
-                                .frame(minHeight: Metrics.minHitTarget)
-                                .background(Capsule(style: .continuous).fill(Color.rm.neutralSoft))
-                                .overlay {
-                                    Capsule(style: .continuous)
-                                        .strokeBorder(Color.rm.lineStrong, lineWidth: Stroke.hairline)
-                                }
+
+                            dateCapsuleButton
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(isPickingDate ? "Finish choosing date of birth" : "Choose date of birth")
                     }
 
                     if isPickingDate {
@@ -163,10 +136,6 @@ struct SetupYouStep: View {
                         .datePickerStyle(.wheel)
                         .labelsHidden()
                         .frame(maxWidth: .infinity)
-                        .onChange(of: pickerDate) { _, newValue in
-                            birthDate = Self.birthDate(from: newValue)
-                            birthDateError = nil
-                        }
                         .transition(.opacity)
                     }
                 }
@@ -186,6 +155,56 @@ struct SetupYouStep: View {
                 .transition(.opacity)
             }
         }
+    }
+
+    /// "Add" / "Change" opens the wheel on the saved date (or a neutral starting point); "Done" saves it.
+    private var dateCapsuleButton: some View {
+        Button {
+            Haptics.shared.selection()
+            withAnimation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion)) {
+                if isPickingDate {
+                    birthDate = Self.birthDate(from: pickerDate)
+                    birthDateError = nil
+                } else {
+                    pickerDate = birthDate.flatMap(Self.date(from:)) ?? Self.defaultPickerDate
+                }
+                isPickingDate.toggle()
+            }
+        } label: {
+            Text(isPickingDate ? "Done" : (birthDate == nil ? "Add" : "Change"))
+                .textStyle(.footnote)
+                .foregroundStyle(Color.rm.textPrimary)
+                .lineLimit(1)
+                .padding(.horizontal, Spacing.m)
+                .frame(minHeight: Metrics.minHitTarget)
+                .background(Capsule(style: .continuous).fill(Color.rm.neutralSoft))
+                .overlay {
+                    Capsule(style: .continuous)
+                        .strokeBorder(Color.rm.lineStrong, lineWidth: Stroke.hairline)
+                }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(isPickingDate ? "Save date of birth" : "Choose date of birth")
+    }
+
+    private func dateTextButton(
+        _ title: String,
+        accessibilityLabel: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button {
+            Haptics.shared.selection()
+            withAnimation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion)) { action() }
+        } label: {
+            Text(title)
+                .textStyle(.footnote)
+                .foregroundStyle(Color.rm.textTertiary)
+                .lineLimit(1)
+                .frame(minWidth: Metrics.minHitTarget, minHeight: Metrics.minHitTarget)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(accessibilityLabel)
     }
 
     // MARK: - Blood Type (Optional)
@@ -271,9 +290,10 @@ struct SetupYouStep: View {
 
     private var formattedBirthDate: String? {
         guard let birthDate, let date = Self.date(from: birthDate) else { return nil }
-        return date.formatted(.dateTime.day().month(.wide).year())
+        return date.formatted(.dateTime.month(.abbreviated).day().year())
     }
 
+    /// Where the wheel starts when no date is saved. Never saved on its own.
     private static var defaultPickerDate: Date {
         var components = DateComponents()
         components.year = 1995
