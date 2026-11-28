@@ -4,6 +4,7 @@ import SwiftUI
 /// What a responder needs at a glance: name, age, blood type, conditions, allergies, medications.
 struct MedicalIDCard: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var medical: MedicalProfile { model.data.medical }
     private var name: String? { model.data.user.map(\.name).flatMap { $0.isEmpty ? nil : $0 } }
@@ -12,17 +13,25 @@ struct MedicalIDCard: View {
     var body: some View {
         GlassCard(padding: Spacing.xl) {
             VStack(alignment: .leading, spacing: Spacing.l) {
-                HStack {
-                    TelemetryLabel("Medical ID", color: Color.rm.pink, systemImage: "staroflife.fill")
-                    Spacer(minLength: Spacing.s)
-                    if model.data.settings.sharesMedicalDetails {
-                        TelemetryLabel("Shared in an emergency", systemImage: "person.2.fill")
-                    } else {
-                        TelemetryLabel("Not shared", systemImage: "lock.fill")
+                // One line when it fits; on a narrow phone or at large text the sharing word drops below.
+                ViewThatFits(in: .horizontal) {
+                    HStack {
+                        TelemetryLabel("Medical ID", color: Color.rm.pink, systemImage: "staroflife.fill")
+                        Spacer(minLength: Spacing.s)
+                        sharing
+                    }
+                    VStack(alignment: .leading, spacing: Spacing.xs) {
+                        TelemetryLabel("Medical ID", color: Color.rm.pink, systemImage: "staroflife.fill")
+                        sharing
                     }
                 }
 
-                HStack(alignment: .top, spacing: Spacing.l) {
+                // At accessibility sizes the blood type goes under the name, so neither squeezes the other.
+                let isStacked = dynamicTypeSize.isAccessibilitySize
+                let identity = isStacked
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: Spacing.l))
+                    : AnyLayout(HStackLayout(alignment: .top, spacing: Spacing.l))
+                identity {
                     VStack(alignment: .leading, spacing: Spacing.xs) {
                         Text(name ?? "Add your name")
                             .textStyle(.sectionTitle)
@@ -35,8 +44,8 @@ struct MedicalIDCard: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
-                    Spacer(minLength: 0)
-                    VStack(alignment: .trailing, spacing: Spacing.xs) {
+                    if !isStacked { Spacer(minLength: 0) }
+                    VStack(alignment: isStacked ? .leading : .trailing, spacing: Spacing.xs) {
                         TelemetryLabel("Blood")
                         Text(medical.bloodType?.rawValue ?? "—")
                             .textStyle(.heroNumber)
@@ -76,6 +85,14 @@ struct MedicalIDCard: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityHint("Double-tap to edit your medical details.")
+    }
+
+    @ViewBuilder private var sharing: some View {
+        if model.data.settings.sharesMedicalDetails {
+            TelemetryLabel("Shared in an emergency", systemImage: "person.2.fill")
+        } else {
+            TelemetryLabel("Not shared", systemImage: "lock.fill")
+        }
     }
 
     private var chips: [Chip] {

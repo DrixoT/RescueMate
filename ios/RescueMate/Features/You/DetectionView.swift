@@ -8,6 +8,7 @@ struct DetectionView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var countdownSelection
 
+    /// Every option stays within 30…900 s: the backend refuses a deadline more than 15 minutes ahead.
     private static let countdowns = [30, 60, 90]
 
     private var settings: AppSettings { model.data.settings }
@@ -104,7 +105,7 @@ struct DetectionView: View {
                     Text("Countdown")
                         .textStyle(.headline)
                         .foregroundStyle(Color.rm.textPrimary)
-                    Text("How long you have to say you're OK before your circle is alerted.")
+                    Text("How long you have to say you're OK after a fall or an unusual heart rate. A held SOS always counts down 10 seconds, because you've already asked for help.")
                         .textStyle(.footnote)
                         .foregroundStyle(Color.rm.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
