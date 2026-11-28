@@ -52,6 +52,17 @@ final class LiveLocationService: NSObject, LocationService, @preconcurrency CLLo
         precisionUpdates.stream(initial: .some(hasAccess ? manager.accuracyAuthorization : nil))
     }
 
+    func isPrecise() -> AsyncStream<Bool> {
+        let updates = precision()
+        return AsyncStream { continuation in
+            let task = Task {
+                for await accuracy in updates { continuation.yield(accuracy != .reducedAccuracy) }
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
     func requestAccess(always: Bool) async -> LocationAccess {
         if let authorizationRequest { return await authorizationRequest.value }
         guard UIApplication.shared.applicationState == .active else { return authorization }

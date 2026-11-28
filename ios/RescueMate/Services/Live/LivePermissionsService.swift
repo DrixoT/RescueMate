@@ -24,6 +24,7 @@ struct LivePermissionsService: PermissionsService {
             case .granted: .granted
             @unknown default: .unavailable
             }
+        case .speech: speechStatus()
         case .bluetooth: heartRate.permissionStatus
         case .contacts:
             switch CNContactStore.authorizationStatus(for: .contacts) {
@@ -59,6 +60,8 @@ struct LivePermissionsService: PermissionsService {
         case .microphone:
             guard hasUsageString("NSMicrophoneUsageDescription") else { return .unavailable }
             _ = await AVAudioApplication.requestRecordPermission()
+        case .speech:
+            return await requestSpeech()
         case .bluetooth:
             return await heartRate.requestBluetoothPermission()
         case .contacts:
