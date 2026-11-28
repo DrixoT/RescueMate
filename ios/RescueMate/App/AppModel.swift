@@ -14,7 +14,9 @@ struct IncomingAlert: Identifiable, Equatable {
 
 /// One thing that stops RescueMate from working fully, with what fixes it.
 struct ReadinessItem: Identifiable, Equatable {
-    enum Kind: Hashable { case noContacts, offline, location, preciseLocation, notifications, motion, sensor, backup }
+    /// Approximate location is a `.location` item (it applies only once location is allowed), and a failed
+    /// backup an `.offline` one (shown only while online), so each kind appears at most once.
+    enum Kind: Hashable { case noContacts, offline, location, notifications, motion, sensor }
     enum Fix: Equatable {
         case addContact
         case allow(Permission)
@@ -122,7 +124,7 @@ final class AppModel {
             items.append(item)
         }
         if permissions[.location] == .granted, !isLocationPrecise {
-            items.append(ReadinessItem(id: .preciseLocation, title: "Precise location is off",
+            items.append(ReadinessItem(id: .location, title: "Precise location is off",
                                        detail: "Your circle would only see a rough area, not where you are.",
                                        fix: .openSettings))
         }
@@ -159,8 +161,8 @@ final class AppModel {
         case (.connecting, .ready), (.connected, .ready):
             break
         }
-        if case .signedIn = session, !isBackedUp {
-            items.append(ReadinessItem(id: .backup, title: "Not backed up yet",
+        if case .signedIn = session, !isBackedUp, isOnline {
+            items.append(ReadinessItem(id: .offline, title: "Not backed up yet",
                                        detail: "Your details are safe on this iPhone and back up when your account can be reached.",
                                        fix: nil))
         }
