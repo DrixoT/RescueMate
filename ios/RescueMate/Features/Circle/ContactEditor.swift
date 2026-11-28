@@ -18,12 +18,19 @@ struct ContactDraft: Identifiable {
 }
 
 /// Name, mobile number with country code, and relationship, validated before anything is saved.
+///
+/// Presentable from anywhere (Circle, Setup): it reads only the `circle` it is given and hands the validated
+/// contact to `onSave`; the caller stores it. A new contact keeps its draft's id, so the caller can tell an add
+/// (an id not in its list) from an edit. The five-person limit and duplicate numbers are checked against `circle`.
 struct ContactEditor: View {
-    @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State var draft: ContactDraft
+    /// The caller's contacts, in call order.
+    let circle: [EmergencyContact]
+    /// Called once with the validated contact, just before the editor dismisses.
+    let onSave: (EmergencyContact) -> Void
     /// Removes the contact with a chance to undo; only offered when editing.
     var onRemove: ((EmergencyContact) -> Void)?
     @State private var nameError: String?
@@ -33,11 +40,19 @@ struct ContactEditor: View {
     private static let relationships = ["Partner", "Parent", "Sibling", "Child", "Friend", "Neighbor", "Doctor"]
 
     private var isEditing: Bool { draft.existingID != nil }
+    private var isFull: Bool { !isEditing && circle.count >= CircleLimit.max }
 
     var body: some View {
         NavigationStack {
             ScreenScaffold(title: isEditing ? "Edit contact" : "Add a contact") {
                 VStack(alignment: .leading, spacing: Spacing.xl) {
+                    if isFull {
+                        Label("Your circle is full. RescueMate calls up to five people; remove someone to add another.",
+                              systemImage: "exclamationmark.triangle.fill")
+                            .textStyle(.footnote)
+                            .foregroundStyle(Color.rm.amber)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     Field(label: "Name", text: $draft.name, placeholder: "Their full name", error: nameError,
                           systemImage: "person", textContentType: .name, submitLabel: .next)
                     VStack(alignment: .leading, spacing: Spacing.m) {
@@ -60,7 +75,7 @@ struct ContactEditor: View {
                     }
                 }
             } bottomBar: {
-                PrimaryButton(isEditing ? "Save changes" : "Add to circle", action: save)
+                PrimaryButton(isEditing ? "Save changes" : "Add to circle", isDisabled: isFull, action: save)
             }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -106,28 +121,24 @@ struct ContactEditor: View {
         relationship = draft.relationship.trimmingCharacters(in: .whitespacesAndNewlines)
         if relationship.isEmpty { relationshipError = "Say how you know them." }
         if phoneError == nil,
-           let twin = model.data.contacts.first(where: { $0.phone == phone && $0.id != draft.existingID }) {
+           let twin = circle.first(where: { $0.phone == phone && $0.id != draft.existingID }) {
             phoneError = "\(twin.name) already has this number in your circle."
         }
-        guard nameError == nil, phoneError == nil, relationshipError == nil else {
+        guard !isFull, nameError == nil, phoneError == nil, relationshipError == nil else {
             Haptics.shared.error()
             return
         }
-        model.update { data in
-            if let id = draft.existingID, let index = data.contacts.firstIndex(where: { $0.id == id }) {
-                data.contacts[index].name = name
-                data.contacts[index].phone = phone
-                data.contacts[index].relationship = relationship
-            } else if data.contacts.count < CircleLimit.max {
-                data.contacts.append(EmergencyContact(id: UUID().uuidString, name: name, phone: phone,
-                                                      relationship: relationship))
-            }
-        }
+        var contact = circle.first(where: { $0.id == draft.existingID })
+            ?? EmergencyContact(id: draft.id.uuidString, name: name, phone: phone, relationship: relationship)
+        contact.name = name
+        contact.phone = phone
+        contact.relationship = relationship
+        onSave(contact)
         dismiss()
     }
 
     private func remove() {
-        guard let contact = model.data.contacts.first(where: { $0.id == draft.existingID }) else { return }
+        guard let contact = circle.first(where: { $0.id == draft.existingID }) else { return }
         dismiss()
         onRemove?(contact)
     }
@@ -141,14 +152,15 @@ enum CircleLimit {
 #Preview("Add") {
     Color.clear.sheet(isPresented: .constant(true)) {
         ContactEditor(draft: ContactDraft(name: "Riley Chen", phone: "+1 (415) 555-0104",
-                                          phoneChoices: ["+1 (415) 555-0104", "+1 (415) 555-0199"]))
+                                          phoneChoices: ["+1 (415) 555-0104", "+1 (415) 555-0199"]),
+                      circle: PreviewPersona.contacts, onSave: { _ in })
     }
     .previewApp(.circle)
 }
 
 #Preview("Edit") {
     Color.clear.sheet(isPresented: .constant(true)) {
-        ContactEditor(draft: .editing(PreviewPersona.contacts[0]))
+        ContactEditor(draft: .editing(PreviewPersona.contacts[0]), circle: PreviewPersona.contacts, onSave: { _ in })
     }
     .previewApp(.circle)
 }

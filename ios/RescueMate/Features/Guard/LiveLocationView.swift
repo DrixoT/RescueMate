@@ -8,6 +8,7 @@ struct LiveLocationView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     @State private var access: LocationAccess?
     @State private var fix: Coordinate?
@@ -43,6 +44,7 @@ struct LiveLocationView: View {
         }
         .ignoresSafeArea(edges: .top)
         .scrollBounceBehavior(.basedOnSize)
+        .safeAreaInset(edge: .bottom, spacing: 0) { shareBar }
         .animation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion), value: fix == nil)
         .animation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion), value: access)
         .task { await watchAccess() }
@@ -103,7 +105,7 @@ struct LiveLocationView: View {
     private var details: some View {
         VStack(alignment: .leading, spacing: Spacing.xl) {
             VStack(alignment: .leading, spacing: Spacing.xs) {
-                TelemetryLabel(fix == nil || isCurrent ? "Live location" : "Last known location", prefixed: true,
+                TelemetryLabel(fix == nil || isCurrent ? "Live location" : "Last known location",
                                color: fix != nil && !isCurrent ? Color.rm.amber : Color.rm.textTertiary)
                 Text(title)
                     .textStyle(.screenTitle)
@@ -155,17 +157,25 @@ struct LiveLocationView: View {
     private func readings(_ fix: Coordinate) -> some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let age = max(0, context.date.timeIntervalSince(fix.timestamp))
+            // Side by side at equal height; stacked at accessibility sizes so the hero numbers never shrink or clip.
+            let isStacked = dynamicTypeSize.isAccessibilitySize
+            let tiles = isStacked
+                ? AnyLayout(VStackLayout(spacing: Spacing.m))
+                : AnyLayout(HStackLayout(alignment: .top, spacing: Spacing.m))
             VStack(alignment: .leading, spacing: Spacing.m) {
-                HStack(spacing: Spacing.m) {
+                tiles {
                     VitalTile(label: "Accuracy", systemImage: "scope",
                               value: fix.accuracy.formatted(.number.precision(.fractionLength(0))), unit: "m",
-                              caption: fix.accuracy <= preciseAccuracy ? "Precise" : "Approximate")
+                              caption: fix.accuracy <= preciseAccuracy ? "Precise" : "Approximate",
+                              fillHeight: !isStacked)
                     VitalTile(label: "Updated", systemImage: "clock",
                               value: age < 60 ? "\(Int(age))" : "\(Int(age / 60))",
                               unit: age < 60 ? "sec ago" : "min ago",
                               caption: fix.timestamp.formatted(date: .omitted, time: .shortened),
-                              accentColor: isCurrent ? Color.rm.signal : Color.rm.amber)
+                              accentColor: isCurrent ? Color.rm.signal : Color.rm.amber,
+                              fillHeight: !isStacked)
                 }
+                .fixedSize(horizontal: false, vertical: !isStacked)
                 if !isCurrent {
                     Label("This is where you were last seen. RescueMate is looking for a fresh fix.",
                           systemImage: "exclamationmark.triangle.fill")
@@ -203,36 +213,47 @@ struct LiveLocationView: View {
     }
 
     private var truth: some View {
-        VStack(alignment: .leading, spacing: Spacing.l) {
-            GlassCard {
-                HStack(alignment: .top, spacing: Spacing.m) {
-                    Image(systemName: "lock.fill")
-                        .font(.body.weight(.semibold))
+        GlassCard {
+            HStack(alignment: .top, spacing: Spacing.m) {
+                Image(systemName: "lock.fill")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(Color.rm.textSecondary)
+                    .frame(width: Metrics.iconLarge)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: Spacing.xs) {
+                    Text("Shared only in an emergency")
+                        .textStyle(.headline)
+                        .foregroundStyle(Color.rm.textPrimary)
+                    Text(model.emergency.state.isIdle
+                         ? "Your circle sees where you are only while they're being alerted. Right now, nobody can."
+                         : "Your circle can see where you are until you tell them you're safe.")
+                        .textStyle(.footnote)
                         .foregroundStyle(Color.rm.textSecondary)
-                        .frame(width: Metrics.iconLarge)
-                        .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: Spacing.xs) {
-                        Text("Shared only in an emergency")
-                            .textStyle(.headline)
-                            .foregroundStyle(Color.rm.textPrimary)
-                        Text(model.emergency.state.isIdle
-                             ? "Your circle sees where you are only while they're being alerted. Right now, nobody can."
-                             : "Your circle can see where you are until you tell them you're safe.")
-                            .textStyle(.footnote)
-                            .foregroundStyle(Color.rm.textSecondary)
-                    }
-                    .fixedSize(horizontal: false, vertical: true)
                 }
+                .fixedSize(horizontal: false, vertical: true)
             }
-            .accessibilityElement(children: .combine)
+        }
+        .accessibilityElement(children: .combine)
+    }
 
-            if let fix, let url = fix.mapsURL {
-                ShareLink(item: url, message: Text("Here's where I am.")) {
-                    Label("Send my location", systemImage: "square.and.arrow.up")
-                }
-                .buttonStyle(.rmSecondary)
-                .accessibilityHint("Sends a map link to someone you choose.")
+    /// The share action is pinned above the tab bar on a fade to black, like every pinned action
+    /// (`ScreenScaffold`): it can never sit flush against the tab bar, and the details scroll away beneath it.
+    @ViewBuilder private var shareBar: some View {
+        if let fix, let url = fix.mapsURL {
+            ShareLink(item: url, message: Text("Here's where I am.")) {
+                Label("Send my location", systemImage: "square.and.arrow.up")
             }
+            .buttonStyle(.rmSecondary)
+            .accessibilityHint("Sends a map link to someone you choose.")
+            .padding(.horizontal, Spacing.gutter)
+            .padding(.top, Spacing.xl)
+            .padding(.bottom, Spacing.s)
+            .frame(maxWidth: .infinity)
+            .background(alignment: .bottom) {
+                BottomFade()
+                    .ignoresSafeArea(edges: .bottom)
+            }
+            .transition(.opacity)
         }
     }
 

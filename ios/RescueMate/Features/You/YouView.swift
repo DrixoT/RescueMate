@@ -32,6 +32,8 @@ struct YouView: View {
             }
             .containerBackground(.clear, for: .navigation)
         }
+        // Tab roots carry no navigation bar, so the title sits at the same height on Circle, Assist and You.
+        .toolbar(.hidden, for: .navigationBar)
         .eclipse(.ambient)
     }
 
