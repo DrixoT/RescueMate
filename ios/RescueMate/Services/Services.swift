@@ -49,10 +49,16 @@ protocol CloudSync: Sendable {
 
 // MARK: - Alerting
 
+enum AlertDispatchError: Error, Equatable {
+    /// `cancel` arrived after the backend started alerting the circle; send `resolve` instead.
+    case alreadyAlerting
+}
+
 protocol AlertDispatcher: Sendable {
     /// Hands the emergency to the backend, which alerts `circle` at `request.deadline` unless cancelled.
     /// Idempotent per `request.eventID`; a deadline in the past means now.
     func arm(_ request: ArmRequest, senderName: String, circle: [EmergencyContact], medicalSummary: String?) async throws
+    /// Throws `AlertDispatchError.alreadyAlerting` when the circle is already being alerted.
     func cancel(eventID: String) async throws
     func alertNow(eventID: String) async throws
     func updateLocation(eventID: String, _ location: Coordinate) async throws

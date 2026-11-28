@@ -11,12 +11,19 @@ import Foundation
 //  2. "I'm OK" before the deadline cancels (`cancelRemote`). At or after the deadline the deadline has won:
 //     the same gesture marks the user safe, which tells the circle (`resolveRemote`). After the deadline the
 //     user can only mark themselves safe.
-//  3. Every remote call is retried with backoff (2, 4, 8, 16, then every 30 s) until it is acknowledged,
-//     including cancel and resolve, so a false alarm cancelled offline still reaches the backend.
-//  4. If the backend has not acknowledged the current deadline when alerting starts, the machine keeps
+//  3. Every remote call is retried with backoff (2, 4, 8, 16, then every 30 s) until it is acknowledged.
+//     Cancels and all-clears go into the `outbox`, which is persisted: they survive dismissing the screen,
+//     a new emergency and a relaunch, are re-sent at launch and when the network returns, and expire after
+//     24 hours.
+//  4. A cancel that reaches the backend after it started alerting is rejected (`cancelRejected`). The
+//     resolution then becomes "marked safe" and the all-clear is sent, so the circle is told it was a
+//     false alarm.
+//  5. If the backend has not acknowledged the current deadline when alerting starts, the machine keeps
 //     retrying and `canFallBackToDirectCall` is true, so the screen offers "Call <first contact>" and a
 //     pre-filled message the user sends themselves.
-//  5. `arm` is an idempotent upsert keyed by event id: retries re-send it with the deadline that applies
+//  6. With nobody in the circle nothing is sent and nothing retried (`RemoteStatus.noCircle`); the
+//     countdown still runs and the screens offer the local emergency number.
+//  7. `arm` is an idempotent upsert keyed by event id: retries re-send it with the deadline that applies
 //     now, and a deadline in the past means "alert now".
 // A second trigger while one is active is ignored. A snapshot restored after its deadline goes straight
 // to alerting.
@@ -29,6 +36,8 @@ public enum RemoteStatus: Codable, Sendable, Equatable {
     case confirmed
     /// The last `attempts` calls failed; a retry is scheduled.
     case failing(attempts: Int, reason: String)
+    /// The circle is empty: nothing is sent and nothing retried.
+    case noCircle
 
     var failures: Int {
         if case .failing(let attempts, _) = self { attempts } else { 0 }
@@ -51,10 +60,49 @@ public enum EmergencyState: Codable, Sendable, Equatable {
 
     public var isIdle: Bool { self == .idle }
 
+    var remote: RemoteStatus? {
+        switch self {
+        case .idle: nil
+        case .countdown(_, _, let r), .alerting(_, _, _, let r), .resolved(_, _, _, let r): r
+        }
+    }
+
     /// The screen should offer a direct call and message: the circle is due to be alerted but the backend
     /// has not acknowledged it.
     public var canFallBackToDirectCall: Bool {
-        if case .alerting(_, _, _, let remote) = self { remote != .confirmed } else { false }
+        if case .alerting(_, _, _, let remote) = self { remote != .confirmed && remote != .noCircle } else { false }
+    }
+
+    /// Nobody can be alerted: the circle is empty. The screens offer the emergency number instead.
+    public var hasNobodyToAlert: Bool { remote == .noCircle }
+}
+
+/// A cancel or all-clear the backend has not acknowledged yet.
+public struct PendingResolution: Codable, Sendable, Equatable, Identifiable {
+    /// After this long an undelivered resolution is dropped: the circle has long since acted on the alert.
+    public static let lifetime: TimeInterval = 24 * 60 * 60
+
+    public var record: EmergencyRecord
+    public var failures: Int
+
+    public var id: String { record.id }
+
+    public init(record: EmergencyRecord, failures: Int = 0) {
+        self.record = record
+        self.failures = failures
+    }
+
+    func hasExpired(at now: Date) -> Bool { now.timeIntervalSince(record.resolvedAt) >= Self.lifetime }
+}
+
+/// What the machine owns and what is persisted: the current emergency and the undelivered resolutions.
+public struct EmergencySnapshot: Codable, Sendable, Equatable {
+    public var current: EmergencyState
+    public var outbox: [PendingResolution]
+
+    public init(current: EmergencyState = .idle, outbox: [PendingResolution] = []) {
+        self.current = current
+        self.outbox = outbox
     }
 }
 
@@ -77,7 +125,8 @@ public struct ArmRequest: Codable, Sendable, Equatable {
 
 public struct EmergencyMachine: Sendable {
     public enum Input: Sendable, Equatable {
-        case trigger(TriggerKind, id: String, at: Date, location: Coordinate?)
+        /// `hasCircle` is false when nobody is in the circle.
+        case trigger(TriggerKind, id: String, at: Date, location: Coordinate?, hasCircle: Bool)
         case userIsOK(at: Date)
         case alertNow(at: Date)
         case deadlineReached(at: Date)
@@ -86,20 +135,23 @@ public struct EmergencyMachine: Sendable {
         case armFailed(eventID: String, reason: String)
         /// `alertNowRemote`, `cancelRemote` or `resolveRemote` failed.
         case dispatchFailed(eventID: String, reason: String)
+        /// The backend refused `cancelRemote` because it had already started alerting.
+        case cancelRejected(eventID: String)
         /// The backend accepted `cancelRemote` or `resolveRemote`.
         case resolutionDelivered(eventID: String)
         /// A `retryDispatch` delay has passed.
-        case retryDue(eventID: String)
+        case retryDue(eventID: String, at: Date)
         case attemptsUpdated(eventID: String, [ContactAttempt], at: Date)
         case markSafe(at: Date)
         /// The user has read the resolved screen.
         case dismiss
-        case restored(EmergencyState, now: Date)
+        case connectivityRestored(at: Date)
+        case restored(EmergencySnapshot, now: Date)
 
         var eventID: String? {
             switch self {
-            case .armed(let id), .armFailed(let id, _), .dispatchFailed(let id, _), .resolutionDelivered(let id),
-                 .retryDue(let id), .attemptsUpdated(let id, _, _): id
+            case .armed(let id), .armFailed(let id, _), .dispatchFailed(let id, _), .cancelRejected(let id),
+                 .resolutionDelivered(let id), .retryDue(let id, _), .attemptsUpdated(let id, _, _): id
             default: nil
             }
         }
@@ -114,11 +166,11 @@ public struct EmergencyMachine: Sendable {
         case cancelNotifications
         case startLocationTracking
         case stopLocationTracking
-        /// Always first when the state changed, so a crash after it loses nothing.
-        case persist(EmergencyState)
-        /// Add to history.
+        /// Always first when the snapshot changed, so a crash after it loses nothing.
+        case persist(EmergencySnapshot)
+        /// Add to history, or replace the record with the same event id.
         case archive(EmergencyRecord)
-        /// After `after`, send `.retryDue(eventID)`.
+        /// After `after`, send `.retryDue(eventID, at:)`.
         case retryDispatch(eventID: String, after: Duration)
         case log(String)
     }
@@ -135,84 +187,100 @@ public struct EmergencyMachine: Sendable {
         .seconds(min(1 << min(max(failures, 1), 5), 30))
     }
 
-    public func reduce(_ state: EmergencyState, _ input: Input) -> (state: EmergencyState, effects: [Effect]) {
-        var (next, effects) = transition(state, input)
-        if next != state { effects.insert(.persist(next), at: 0) }
+    public func reduce(_ snapshot: EmergencySnapshot, _ input: Input) -> (snapshot: EmergencySnapshot, effects: [Effect]) {
+        var next = snapshot
+        var effects = transition(&next, input)
+        if next != snapshot { effects.insert(.persist(next), at: 0) }
         return (next, effects)
     }
 
-    private func transition(_ state: EmergencyState, _ input: Input) -> (EmergencyState, [Effect]) {
-        if let id = input.eventID, id != state.event?.id { return (state, []) } // a late answer about another event
+    private func transition(_ s: inout EmergencySnapshot, _ input: Input) -> [Effect] {
+        switch input {
+        case .restored(let saved, let now):
+            guard s == EmergencySnapshot() else { return [] }
+            return restore(&s, saved, now: now)
+        case .connectivityRestored(let now):
+            return expire(&s, now: now) + s.outbox.map(send) + rearmIfFailing(s.current)
+        default:
+            break
+        }
+        if let id = input.eventID, let index = s.outbox.firstIndex(where: { $0.id == id }) {
+            return deliver(&s, index, input)
+        }
+        if let id = input.eventID, id != s.current.event?.id { return [] } // a late answer about another event
+        let (current, effects) = transition(s.current, input, outbox: &s.outbox)
+        s.current = current
+        return effects
+    }
+
+    // MARK: - The current emergency
+
+    private func transition(_ state: EmergencyState, _ input: Input,
+                            outbox: inout [PendingResolution]) -> (EmergencyState, [Effect]) {
         switch (state, input) {
         // MARK: Trigger
-        case (.idle, .trigger(let kind, let id, let at, let location)),
-             (.resolved, .trigger(let kind, let id, let at, let location)):
+        case (.idle, .trigger(let kind, let id, let at, let location, let hasCircle)),
+             (.resolved, .trigger(let kind, let id, let at, let location, let hasCircle)):
             guard kind != .incoming else { return (state, [.log("Ignored an incoming alert as a trigger.")]) }
-            // ponytail: a resolution still being retried is dropped here; a durable outbox would keep it.
             let event = EmergencyEvent(id: id, kind: kind, triggeredAt: at, location: location)
             let deadline = at.addingTimeInterval(countdown)
+            guard hasCircle else {
+                return (.countdown(event, deadline: deadline, remote: .noCircle),
+                        [.scheduleDeadlineNotification(at: deadline),
+                         .log("Nobody is in the circle: nothing will be sent.")])
+            }
             return (.countdown(event, deadline: deadline, remote: .pending),
                     [.arm(ArmRequest(event: event, deadline: deadline)),
                      .scheduleDeadlineNotification(at: deadline),
                      .startLocationTracking])
-        case (_, .trigger(let kind, _, _, _)):
+        case (_, .trigger(let kind, _, _, _, _)):
             return (state, [.log("Ignored a \(kind.rawValue) trigger: an emergency is already active.")])
 
         // MARK: Countdown
-        case (.countdown(let event, let deadline, _), .userIsOK(let at)),
-             (.countdown(let event, let deadline, _), .markSafe(let at)):
-            return resolve(event, at < deadline ? .cancelled : .markedSafe, at: at, attempts: [])
+        case (.countdown(let event, let deadline, let remote), .userIsOK(let at)),
+             (.countdown(let event, let deadline, let remote), .markSafe(let at)):
+            return resolve(event, at < deadline ? .cancelled : .markedSafe, at: at, attempts: [], remote: remote,
+                           outbox: &outbox)
         case (.countdown(let event, let deadline, let remote), .alertNow(let at)):
             return startAlerting(event, deadline: deadline, remote: remote, since: min(at, deadline))
         case (.countdown(let event, let deadline, let remote), .deadlineReached(let at)):
             guard at >= deadline else { return (state, []) }
             return startAlerting(event, deadline: deadline, remote: remote, since: deadline)
-        case (.countdown(let event, let deadline, _), .attemptsUpdated(_, let attempts, let at))
-            where !attempts.isEmpty:
+        case (.countdown(let event, let deadline, let remote), .attemptsUpdated(_, let attempts, let at))
+            where !attempts.isEmpty && remote != .noCircle:
             // The backend's clock reached the deadline first; it is already alerting.
             return (.alerting(event, attempts: attempts, since: min(at, deadline), remote: .confirmed),
                     [.cancelNotifications])
-        case (.countdown(let event, let deadline, _), .armed(_)):
+        case (.countdown(let event, let deadline, let remote), .armed(_)) where remote != .noCircle:
             return (.countdown(event, deadline: deadline, remote: .confirmed), [])
         case (.countdown(let event, let deadline, let remote), .armFailed(_, let reason)),
              (.countdown(let event, let deadline, let remote), .dispatchFailed(_, let reason)):
+            guard remote != .noCircle else { return (state, []) }
             let failing = RemoteStatus.failing(attempts: remote.failures + 1, reason: reason)
-            return (.countdown(event, deadline: deadline, remote: failing), retry(event, failing))
-        case (.countdown(let event, let deadline, .failing), .retryDue(_)):
+            return (.countdown(event, deadline: deadline, remote: failing), retry(event.id, failing))
+        case (.countdown(let event, let deadline, .failing), .retryDue(_, _)):
             return (state, [.arm(ArmRequest(event: event, deadline: deadline))])
 
         // MARK: Alerting
-        case (.alerting(let event, let attempts, _, _), .userIsOK(let at)),
-             (.alerting(let event, let attempts, _, _), .markSafe(let at)):
-            return resolve(event, .markedSafe, at: at, attempts: attempts)
-        case (.alerting(let event, _, let since, _), .attemptsUpdated(_, let attempts, _)):
+        case (.alerting(let event, let attempts, _, let remote), .userIsOK(let at)),
+             (.alerting(let event, let attempts, _, let remote), .markSafe(let at)):
+            return resolve(event, .markedSafe, at: at, attempts: attempts, remote: remote, outbox: &outbox)
+        case (.alerting(let event, _, let since, let remote), .attemptsUpdated(_, let attempts, _))
+            where remote != .noCircle:
             return (.alerting(event, attempts: attempts, since: since, remote: .confirmed), [])
-        case (.alerting(let event, let attempts, let since, _), .armed(_)):
+        case (.alerting(let event, let attempts, let since, let remote), .armed(_)) where remote != .noCircle:
             return (.alerting(event, attempts: attempts, since: since, remote: .confirmed), [])
         case (.alerting(let event, let attempts, let since, let remote), .armFailed(_, let reason)),
              (.alerting(let event, let attempts, let since, let remote), .dispatchFailed(_, let reason)):
+            guard remote != .noCircle else { return (state, []) }
             let failing = RemoteStatus.failing(attempts: remote.failures + 1, reason: reason)
-            return (.alerting(event, attempts: attempts, since: since, remote: failing), retry(event, failing))
-        case (.alerting(let event, _, let since, .failing), .retryDue(_)):
+            return (.alerting(event, attempts: attempts, since: since, remote: failing), retry(event.id, failing))
+        case (.alerting(let event, _, let since, .failing), .retryDue(_, _)):
             return (state, [.arm(ArmRequest(event: event, deadline: since))])
 
-        // MARK: Resolved
-        case (.resolved(let event, let outcome, let at, _), .resolutionDelivered(_)):
-            return (.resolved(event, outcome: outcome, at: at, remote: .confirmed), [])
-        case (.resolved(let event, let outcome, let at, let remote), .dispatchFailed(_, let reason)):
-            let failing = RemoteStatus.failing(attempts: remote.failures + 1, reason: reason)
-            return (.resolved(event, outcome: outcome, at: at, remote: failing), retry(event, failing))
-        case (.resolved(let event, let outcome, _, .failing), .retryDue(_)):
-            return (state, [resolution(event, outcome)])
-        case (.resolved(let event, let outcome, _, let remote), .dismiss):
-            guard remote != .confirmed else { return (.idle, []) }
-            // ponytail: one last best-effort send; an undelivered resolution is only retried while its screen is up.
-            return (.idle, [resolution(event, outcome),
-                            .log("Dismissed before the backend acknowledged the \(outcome.rawValue) resolution.")])
-
-        // MARK: Restore (launch)
-        case (.idle, .restored(let snapshot, let now)):
-            return restore(snapshot, now: now)
+        // MARK: Resolved (delivery is the outbox's job)
+        case (.resolved, .dismiss):
+            return (.idle, [])
 
         default:
             return (state, [])
@@ -227,49 +295,124 @@ public struct EmergencyMachine: Sendable {
         case .confirmed where since < deadline:
             effects.append(.alertNowRemote(eventID: event.id))
             remote = .pending
-        case .confirmed:
-            break // The backend holds this deadline and alerts on its own.
+        case .confirmed, .noCircle:
+            break // The backend alerts on its own, or there is nobody to alert.
         case .pending, .failing:
             effects.append(.arm(ArmRequest(event: event, deadline: since)))
         }
         return (.alerting(event, attempts: [], since: since, remote: remote), effects)
     }
 
-    private func resolve(_ event: EmergencyEvent, _ outcome: EmergencyOutcome, at: Date,
-                         attempts: [ContactAttempt]) -> (EmergencyState, [Effect]) {
-        (.resolved(event, outcome: outcome, at: at, remote: .pending),
-         [resolution(event, outcome),
-          .cancelNotifications,
-          .stopLocationTracking,
-          .archive(EmergencyRecord(event: event, outcome: outcome, resolvedAt: at, attempts: attempts))])
+    private func resolve(_ event: EmergencyEvent, _ outcome: EmergencyOutcome, at: Date, attempts: [ContactAttempt],
+                         remote: RemoteStatus, outbox: inout [PendingResolution]) -> (EmergencyState, [Effect]) {
+        let record = EmergencyRecord(event: event, outcome: outcome, resolvedAt: at, attempts: attempts)
+        let ending: [Effect] = [.cancelNotifications, .stopLocationTracking, .archive(record)]
+        guard remote != .noCircle else { return (.resolved(event, outcome: outcome, at: at, remote: .noCircle), ending) }
+        let pending = PendingResolution(record: record)
+        outbox.removeAll { $0.id == pending.id }
+        outbox.append(pending)
+        return (.resolved(event, outcome: outcome, at: at, remote: .pending), [send(pending)] + ending)
     }
 
-    private func resolution(_ event: EmergencyEvent, _ outcome: EmergencyOutcome) -> Effect {
-        outcome == .cancelled ? .cancelRemote(eventID: event.id) : .resolveRemote(eventID: event.id, outcome)
+    // MARK: - The outbox
+
+    private func send(_ pending: PendingResolution) -> Effect {
+        pending.record.outcome == .cancelled
+            ? .cancelRemote(eventID: pending.id)
+            : .resolveRemote(eventID: pending.id, pending.record.outcome)
     }
 
-    private func retry(_ event: EmergencyEvent, _ failing: RemoteStatus) -> [Effect] {
+    private func deliver(_ s: inout EmergencySnapshot, _ index: Int, _ input: Input) -> [Effect] {
+        let id = s.outbox[index].id
+        switch input {
+        case .resolutionDelivered:
+            s.outbox.remove(at: index)
+            mirror(&s, id, .confirmed)
+            return []
+        case .dispatchFailed(_, let reason):
+            s.outbox[index].failures += 1
+            let failing = RemoteStatus.failing(attempts: s.outbox[index].failures, reason: reason)
+            mirror(&s, id, failing)
+            return retry(id, failing)
+        case .retryDue(_, let now):
+            guard !s.outbox[index].hasExpired(at: now) else { return expire(&s, now: now) }
+            return [send(s.outbox[index])]
+        case .cancelRejected:
+            guard s.outbox[index].record.outcome == .cancelled else { return [] }
+            // The circle is already being alerted: tell them the person is safe.
+            s.outbox[index].record.outcome = .markedSafe
+            s.outbox[index].failures = 0
+            if case .resolved(let event, .cancelled, let at, _) = s.current, event.id == id {
+                s.current = .resolved(event, outcome: .markedSafe, at: at, remote: .pending)
+            }
+            return [send(s.outbox[index]), .archive(s.outbox[index].record),
+                    .log("The cancel arrived after alerting began; sending the all-clear instead.")]
+        default:
+            return []
+        }
+    }
+
+    /// Keeps a resolved screen's status in step with its outbox entry.
+    private func mirror(_ s: inout EmergencySnapshot, _ id: String, _ remote: RemoteStatus) {
+        if case .resolved(let event, let outcome, let at, _) = s.current, event.id == id {
+            s.current = .resolved(event, outcome: outcome, at: at, remote: remote)
+        }
+    }
+
+    private func expire(_ s: inout EmergencySnapshot, now: Date) -> [Effect] {
+        let expired = s.outbox.filter { $0.hasExpired(at: now) }
+        guard !expired.isEmpty else { return [] }
+        s.outbox.removeAll { $0.hasExpired(at: now) }
+        return expired.map { .log("Gave up on the \($0.record.outcome.rawValue) resolution for \($0.id) after 24 hours.") }
+    }
+
+    private func retry(_ id: String, _ failing: RemoteStatus) -> [Effect] {
         guard case .failing(let attempts, let reason) = failing else { return [] }
-        return [.retryDispatch(eventID: event.id, after: Self.retryDelay(afterFailures: attempts)),
+        return [.retryDispatch(eventID: id, after: Self.retryDelay(afterFailures: attempts)),
                 .log("Backend call failed (\(attempts)): \(reason)")]
     }
 
-    private func restore(_ snapshot: EmergencyState, now: Date) -> (EmergencyState, [Effect]) {
-        switch snapshot {
-        case .idle:
-            return (.idle, [])
+    private func rearmIfFailing(_ state: EmergencyState) -> [Effect] {
+        switch state {
+        case .countdown(let event, let deadline, .failing): [.arm(ArmRequest(event: event, deadline: deadline))]
+        case .alerting(let event, _, let since, .failing): [.arm(ArmRequest(event: event, deadline: since))]
+        default: []
+        }
+    }
+
+    // MARK: - Restore (launch)
+
+    private func restore(_ s: inout EmergencySnapshot, _ saved: EmergencySnapshot, now: Date) -> [Effect] {
+        s.outbox = saved.outbox
+        let effects = expire(&s, now: now) + s.outbox.map(send)
+        switch saved.current {
+        case .idle, .resolved:
+            s.current = .idle // A resolved screen is not shown again; the outbox carries its delivery.
+            return effects
         case .countdown(let event, let deadline, let remote):
             guard now < deadline else {
-                let (state, effects) = startAlerting(event, deadline: deadline, remote: remote, since: deadline)
-                return (state, effects + [.startLocationTracking])
+                let (state, alerting) = startAlerting(event, deadline: deadline, remote: remote, since: deadline)
+                s.current = state
+                return effects + alerting + tracking(remote)
             }
-            let rearm: [Effect] = remote == .confirmed ? [] : [.arm(ArmRequest(event: event, deadline: deadline))]
-            return (snapshot, rearm + [.scheduleDeadlineNotification(at: deadline), .startLocationTracking])
+            s.current = saved.current
+            let rearm: [Effect] = needsArm(remote) ? [.arm(ArmRequest(event: event, deadline: deadline))] : []
+            return effects + rearm + [.scheduleDeadlineNotification(at: deadline)] + tracking(remote)
         case .alerting(let event, _, let since, let remote):
-            let rearm: [Effect] = remote == .confirmed ? [] : [.arm(ArmRequest(event: event, deadline: since))]
-            return (snapshot, rearm + [.startLocationTracking])
-        case .resolved(let event, let outcome, _, let remote):
-            return remote == .confirmed ? (.idle, []) : (snapshot, [resolution(event, outcome)])
+            s.current = saved.current
+            let rearm: [Effect] = needsArm(remote) ? [.arm(ArmRequest(event: event, deadline: since))] : []
+            return effects + rearm + tracking(remote)
         }
+    }
+
+    private func needsArm(_ remote: RemoteStatus) -> Bool {
+        switch remote {
+        case .pending, .failing: true
+        case .confirmed, .noCircle: false
+        }
+    }
+
+    private func tracking(_ remote: RemoteStatus) -> [Effect] {
+        remote == .noCircle ? [] : [.startLocationTracking]
     }
 }

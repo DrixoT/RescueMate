@@ -37,8 +37,8 @@ final class AppModel {
     let emergency: EmergencyCoordinator
 
     private(set) var session: AuthState = .unknown
-    /// Profile, medical details, circle, settings and history. Its `emergency` field mirrors
-    /// `emergency.state`; change data through `update`.
+    /// Profile, medical details, circle, settings and history. Its `emergency` and `outbox` fields mirror
+    /// the coordinator; change data through `update`.
     private(set) var data: AppSnapshot
     /// A problem with saved data, in words for the screen.
     var storageProblem: String?
@@ -69,15 +69,24 @@ final class AppModel {
                          medicalSummary: data.settings.sharesMedicalDetails ? data.medical.summary : nil,
                          countdownSeconds: data.settings.countdownSeconds)
         }
-        emergency.persist = { [unowned self] state in
-            data.emergency = state
+        emergency.persist = { [unowned self] snapshot in
+            data.emergencySnapshot = snapshot
             await save()
         }
         emergency.archive = { [unowned self] record in
-            update { $0.history.insert(record, at: 0) }
+            update { data in
+                if let index = data.history.firstIndex(where: { $0.id == record.id }) {
+                    data.history[index] = record
+                } else {
+                    data.history.insert(record, at: 0)
+                }
+            }
         }
         emergency.lastKnownLocation = { [unowned self] in location }
     }
+
+    /// The local number for an ambulance, from the region in Settings ("911", "112", "999"…).
+    var emergencyNumber: String { EmergencyNumber.forRegion(Locale.current.region?.identifier) }
 
     var phase: Phase {
         guard isLoaded, session != .unknown else { return .loading }
@@ -177,7 +186,7 @@ final class AppModel {
             }
             data = env.initialSnapshot
         }
-        emergency.restore(data.emergency)
+        emergency.restore(data.emergencySnapshot)
     }
 
     private func subscribe() {
@@ -186,7 +195,13 @@ final class AppModel {
         let connection = env.heartRate.connection()
         subscriptions = [
             Task { [weak self] in for await state in auth { self?.session = state } },
-            Task { [weak self] in for await value in online { self?.isOnline = value } },
+            Task { [weak self] in
+                for await value in online {
+                    guard let self else { return }
+                    if value && !isOnline { emergency.connectivityRestored() }
+                    isOnline = value
+                }
+            },
             Task { [weak self] in for await value in connection { self?.sensor = value } },
         ]
     }
@@ -197,7 +212,7 @@ final class AppModel {
     func update(_ change: (inout AppSnapshot) -> Void) {
         change(&data)
         data.contacts = data.contacts.renumbered()
-        data.emergency = emergency.state
+        data.emergencySnapshot = EmergencySnapshot(current: emergency.state, outbox: emergency.outbox)
         applySettings()
         Task { await save() }
     }

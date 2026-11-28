@@ -185,6 +185,9 @@ private func object(_ value: some Encodable) throws -> NSDictionary {
         var snapshot = AppSnapshot(hasSeenOnboarding: true, isSetupComplete: true, user: UserProfile(name: "Alex"),
                                    contacts: [EmergencyContact(id: "c1", name: "Maya", phone: "+14155550101", relationship: "Sister")])
         snapshot.emergency = .countdown(event, deadline: event.triggeredAt.addingTimeInterval(60), remote: .pending)
+        snapshot.outbox = [PendingResolution(record: EmergencyRecord(event: event, outcome: .cancelled,
+                                                                     resolvedAt: event.triggeredAt, attempts: []),
+                                             failures: 2)]
         try await store.save(snapshot)
         #expect(try await store.load() == snapshot)
     }
