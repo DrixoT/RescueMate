@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { RulesTestEnvironment, assertFails, assertSucceeds, initializeTestEnvironment } from "@firebase/rules-unit-testing";
-import { doc, getDoc, setDoc, collection, getDocs, deleteDoc } from "firebase/firestore";
+import { collection, deleteDoc, doc, getDoc, getDocs, setDoc, updateDoc } from "firebase/firestore";
 
 let env: RulesTestEnvironment;
 const [host, port] = process.env.FIRESTORE_EMULATOR_HOST!.split(":");
@@ -76,4 +76,28 @@ test("a linked contact may get the alerting emergency by path, and nothing else"
   await assertFails(getDoc(doc(db, "users/owner/emergencies/e1/attempts/sms-0")));
   await assertFails(getDoc(doc(db, "users/owner/emergencies/e1/private/dispatch")));
   await assertFails(getDoc(doc(db, "users/owner")));
+});
+
+test("an owner cannot read, reset or delete their own rate limits", async () => {
+  const db = env.authenticatedContext("owner").firestore();
+  await assertFails(getDoc(doc(db, "users/owner/private/limits")));
+  await assertFails(setDoc(doc(db, "users/owner/private/limits"), { arms: [], tokens: [] }));
+  await assertFails(updateDoc(doc(db, "users/owner/private/limits"), { arms: [] }));
+  await assertFails(deleteDoc(doc(db, "users/owner/private/limits")));
+  await assertFails(setDoc(doc(db, "users/owner/private/other"), { x: 1 }));
+});
+
+test("no client creates, changes or deletes anything under emergencies/**", async () => {
+  for (const who of ["owner", "friend"]) {
+    const db = env.authenticatedContext(who).firestore();
+    await assertFails(setDoc(doc(db, "users/owner/emergencies/new"), { status: "armed", linkedUids: [] }));
+    await assertFails(updateDoc(doc(db, "users/owner/emergencies/e1"), { status: "resolved" }));
+    await assertFails(updateDoc(doc(db, "users/owner/emergencies/e1"), { location: { latitude: 0, longitude: 0 } }));
+    await assertFails(deleteDoc(doc(db, "users/owner/emergencies/e1")));
+    await assertFails(setDoc(doc(db, "users/owner/emergencies/e1/attempts/call-0"), { status: "reached" }));
+    await assertFails(updateDoc(doc(db, "users/owner/emergencies/e1/attempts/sms-0"), { status: "delivered" }));
+    await assertFails(deleteDoc(doc(db, "users/owner/emergencies/e1/attempts/sms-0")));
+    await assertFails(setDoc(doc(db, "users/owner/emergencies/e1/private/dispatch"), { contacts: [] }));
+    await assertFails(setDoc(doc(db, "users/owner/emergencies/e1/anything/x"), { a: 1 }));
+  }
 });
