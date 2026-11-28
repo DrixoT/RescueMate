@@ -79,6 +79,7 @@ protocol LocationService: Sendable {
 
 protocol MotionService: Sendable {
     var isAvailable: Bool { get }
+    /// m/s² with gravity included, at 50 Hz or more, monotonic sensor timestamps.
     func accelerations() -> AsyncStream<AccelerationSample>
 }
 
@@ -100,6 +101,7 @@ protocol HeartRateService: Sendable {
     func connect(_ sensor: HeartRateSensor) async throws
     func forget() async
     func connection() -> AsyncStream<SensorConnection>
+    /// Stays open across disconnects and reconnects; the coordinator subscribes once at launch.
     func heartRates() -> AsyncStream<HeartRateSample>
 }
 
