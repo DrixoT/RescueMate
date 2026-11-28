@@ -66,7 +66,7 @@ Black is real black (`#000000`) so the OLED panel turns off around the corona.
 | `pinkHot` | `#FF4B8B` | Highlighted pink in the corona and progress rings |
 | `pinkAction` | `#E60053` | Fill of the one primary button (white label at 4.68:1) |
 | `pinkActionDeep` | `#C70048` | Its gradient partner and pressed fill (white label at 5.97:1) |
-| `ember` | `#FF9EC7` | The white-hot rim; countdown numerals in the last 10 s |
+| `ember` | `#FF9EC7` | The white-hot rim, and the SOS word while it is held |
 | `pinkSoft` | pink 16% | Selected pill background, pink-tinted chips |
 | `violet` | `#52056B` | Nebula only. Never a UI color. |
 | `signal` | `#00FF9D` | "Protected", connected, delivered, safe. Always with a word or icon. |

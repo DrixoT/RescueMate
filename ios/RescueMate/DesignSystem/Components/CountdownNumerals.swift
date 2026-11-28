@@ -3,7 +3,7 @@ import UIKit
 
 /// Large countdown display centred inside the countdown Eclipse orb (DESIGN.md §3, §5, §9).
 /// Digits change at once, with no roll or blur: this is the one value that must read instantly. It
-/// turns `ember` in the last 10 seconds, and announces VoiceOver milestones automatically.
+/// announces VoiceOver milestones automatically.
 struct CountdownNumerals: View {
     let seconds: Int
     var showScrim: Bool = true
@@ -13,10 +13,6 @@ struct CountdownNumerals: View {
         max(0, seconds)
     }
 
-    private var isUrgent: Bool {
-        clampedSeconds <= Metrics.countdownUrgentThreshold
-    }
-
     private var formattedText: String {
         String(format: "%02d", clampedSeconds)
     }
@@ -24,7 +20,8 @@ struct CountdownNumerals: View {
     var body: some View {
         Text(formattedText)
             .textStyle(.countdown)
-            .foregroundStyle(isUrgent ? Color.rm.ember : Color.rm.textPrimary)
+            // Always white: over the countdown's own plasma, any tint costs contrast at the worst moment.
+            .foregroundStyle(Color.rm.textPrimary)
             .lineLimit(1)
             .minimumScaleFactor(0.6)
             .padding(.horizontal, Spacing.xl)
