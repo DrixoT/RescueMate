@@ -5,7 +5,7 @@ import Testing
 private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
 private let machine = EmergencyMachine(countdown: 60)
 private let here = Coordinate(latitude: 51.5, longitude: -0.12, accuracy: 8, timestamp: t0)
-private let event = EmergencyEvent(id: "e1", kind: .manualSOS, triggeredAt: t0, location: here)
+private let event = EmergencyEvent(id: "e1", kind: .fallDetected, triggeredAt: t0, location: here)
 private let deadline = t0.addingTimeInterval(60)
 
 private typealias Effect = EmergencyMachine.Effect
@@ -50,7 +50,7 @@ private let alreadyAlerting = Refusal(code: Refusal.alreadyAlerting, message: "Y
 private let permanentRefusals = ["rate-limited", "too-old", "invalid", "not-found", "already-ended", "not-alerted"]
     .map { Refusal(code: $0, message: "Refused: \($0).") }
 
-private let trigger = Input.trigger(.manualSOS, id: "e1", at: t0, location: here, hasCircle: true)
+private let trigger = Input.trigger(.fallDetected, id: "e1", at: t0, location: here, hasCircle: true)
 
 @Suite struct Trigger {
     @Test func startsCountdownAndArmsTheBackend() {
@@ -64,6 +64,33 @@ private let trigger = Input.trigger(.manualSOS, id: "e1", at: t0, location: here
         let short = EmergencyMachine(countdown: 30)
         let result = short.reduce(EmergencySnapshot(), trigger)
         #expect(result.snapshot.current == .countdown(event, deadline: after(30), remote: .pending))
+    }
+
+    @Test func automaticTriggersUseTheSetting() {
+        for kind in [TriggerKind.fallDetected, .abnormalHeartRate] {
+            let input = Input.trigger(kind, id: "e1", at: t0, location: nil, hasCircle: true)
+            let result = EmergencyMachine(countdown: 90).reduce(EmergencySnapshot(), input)
+            guard case .countdown(_, let deadline, _) = result.snapshot.current else { Issue.record(); return }
+            #expect(deadline == after(90))
+        }
+    }
+
+    @Test func aHeldSOSCountsDownTenSecondsWhateverTheSetting() {
+        let sos = Input.trigger(.manualSOS, id: "e1", at: t0, location: nil, hasCircle: true)
+        let (next, effects) = EmergencyMachine(countdown: 90).reduce(EmergencySnapshot(), sos)
+        let event = EmergencyEvent(id: "e1", kind: .manualSOS, triggeredAt: t0, location: nil)
+        #expect(next.current == .countdown(event, deadline: after(10), remote: .pending))
+        #expect(effects.contains(.arm(ArmRequest(event: event, deadline: after(10)))))
+        #expect(effects.contains(.scheduleDeadlineNotification(at: after(10))))
+    }
+
+    @Test func aRestoredSOSKeepsItsStoredDeadline() {
+        let event = EmergencyEvent(id: "e1", kind: .manualSOS, triggeredAt: t0, location: nil)
+        let saved = EmergencySnapshot(current: .countdown(event, deadline: after(10), remote: .confirmed))
+        let (next, effects) = EmergencyMachine(countdown: 90).reduce(EmergencySnapshot(), .restored(saved, now: after(4)))
+        guard case .countdown(_, let deadline, _) = next.current else { Issue.record(); return }
+        #expect(deadline == after(10))
+        #expect(effects.contains(.scheduleDeadlineNotification(at: after(10))))
     }
 
     @Test func secondTriggerIsIgnoredInEveryActiveState() {

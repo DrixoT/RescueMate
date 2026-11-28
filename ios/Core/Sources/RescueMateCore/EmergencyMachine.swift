@@ -5,7 +5,8 @@ import Foundation
 //
 // Dead-man switch. iOS will not run a suspended app when its countdown ends, so the phone cannot be the
 // only thing that sends the alert.
-//  1. On trigger the app arms the backend with the deadline (`arm`). The coordinator adds the circle, the
+//  1. On trigger the app arms the backend with the deadline (`arm`): 10 s after a held SOS
+//     (`manualSOSCountdown`), the person's setting after a fall or an abnormal heart rate. The coordinator adds the circle, the
 //     location and the medical summary to the request. From then on the backend alerts at the deadline
 //     unless it hears otherwise.
 //  2. "I'm OK" before the deadline cancels (`cancelRemote`). At or after the deadline the deadline has won:
@@ -204,7 +205,11 @@ public struct EmergencyMachine: Sendable {
         case log(String)
     }
 
-    /// Seconds between trigger and alerting.
+    /// A held SOS is already a deliberate call for help: its countdown only has to catch an accidental hold.
+    public static let manualSOSCountdown: TimeInterval = 10
+
+    /// Seconds between an automatic trigger (a fall, an abnormal heart rate) and alerting: the person's
+    /// setting. A manual SOS uses `manualSOSCountdown`.
     public var countdown: TimeInterval
 
     public init(countdown: TimeInterval = 60) {
@@ -252,7 +257,7 @@ public struct EmergencyMachine: Sendable {
              (.resolved, .trigger(let kind, let id, let at, let location, let hasCircle)):
             guard kind != .incoming else { return (state, [.log("Ignored an incoming alert as a trigger.")]) }
             let event = EmergencyEvent(id: id, kind: kind, triggeredAt: at, location: location)
-            let deadline = at.addingTimeInterval(countdown)
+            let deadline = at.addingTimeInterval(kind == .manualSOS ? Self.manualSOSCountdown : countdown)
             guard hasCircle else {
                 return (.countdown(event, deadline: deadline, remote: .noCircle),
                         [.scheduleDeadlineNotification(at: deadline),
