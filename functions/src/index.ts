@@ -1,0 +1,153 @@
+import { initializeApp } from "firebase-admin/app";
+import { getAuth } from "firebase-admin/auth";
+import { getFirestore } from "firebase-admin/firestore";
+import { getFunctions } from "firebase-admin/functions";
+import { getStorage } from "firebase-admin/storage";
+import { logger, setGlobalOptions } from "firebase-functions/v2";
+import { onDocumentDeleted } from "firebase-functions/v2/firestore";
+import { HttpsError, Request, onCall, onRequest } from "firebase-functions/v2/https";
+import { defineBoolean, defineSecret } from "firebase-functions/params";
+import { onSchedule } from "firebase-functions/v2/scheduler";
+import { onTaskDispatched } from "firebase-functions/v2/tasks";
+import type { Response } from "express";
+import * as callables from "./callables";
+import { DispatchDeps, TICK, advance } from "./dispatch";
+import { elevenLabsToken, fcmPush, twilioTelephony } from "./providers";
+import { Deps, Schedule, Task, taskId } from "./store";
+import { isEmergencyId, isUid } from "./validation";
+import {
+  WebhookDeps, callStatusWebhook, messageStatusWebhook, smsReplyWebhook, voiceWebhook,
+} from "./webhooks";
+
+initializeApp();
+
+const REGION = "us-central1";
+setGlobalOptions({ region: REGION, maxInstances: 20 });
+
+const ENFORCE_APP_CHECK = defineBoolean("ENFORCE_APP_CHECK", { default: true });
+const TWILIO_ACCOUNT_SID = defineSecret("TWILIO_ACCOUNT_SID");
+const TWILIO_AUTH_TOKEN = defineSecret("TWILIO_AUTH_TOKEN");
+const TWILIO_FROM_NUMBER = defineSecret("TWILIO_FROM_NUMBER");
+const ELEVENLABS_API_KEY = defineSecret("ELEVENLABS_API_KEY");
+const ELEVENLABS_AGENT_ID = defineSecret("ELEVENLABS_AGENT_ID");
+
+// The URL prefix Twilio is given and signs. Built from the project id, never
+// from a request's Host header.
+const baseUrl = () => `https://${REGION}-${process.env.GCLOUD_PROJECT}.cloudfunctions.net`;
+
+const schedule: Schedule = async (task, name, at) => {
+  try {
+    await getFunctions().taskQueue<Task>(`locations/${REGION}/functions/dispatchEmergency`).enqueue(task, {
+      id: taskId(task, name),
+      ...(at !== undefined && at > Date.now() ? { scheduleTime: new Date(at) } : {}),
+    });
+  } catch (error) {
+    if ((error as { code?: string }).code === "functions/task-already-exists") return;
+    throw error;
+  }
+};
+
+const deps = (): Deps => ({ db: getFirestore(), now: Date.now, schedule });
+
+const dispatchDeps = (): DispatchDeps => ({
+  ...deps(),
+  telephony: twilioTelephony(TWILIO_ACCOUNT_SID.value(), TWILIO_AUTH_TOKEN.value(), TWILIO_FROM_NUMBER.value()),
+  push: fcmPush(),
+  baseUrl: baseUrl(),
+  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+});
+
+const webhookDeps = (): WebhookDeps => ({ ...deps(), authToken: TWILIO_AUTH_TOKEN.value(), baseUrl: baseUrl() });
+
+/** Auth, App Check and error hygiene shared by every callable. */
+function callable<T>(handler: (uid: string, data: unknown) => Promise<T>, secrets: ReturnType<typeof defineSecret>[] = []) {
+  return onCall({ secrets, enforceAppCheck: false }, async (request) => {
+    if (!request.auth) throw new HttpsError("unauthenticated", "Sign in to continue.");
+    // Checked here rather than in the options so the parameter can turn it off at runtime.
+    if (ENFORCE_APP_CHECK.value() && !request.app) {
+      throw new HttpsError("unauthenticated", "This app could not be verified.");
+    }
+    try {
+      return await handler(request.auth.uid, request.data);
+    } catch (error) {
+      if (error instanceof HttpsError) throw error;
+      // Codes only: provider and database errors can quote user data.
+      logger.error("callable failed", { code: (error as { code?: unknown }).code ?? "unknown" });
+      throw new HttpsError("internal", "Something went wrong. If this is an emergency, call for help directly.");
+    }
+  });
+}
+
+export const armEmergency = callable((uid, data) => callables.armEmergency(deps(), uid, data));
+export const cancelEmergency = callable((uid, data) => callables.cancelEmergency(deps(), uid, data));
+export const alertNow = callable((uid, data) => callables.alertNow(deps(), uid, data));
+export const updateEmergencyLocation = callable((uid, data) => callables.updateEmergencyLocation(deps(), uid, data));
+export const resolveEmergency = callable((uid, data) => callables.resolveEmergency(deps(), uid, data));
+export const registerDevice = callable((uid, data) => callables.registerDevice(deps(), uid, data));
+
+export const getConversationToken = callable(async (uid, data) => {
+  await callables.takeConversationSlot(deps(), uid, data);
+  return { token: await elevenLabsToken(ELEVENLABS_API_KEY.value(), ELEVENLABS_AGENT_ID.value()) };
+}, [ELEVENLABS_API_KEY, ELEVENLABS_AGENT_ID]);
+
+export const deleteMyData = callable(async (uid, data) => {
+  const result = await callables.deleteUserData(deps(), uid, data);
+  await getStorage().bucket().file(`profile_photos/${uid}.jpg`).delete({ ignoreNotFound: true });
+  await getAuth().deleteUser(uid).catch((error: { code?: string }) => {
+    if (error.code !== "auth/user-not-found") throw error;
+  });
+  return result;
+});
+
+/** The dead-man switch and everything after it. Cloud Tasks retries a crashed run. */
+export const dispatchEmergency = onTaskDispatched<Task>({
+  retryConfig: { maxAttempts: 20, minBackoffSeconds: 5, maxBackoffSeconds: 60 },
+  rateLimits: { maxConcurrentDispatches: 100 },
+  timeoutSeconds: 300,
+  secrets: [TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM_NUMBER],
+}, async (request) => {
+  const { uid, id } = request.data ?? {};
+  if (!isUid(uid) || !isEmergencyId(id)) {
+    logger.error("dispatch task with a bad payload");
+    return;
+  }
+  await advance(dispatchDeps(), { uid, id });
+});
+
+/**
+ * Backstop for lost or never-enqueued tasks: anything whose nextCheckAt is
+ * more than a minute overdue is dispatched again.
+ */
+export const sweepEmergencies = onSchedule({ schedule: "every 1 minutes", timeoutSeconds: 120 }, async () => {
+  const now = Date.now();
+  const overdue = await getFirestore().collectionGroup("emergencies")
+    .where("nextCheckAt", "<=", now - TICK).limit(200).get();
+  for (const doc of overdue.docs) {
+    const uid = doc.ref.parent.parent?.id;
+    if (!uid) continue;
+    await schedule({ uid, id: doc.id }, `sweep-${Math.floor(now / TICK)}`);
+  }
+  if (!overdue.empty) logger.warn("swept overdue emergencies", { count: overdue.size });
+});
+
+/** TTL removes the emergency document; its attempts and private snapshot go with it. */
+export const cleanUpEmergency = onDocumentDeleted("users/{uid}/emergencies/{id}", async (event) => {
+  if (event.data) await getFirestore().recursiveDelete(event.data.ref);
+});
+
+function webhook(handler: (d: WebhookDeps, req: Request, res: Response) => Promise<void>) {
+  return onRequest({ secrets: [TWILIO_AUTH_TOKEN], invoker: "public" }, async (req, res) => {
+    try {
+      await handler(webhookDeps(), req, res);
+    } catch (error) {
+      logger.error("webhook failed", { code: (error as { code?: unknown }).code ?? "unknown" });
+      // A 5xx lets Twilio's own retry policy (where enabled) try again.
+      if (!res.headersSent) res.status(500).send("Error");
+    }
+  });
+}
+
+export const twilioVoice = webhook(voiceWebhook);
+export const twilioCallStatus = webhook(callStatusWebhook);
+export const twilioMessageStatus = webhook(messageStatusWebhook);
+export const twilioSmsReply = webhook(smsReplyWebhook);
