@@ -137,12 +137,21 @@ struct GuardView: View {
 
     // MARK: - Top Bar
 
-    private func topBar(topSafe: CGFloat) -> some View {
+    private func topBarRow(_ mark: some View) -> some View {
         HStack(spacing: Spacing.m) {
-            Wordmark()
+            mark
             Spacer(minLength: Spacing.s)
             statusControl
-                .layoutPriority(1)
+                .fixedSize()
+        }
+    }
+
+    private func topBar(topSafe: CGFloat) -> some View {
+        // The status always shows in full. Beside a long one ("NEEDS ATTENTION") on a narrow phone the
+        // wordmark gives way to its ring mark rather than truncating.
+        ViewThatFits(in: .horizontal) {
+            topBarRow(Wordmark().fixedSize())
+            topBarRow(Wordmark(showText: false))
         }
         .padding(.horizontal, Spacing.gutter)
         .padding(.top, topSafe + Spacing.s)

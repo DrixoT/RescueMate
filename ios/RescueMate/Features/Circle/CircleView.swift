@@ -137,14 +137,21 @@ struct CircleView: View {
     /// Shows the person's own QR code, for someone else to scan into their circle.
     private var myCodeButton: some View {
         Button { isShowingCode = true } label: {
-            Label("My code", systemImage: "qrcode")
-                .textStyle(.headline)
-                .foregroundStyle(Color.rm.textPrimary)
-                .fixedSize()
-                .padding(.horizontal, Spacing.l)
-                .frame(minHeight: Metrics.minHitTarget)
-                .liquidGlassChrome(cornerRadius: Radius.chip, interactive: true)
-                .contentShape(Capsule())
+            // An explicit row at a fixed height: a `Label` here collapsed to its icon and stretched
+            // to the height of the header beside the baseline-aligned title.
+            HStack(spacing: Spacing.s) {
+                Image(systemName: "qrcode")
+                    .font(.callout.weight(.semibold))
+                    .accessibilityHidden(true)
+                Text("My code")
+                    .textStyle(.headline)
+            }
+            .foregroundStyle(Color.rm.textPrimary)
+            .fixedSize()
+            .padding(.horizontal, Spacing.l)
+            .frame(height: Metrics.minHitTarget)
+            .liquidGlassChrome(cornerRadius: Radius.chip, interactive: true)
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityHint("Shows your code so someone can add you to their circle.")
