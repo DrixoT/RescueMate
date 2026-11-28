@@ -1,0 +1,191 @@
+import SwiftUI
+
+// MARK: - Text Styles (DESIGN.md §3)
+
+/// Every typographic role defined by `DESIGN.md` §3.
+enum RMTextStyle: Sendable {
+    /// Orbitron 700, 17 pt, tracking +3, fixed.
+    case wordmark
+    /// Orbitron 800, 112 pt, monospaced digits, fixed.
+    case countdown
+    /// Orbitron 700, 44 pt, monospaced digits, scales with `.largeTitle`.
+    case heroNumber
+    /// SF Pro Expanded semibold, 28 pt, tracking −0.4, scales with `.title`.
+    case screenTitle
+    /// SF Pro semibold, 20 pt, scales with `.title3`.
+    case sectionTitle
+    /// SF Pro semibold, 17 pt, scales with `.headline`.
+    case headline
+    /// SF Pro regular, 17 pt, scales with `.body`.
+    case body
+    /// SF Pro regular, 16 pt, scales with `.callout`.
+    case callout
+    /// SF Pro regular, 13 pt, scales with `.footnote`.
+    case footnote
+    /// SF Mono medium, 11 pt, uppercase, tracking +1.6, scales with `.caption2`.
+    case telemetry
+    /// SF Mono medium, 13 pt, uppercase, tracking +2, scales with `.footnote`.
+    case telemetryLarge
+
+    static let orbitronFamilyName = "Orbitron"
+
+    var baseSize: CGFloat {
+        switch self {
+        case .wordmark: 17
+        case .countdown: 112
+        case .heroNumber: 44
+        case .screenTitle: 28
+        case .sectionTitle: 20
+        case .headline: 17
+        case .body: 17
+        case .callout: 16
+        case .footnote: 13
+        case .telemetry: 11
+        case .telemetryLarge: 13
+        }
+    }
+
+    var relativeTextStyle: Font.TextStyle {
+        switch self {
+        case .wordmark: .headline
+        case .countdown: .largeTitle
+        case .heroNumber: .largeTitle
+        case .screenTitle: .title
+        case .sectionTitle: .title3
+        case .headline: .headline
+        case .body: .body
+        case .callout: .callout
+        case .footnote: .footnote
+        case .telemetry: .caption2
+        case .telemetryLarge: .footnote
+        }
+    }
+
+    var scalesWithDynamicType: Bool {
+        switch self {
+        case .wordmark, .countdown:
+            false
+        default:
+            true
+        }
+    }
+
+    var tracking: CGFloat {
+        switch self {
+        case .wordmark: 3.0
+        case .screenTitle: -0.4
+        case .telemetry: 1.6
+        case .telemetryLarge: 2.0
+        default: 0.0
+        }
+    }
+
+    var isUppercased: Bool {
+        switch self {
+        case .telemetry, .telemetryLarge:
+            true
+        default:
+            false
+        }
+    }
+
+    var lineSpacing: CGFloat {
+        switch self {
+        case .body, .callout: 3
+        case .footnote: 2
+        default: 0
+        }
+    }
+}
+
+// MARK: - View Modifier
+
+struct RMTextStyleModifier: ViewModifier {
+    @Environment(\.legibilityWeight) private var legibilityWeight
+    @ScaledMetric private var scaledSize: CGFloat
+
+    let style: RMTextStyle
+
+    init(style: RMTextStyle) {
+        self.style = style
+        self._scaledSize = ScaledMetric(
+            wrappedValue: style.baseSize,
+            relativeTo: style.relativeTextStyle
+        )
+    }
+
+    private var effectiveSize: CGFloat {
+        style.scalesWithDynamicType ? scaledSize : style.baseSize
+    }
+
+    private var resolvedFont: Font {
+        let isBoldText = legibilityWeight == .bold
+        switch style {
+        case .wordmark:
+            return Font.custom(RMTextStyle.orbitronFamilyName, fixedSize: style.baseSize)
+                .weight(isBoldText ? .heavy : .bold)
+
+        case .countdown:
+            return Font.custom(RMTextStyle.orbitronFamilyName, fixedSize: style.baseSize)
+                .weight(isBoldText ? .black : .heavy)
+                .monospacedDigit()
+
+        case .heroNumber:
+            return Font.custom(
+                RMTextStyle.orbitronFamilyName,
+                size: style.baseSize,
+                relativeTo: .largeTitle
+            )
+            .weight(isBoldText ? .heavy : .bold)
+            .monospacedDigit()
+
+        case .screenTitle:
+            return Font.system(size: effectiveSize, weight: isBoldText ? .bold : .semibold)
+                .width(.expanded)
+
+        case .sectionTitle:
+            return Font.system(size: effectiveSize, weight: isBoldText ? .bold : .semibold)
+
+        case .headline:
+            return Font.system(size: effectiveSize, weight: isBoldText ? .bold : .semibold)
+
+        case .body:
+            return Font.system(size: effectiveSize, weight: isBoldText ? .medium : .regular)
+
+        case .callout:
+            return Font.system(size: effectiveSize, weight: isBoldText ? .medium : .regular)
+
+        case .footnote:
+            return Font.system(size: effectiveSize, weight: isBoldText ? .medium : .regular)
+
+        case .telemetry:
+            return Font.system(
+                size: effectiveSize,
+                weight: isBoldText ? .semibold : .medium,
+                design: .monospaced
+            )
+
+        case .telemetryLarge:
+            return Font.system(
+                size: effectiveSize,
+                weight: isBoldText ? .semibold : .medium,
+                design: .monospaced
+            )
+        }
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .font(resolvedFont)
+            .tracking(style.tracking)
+            .lineSpacing(style.lineSpacing)
+            .textCase(style.isUppercased ? .uppercase : nil)
+    }
+}
+
+extension View {
+    /// Applies a single `DESIGN.md` §3 text style with Dynamic Type scaling, tracking, and casing.
+    func textStyle(_ style: RMTextStyle) -> some View {
+        modifier(RMTextStyleModifier(style: style))
+    }
+}
