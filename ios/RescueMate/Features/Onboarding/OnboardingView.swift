@@ -106,9 +106,8 @@ struct OnboardingView: View {
             : (hasAppeared ? clampedDistance * Spacing.m : Motion.staggerRise)
 
         return ScrollView(.vertical, showsIndicators: false) {
+            // The page's idea sits high in the open sky; the horizon below stays clear of copy.
             VStack(alignment: .leading, spacing: 0) {
-                Spacer(minLength: dynamicTypeSize.isAccessibilitySize ? Spacing.l : Spacing.hero)
-
                 VStack(alignment: .leading, spacing: Spacing.l) {
                     Text(page.title)
                         .textStyle(.screenTitle)
@@ -133,13 +132,13 @@ struct OnboardingView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .eclipseScrim(.radial)
                 .opacity(contentOpacity)
                 .offset(y: verticalDrift)
             }
             .padding(.horizontal, Spacing.gutter)
+            .padding(.top, dynamicTypeSize.isAccessibilitySize ? Spacing.l : Spacing.hero)
             .padding(.bottom, Spacing.s)
-            .frame(minHeight: containerHeight, alignment: .bottomLeading)
+            .frame(minHeight: containerHeight, alignment: .topLeading)
         }
         .scrollBounceBehavior(.basedOnSize)
         .scrollContentBackground(.hidden)
