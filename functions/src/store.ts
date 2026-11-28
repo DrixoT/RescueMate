@@ -1,0 +1,66 @@
+import { createHash, randomBytes } from "node:crypto";
+import { DocumentReference, Firestore, Timestamp } from "firebase-admin/firestore";
+import type { EmergencyAttempt, EmergencyDocument } from "./contract";
+
+/** Server-only fields ride along on the client-visible documents. */
+export interface StoredEmergency extends EmergencyDocument<Timestamp> {
+  /** Unix ms when the dispatcher next wants to run; absent when idle. The sweeper's outbox. */
+  nextCheckAt?: number;
+}
+
+export interface StoredAttempt extends EmergencyAttempt<Timestamp> {
+  /** SHA-256 of the webhook token in this attempt's callback URLs. */
+  tokenHash: string;
+  /** Unix ms of the latest send claim; 0 means resend on the next run. */
+  claimedAt: number;
+  /** How many times a send was claimed. */
+  sends: number;
+  /** True once the provider answered definitively (accepted or refused). */
+  submitted: boolean;
+}
+
+/** `smsRoutes/{sha256(phone)}`: which emergency a reply from that phone answers. */
+export interface SmsRoute {
+  uid: string;
+  emergencyId: string;
+  contactIndex: number;
+  expiresAt: Timestamp;
+}
+
+export interface Task { uid: string; id: string }
+
+/**
+ * Enqueues the dispatcher for one emergency. `name` makes the task id
+ * unique per purpose, so repeating a schedule is a no-op. `at` is Unix ms.
+ */
+export type Schedule = (task: Task, name: string, at?: number) => Promise<void>;
+
+export interface Deps {
+  db: Firestore;
+  now: () => number;
+  schedule: Schedule;
+}
+
+export const ts = (ms: number) => Timestamp.fromMillis(ms);
+export const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
+export const newToken = () => randomBytes(24).toString("base64url");
+
+export function emergencyRef(db: Firestore, uid: string, id: string): DocumentReference {
+  return db.doc(`users/${uid}/emergencies/${id}`);
+}
+
+export const privateRef = (emergency: DocumentReference) => emergency.collection("private").doc("dispatch");
+export const attemptRef = (emergency: DocumentReference, attemptId: string) =>
+  emergency.collection("attempts").doc(attemptId);
+export const limitsRef = (db: Firestore, uid: string) => db.doc(`users/${uid}/private/limits`);
+export const smsRouteRef = (db: Firestore, phone: string) => db.collection("smsRoutes").doc(sha256(phone));
+
+/** Cloud Tasks ids are global per queue, so they are derived from owner and id together. */
+export function taskId(task: Task, name: string): string {
+  return `${sha256(`${task.uid}/${task.id}`).slice(0, 32)}-${name}`;
+}
+
+/** A send that was claimed but never answered by the provider. */
+export function unconfirmed(attempt: StoredAttempt): boolean {
+  return attempt.status === "queued" && !attempt.submitted;
+}
