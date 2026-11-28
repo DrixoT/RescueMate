@@ -48,19 +48,17 @@ struct EclipseScrim: View {
             .accessibilityHidden(true)
 
         case .radial:
-            GeometryReader { proxy in
-                let radius = max(proxy.size.width, proxy.size.height) * Metrics.scrimRadialRadiusMultiplier
-                RadialGradient(
-                    stops: [
-                        .init(color: Color.rm.scrimStrong, location: 0.0),
-                        .init(color: Color.rm.scrimMedium, location: 0.52),
-                        .init(color: .clear, location: 1.0),
-                    ],
-                    center: .center,
-                    startRadius: 0,
-                    endRadius: max(radius, 1)
-                )
-            }
+            // Elliptical, reaching clear exactly at the frame's edge: no visible boundary.
+            EllipticalGradient(
+                stops: [
+                    .init(color: Color.rm.scrimStrong, location: 0.0),
+                    .init(color: Color.rm.scrimMedium, location: 0.52),
+                    .init(color: .clear, location: 1.0),
+                ],
+                center: .center,
+                startRadiusFraction: 0,
+                endRadiusFraction: 0.5
+            )
             .allowsHitTesting(false)
             .accessibilityHidden(true)
 
@@ -77,6 +75,7 @@ extension View {
     func eclipseScrim(_ placement: EclipseScrimPlacement = .radial) -> some View {
         background {
             EclipseScrim(placement: placement)
+                .padding(placement == .radial ? -Metrics.scrimBleed : 0)
         }
     }
 }

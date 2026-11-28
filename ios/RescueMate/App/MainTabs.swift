@@ -42,5 +42,6 @@ struct MainTabs: View {
 private extension View {
     func clearNavigationBackground() -> some View {
         containerBackground(.clear, for: .navigation)
+            .background(ClearHostBackground())
     }
 }

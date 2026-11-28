@@ -181,7 +181,8 @@ nonisolated enum Metrics {
     static let wordmarkOrbitOpacity: Double = 0.42
     static let wordmarkInnerGlowOpacity: Double = 0.35
     static let sliderChevronsRestOpacity: Double = 0.48
-    static let scrimRadialRadiusMultiplier: CGFloat = 0.65
+    /// How far a radial scrim extends past its content, so it fades out instead of ending at the content's edge.
+    static let scrimBleed: CGFloat = 28
     static let scrimEdgeHeight: CGFloat = 140
 }
 
