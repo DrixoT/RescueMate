@@ -73,6 +73,9 @@ struct CountdownView: View {
         remote: RemoteStatus
     ) -> some View {
         let hasNobodyToAlert = remote == .noCircle
+        // The length this countdown was given (10 s for a held SOS, the set length for a fall or heart
+        // rate), not the setting, so the tone's rise always spans the real countdown.
+        let total = max(1, Int(deadline.timeIntervalSince(event.triggeredAt).rounded()))
 
         return TimelineView(.periodic(from: .now, by: 0.2)) { context in
             let remaining = max(0, Int(ceil(deadline.timeIntervalSince(context.date))))
@@ -95,10 +98,10 @@ struct CountdownView: View {
                 }
             }
             .onAppear {
-                handleTickIfNeeded(remaining: remaining, event: event, hasNobodyToAlert: hasNobodyToAlert)
+                handleTickIfNeeded(remaining: remaining, total: total, event: event, hasNobodyToAlert: hasNobodyToAlert)
             }
             .onChange(of: remaining) { _, next in
-                handleTickIfNeeded(remaining: next, event: event, hasNobodyToAlert: hasNobodyToAlert)
+                handleTickIfNeeded(remaining: next, total: total, event: event, hasNobodyToAlert: hasNobodyToAlert)
             }
         }
     }
@@ -329,6 +332,7 @@ struct CountdownView: View {
 
     private func handleTickIfNeeded(
         remaining: Int,
+        total: Int,
         event: EmergencyEvent,
         hasNobodyToAlert: Bool
     ) {
@@ -345,7 +349,7 @@ struct CountdownView: View {
 
         eclipse.pulse()
         Haptics.shared.countdownTick(isFinalTen: remaining <= Metrics.countdownUrgentThreshold)
-        alarm.tick(remaining: remaining, total: max(1, model.data.settings.countdownSeconds))
+        alarm.tick(remaining: remaining, total: total)
     }
 
     // MARK: - Resolved (Cancelled)
@@ -384,7 +388,7 @@ struct CountdownView: View {
             .padding(.horizontal, Spacing.gutter)
             .padding(.bottom, Spacing.l)
             .background(alignment: .bottom) {
-                EclipseScrim(placement: .bottom)
+                BottomFade()
                     .ignoresSafeArea(edges: .bottom)
             }
         }
