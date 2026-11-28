@@ -1,0 +1,241 @@
+import SwiftUI
+
+/// Live delivery status for a circle member during an active alert (DESIGN.md §6).
+enum ContactAlertStatus: String, CaseIterable, Sendable {
+    case queued
+    case calling
+    case reached
+    case texted
+    case failed
+
+    var label: String {
+        switch self {
+        case .queued: "Queued"
+        case .calling: "Calling"
+        case .reached: "Reached"
+        case .texted: "Texted"
+        case .failed: "Failed"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .queued: "clock"
+        case .calling: "phone.arrow.up.right.fill"
+        case .reached: "checkmark.circle.fill"
+        case .texted: "message.fill"
+        case .failed: "exclamationmark.triangle.fill"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .queued: Color.rm.textTertiary
+        case .calling: Color.rm.pink
+        case .reached: Color.rm.signal
+        case .texted: Color.rm.signal
+        case .failed: Color.rm.amber
+        }
+    }
+
+    var softBackground: Color {
+        switch self {
+        case .queued: Color.rm.neutralSoft
+        case .calling: Color.rm.pinkSoft
+        case .reached: Color.rm.signalSoft
+        case .texted: Color.rm.signalSoft
+        case .failed: Color.rm.amberSoft
+        }
+    }
+
+    var isLive: Bool {
+        self == .calling
+    }
+}
+
+/// Circle contact row with initials avatar, name, relationship, and optional live alert status.
+/// Reflows cleanly through AX5 without truncating names or statuses.
+struct ContactRow: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    let name: String
+    let relationship: String
+    var status: ContactAlertStatus? = nil
+    var isEmbedded: Bool = false
+    var isLoading: Bool = false
+    var isDisabled: Bool = false
+    var action: (() -> Void)? = nil
+
+    private var initials: String {
+        let parts = name
+            .split(whereSeparator: { $0.isWhitespace })
+            .prefix(2)
+        let letters = parts.compactMap { $0.first }.map(String.init).joined()
+        return letters.isEmpty ? "?" : letters.uppercased()
+    }
+
+    var body: some View {
+        Group {
+            if let action {
+                Button(action: action) {
+                    container
+                }
+                .buttonStyle(ContactRowButtonStyle())
+                .disabled(isDisabled || isLoading)
+            } else {
+                container
+                    .opacity(isDisabled ? Metrics.disabledOpacity : 1.0)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilitySummary)
+        .accessibilityAddTraits(action == nil ? [] : .isButton)
+    }
+
+    @ViewBuilder
+    private var container: some View {
+        if isEmbedded {
+            rowLayout
+                .padding(.vertical, Spacing.m)
+                .frame(minHeight: Metrics.minHitTarget)
+        } else {
+            GlassCard(
+                padding: Spacing.l,
+                borderColor: status == .calling ? Color.rm.pink.opacity(Metrics.wordmarkInnerGlowOpacity) : Color.rm.line
+            ) {
+                rowLayout
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var rowLayout: some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: Spacing.m) {
+                HStack(spacing: Spacing.m) {
+                    avatar
+                    identityBlock
+                }
+                if isLoading {
+                    ProgressView()
+                        .tint(Color.rm.textSecondary)
+                } else if let status {
+                    statusBadge(for: status)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            HStack(spacing: Spacing.m) {
+                avatar
+                identityBlock
+                Spacer(minLength: Spacing.s)
+                if isLoading {
+                    ProgressView()
+                        .tint(Color.rm.textSecondary)
+                } else if let status {
+                    statusBadge(for: status)
+                } else if action != nil {
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Color.rm.textTertiary)
+                        .accessibilityHidden(true)
+                }
+            }
+        }
+    }
+
+    private var avatar: some View {
+        ZStack {
+            Circle()
+                .fill(status == .calling ? Color.rm.pinkSoft : Color.rm.neutralSoft)
+            Circle()
+                .strokeBorder(
+                    contrast == .increased
+                        ? Color.rm.lineHighContrast
+                        : (status == .calling ? Color.rm.pink : Color.rm.lineStrong),
+                    lineWidth: Stroke.hairline
+                )
+            Text(initials)
+                .textStyle(.headline)
+                .foregroundStyle(Color.rm.textPrimary)
+                .minimumScaleFactor(0.75)
+        }
+        .frame(width: Metrics.avatarSize, height: Metrics.avatarSize)
+        .accessibilityHidden(true)
+    }
+
+    private var identityBlock: some View {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
+            Text(name)
+                .textStyle(.headline)
+                .foregroundStyle(Color.rm.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(relationship)
+                .textStyle(.footnote)
+                .foregroundStyle(Color.rm.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func statusBadge(for status: ContactAlertStatus) -> some View {
+        HStack(spacing: Spacing.xs) {
+            Image(systemName: status.systemImage)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(status.color)
+                .symbolEffect(.pulse, isActive: status.isLive && !reduceMotion)
+                .accessibilityHidden(true)
+            Text(status.label)
+                .textStyle(.telemetry)
+                .foregroundStyle(status == .queued ? Color.rm.textSecondary : status.color)
+        }
+        .padding(.horizontal, Spacing.m)
+        .padding(.vertical, Spacing.xs)
+        .background(Capsule(style: .continuous).fill(status.softBackground))
+        .overlay {
+            Capsule(style: .continuous)
+                .strokeBorder(
+                    contrast == .increased ? status.color : status.color.opacity(Metrics.wordmarkInnerGlowOpacity),
+                    lineWidth: Stroke.hairline
+                )
+        }
+    }
+
+    private var accessibilitySummary: String {
+        var parts = [name, relationship]
+        if isLoading {
+            parts.append("Loading")
+        } else if let status {
+            parts.append(status.label)
+        }
+        return parts.joined(separator: ", ")
+    }
+}
+
+private struct ContactRowButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        let isPressed = configuration.isPressed && isEnabled
+        configuration.label
+            .scaleEffect(isPressed && !reduceMotion ? Motion.pressScale : 1.0)
+            .opacity(isEnabled ? (isPressed ? Metrics.pressedOpacity : 1.0) : Metrics.disabledOpacity)
+            .animation(Motion.resolved(Motion.press, reduceMotion: reduceMotion), value: isPressed)
+    }
+}
+
+#Preview("ContactRow") {
+    VStack(spacing: Spacing.m) {
+        ContactRow(name: "Maya Patel", relationship: "Sister", status: .calling)
+        ContactRow(name: "David Chen", relationship: "Partner", status: .reached)
+        ContactRow(name: "Elena Morales", relationship: "Neighbor", status: .texted)
+        ContactRow(name: "Tomas Novak", relationship: "Friend", status: .queued)
+        ContactRow(name: "Nadia Okafor", relationship: "Colleague", status: .failed)
+    }
+    .padding(Spacing.gutter)
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .background(Color.rm.void)
+    .preferredColorScheme(.dark)
+}
