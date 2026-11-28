@@ -70,15 +70,12 @@ struct CircleView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
+        .contentMargins(.top, 0, for: .scrollContent)
         .contentMargins(.bottom, Spacing.hero, for: .scrollContent)
         .animation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion), value: contacts.map(\.id))
         .overlay(alignment: .bottom) { undoBar }
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("My code", systemImage: "qrcode") { isShowingCode = true }
-                    .labelStyle(.titleAndIcon)
-            }
-        }
+        // Tab roots carry no navigation bar, so the title sits at the same height on Circle, Assist and You.
+        .toolbar(.hidden, for: .navigationBar)
         .confirmationDialog("Add a contact", isPresented: $isChoosingSource, titleVisibility: .visible) {
             addOptions
         }
@@ -107,10 +104,18 @@ struct CircleView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: Spacing.s) {
-            Text("Your circle")
-                .textStyle(.screenTitle)
-                .foregroundStyle(Color.rm.textPrimary)
-                .accessibilityAddTraits(.isHeader)
+            // Baseline-aligned, so the title's top stays where `ScreenScaffold` puts every other tab's title.
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: Spacing.m) {
+                    title
+                    Spacer(minLength: Spacing.s)
+                    myCodeButton
+                }
+                VStack(alignment: .leading, spacing: Spacing.s) {
+                    title
+                    myCodeButton
+                }
+            }
             Text(contacts.count > 1
                  ? "We call in this order, then text everyone your location. Hold and drag to change it."
                  : "If you need help, we call your circle in order and text everyone your location.")
@@ -119,6 +124,30 @@ struct CircleView: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var title: some View {
+        Text("Your circle")
+            .textStyle(.screenTitle)
+            .foregroundStyle(Color.rm.textPrimary)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    /// Shows the person's own QR code, for someone else to scan into their circle.
+    private var myCodeButton: some View {
+        Button { isShowingCode = true } label: {
+            Label("My code", systemImage: "qrcode")
+                .textStyle(.headline)
+                .foregroundStyle(Color.rm.textPrimary)
+                .fixedSize()
+                .padding(.horizontal, Spacing.l)
+                .frame(minHeight: Metrics.minHitTarget)
+                .liquidGlassChrome(cornerRadius: Radius.chip, interactive: true)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Shows your code so someone can add you to their circle.")
     }
 
     private func row(_ contact: EmergencyContact, at index: Int) -> some View {
