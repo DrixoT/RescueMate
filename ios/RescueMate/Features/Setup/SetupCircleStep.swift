@@ -66,7 +66,15 @@ struct SetupCircleStep: View {
             draftContact = ContactDraft()
         }
         .sheet(item: $draftContact) { draft in
-            ContactEditor(draft: draft)
+            ContactEditor(draft: draft, circle: contacts) { contact in
+                model.update { data in
+                    if let index = data.contacts.firstIndex(where: { $0.id == contact.id }) {
+                        data.contacts[index] = contact
+                    } else if data.contacts.count < CircleLimit.max {
+                        data.contacts.append(contact)
+                    }
+                }
+            }
         }
     }
 
