@@ -14,3 +14,5 @@ GoogleService-Info.plist
 # Docs that belong to the iOS app (the root .gitignore ignores *.md)
 !DESIGN.md
 !README.md
+# Owner-specific build settings (Google Sign-In URL scheme), never committed
+Config/Local.xcconfig

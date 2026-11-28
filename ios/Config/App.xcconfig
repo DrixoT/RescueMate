@@ -1,0 +1,8 @@
+// Committed defaults for the app target. Values that belong to the owner's Firebase project go in
+// Local.xcconfig (git-ignored), copied from Local.example.xcconfig.
+
+// Google Sign-In returns to the app on this URL scheme. Until Local.xcconfig sets the real one, the
+// Google button says it isn't set up instead of opening.
+GOOGLE_REVERSED_CLIENT_ID = com.googleusercontent.apps.not-configured
+
+#include? "Local.xcconfig"
