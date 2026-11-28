@@ -109,7 +109,7 @@ struct SetupCircleStep: View {
 
     private var orderedContactsList: some View {
         VStack(alignment: .leading, spacing: Spacing.m) {
-            TelemetryLabel("Call order", color: Color.rm.signal, systemImage: "phone.fill")
+            TelemetryLabel("Call order", systemImage: "phone.fill")
 
             ForEach(Array(contacts.enumerated()), id: \.element.id) { index, contact in
                 contactCard(contact, index: index)
@@ -123,7 +123,8 @@ struct SetupCircleStep: View {
             if contact.relationship.isEmpty {
                 return contact.phone
             }
-            return "\(contact.relationship) · \(contact.phone)"
+            // The number is checked in the editor; the row says who they are, as the Circle tab does.
+            return contact.relationship
         }()
 
         return GlassCard(padding: Spacing.l) {

@@ -572,7 +572,7 @@ struct GuardView: View {
     private func avatarStack(for contacts: [EmergencyContact]) -> some View {
         let preview = Array(contacts.prefix(3))
         let size = Metrics.avatarSize - Spacing.s
-        let overlap = -Spacing.m
+        let overlap = -Spacing.s
 
         return HStack(spacing: overlap) {
             ForEach(Array(preview.enumerated()), id: \.element.id) { index, contact in
