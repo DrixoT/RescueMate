@@ -63,6 +63,7 @@ struct ContactRow: View {
     let name: String
     let relationship: String
     var status: ContactAlertStatus? = nil
+    var statusDetail: String? = nil
     var isEmbedded: Bool = false
     var isLoading: Bool = false
     var isDisabled: Bool = false
@@ -176,6 +177,12 @@ struct ContactRow: View {
                 .textStyle(.footnote)
                 .foregroundStyle(Color.rm.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
+            if let statusDetail, !statusDetail.isEmpty {
+                Text(statusDetail)
+                    .textStyle(.footnote)
+                    .foregroundStyle(status == .failed ? Color.rm.amber : Color.rm.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -184,6 +191,7 @@ struct ContactRow: View {
             Image(systemName: status.systemImage)
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(status.color)
+                .contentTransition(.symbolEffect(.replace))
                 .symbolEffect(.pulse, isActive: status.isLive && !reduceMotion)
                 .accessibilityHidden(true)
             Text(status.label)
@@ -200,6 +208,7 @@ struct ContactRow: View {
                     lineWidth: Stroke.hairline
                 )
         }
+        .animation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion), value: status)
     }
 
     private var accessibilitySummary: String {
@@ -208,6 +217,9 @@ struct ContactRow: View {
             parts.append("Loading")
         } else if let status {
             parts.append(status.label)
+        }
+        if let statusDetail, !statusDetail.isEmpty {
+            parts.append(statusDetail)
         }
         return parts.joined(separator: ", ")
     }

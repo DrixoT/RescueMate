@@ -13,6 +13,8 @@ struct TagPicker: View {
     var searchPlaceholder: String = "Search or add"
     var allowCustomTags: Bool = true
     var isDisabled: Bool = false
+    /// Cap on unselected options shown when the search field is empty; the rest stay reachable by search.
+    var maxUnselectedWhenEmpty: Int = 16
 
     @State private var query = ""
 
@@ -21,8 +23,28 @@ struct TagPicker: View {
     }
 
     private var filteredTags: [String] {
-        guard !trimmedQuery.isEmpty else { return tags }
+        guard !trimmedQuery.isEmpty else {
+            var visible: [String] = []
+            var unselectedCount = 0
+            for tag in tags {
+                if selectedTags.contains(tag) {
+                    visible.append(tag)
+                } else if unselectedCount < max(0, maxUnselectedWhenEmpty) {
+                    visible.append(tag)
+                    unselectedCount += 1
+                }
+            }
+            return visible
+        }
         return tags.filter { $0.localizedCaseInsensitiveContains(trimmedQuery) }
+    }
+
+    private var hiddenUnselectedCount: Int {
+        guard trimmedQuery.isEmpty else { return 0 }
+        let totalUnselected = tags.reduce(into: 0) { count, tag in
+            if !selectedTags.contains(tag) { count += 1 }
+        }
+        return max(0, totalUnselected - max(0, maxUnselectedWhenEmpty))
     }
 
     private var canAddCustomTag: Bool {
@@ -62,6 +84,11 @@ struct TagPicker: View {
                 Text("No matching items.")
                     .textStyle(.footnote)
                     .foregroundStyle(Color.rm.textTertiary)
+            } else if hiddenUnselectedCount > 0 {
+                Text("Search to see \(hiddenUnselectedCount) more \(hiddenUnselectedCount == 1 ? "option" : "options").")
+                    .textStyle(.footnote)
+                    .foregroundStyle(Color.rm.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .opacity(isDisabled ? Metrics.disabledOpacity : 1.0)

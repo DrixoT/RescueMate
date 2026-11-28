@@ -9,33 +9,79 @@ struct ReadinessRow: View {
 
     let title: String
     let detail: String
-    let actionLabel: String
+    let actionLabel: String?
     var systemImage: String = "exclamationmark.triangle.fill"
     var isLoading: Bool = false
     var isDisabled: Bool = false
-    let action: () -> Void
+    let action: (() -> Void)?
+
+    init(
+        title: String,
+        detail: String,
+        actionLabel: String,
+        systemImage: String = "exclamationmark.triangle.fill",
+        isLoading: Bool = false,
+        isDisabled: Bool = false,
+        action: @escaping () -> Void
+    ) {
+        self.title = title
+        self.detail = detail
+        self.actionLabel = actionLabel
+        self.systemImage = systemImage
+        self.isLoading = isLoading
+        self.isDisabled = isDisabled
+        self.action = action
+    }
+
+    init(
+        title: String,
+        detail: String,
+        systemImage: String = "exclamationmark.triangle.fill",
+        isDisabled: Bool = false
+    ) {
+        self.title = title
+        self.detail = detail
+        self.actionLabel = nil
+        self.systemImage = systemImage
+        self.isLoading = false
+        self.isDisabled = isDisabled
+        self.action = nil
+    }
 
     var body: some View {
-        Button {
-            guard !isLoading else { return }
-            action()
-        } label: {
-            GlassCard(
-                padding: Spacing.l,
-                borderColor: contrast == .increased
-                    ? Color.rm.amber
-                    : Color.rm.amber.opacity(Metrics.wordmarkInnerGlowOpacity)
-            ) {
-                rowContent
+        Group {
+            if let action, let actionLabel {
+                Button {
+                    guard !isLoading else { return }
+                    action()
+                } label: {
+                    card
+                }
+                .buttonStyle(ReadinessRowButtonStyle())
+                .disabled(isDisabled || isLoading)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(title). \(detail)")
+                .accessibilityValue(isLoading ? "Loading" : "")
+                .accessibilityHint("Double-tap to \(actionLabel.lowercased())")
+                .accessibilityAddTraits(.isButton)
+            } else {
+                card
+                    .opacity(isDisabled ? Metrics.disabledOpacity : 1.0)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("\(title). \(detail)")
             }
         }
-        .buttonStyle(ReadinessRowButtonStyle())
-        .disabled(isDisabled || isLoading)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(title). \(detail)")
-        .accessibilityValue(isLoading ? "Loading" : "")
-        .accessibilityHint("Double-tap to \(actionLabel.lowercased())")
-        .accessibilityAddTraits(.isButton)
+    }
+
+    private var card: some View {
+        GlassCard(
+            padding: Spacing.l,
+            borderColor: contrast == .increased
+                ? Color.rm.amber
+                : Color.rm.amber.opacity(Metrics.wordmarkInnerGlowOpacity)
+        ) {
+            rowContent
+        }
     }
 
     @ViewBuilder
@@ -46,15 +92,19 @@ struct ReadinessRow: View {
                     statusIcon
                     textBlock
                 }
-                trailingAction
+                if action != nil {
+                    trailingAction
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         } else {
             HStack(spacing: Spacing.m) {
                 statusIcon
                 textBlock
-                Spacer(minLength: Spacing.s)
-                trailingAction
+                if action != nil {
+                    Spacer(minLength: Spacing.s)
+                    trailingAction
+                }
             }
         }
     }
@@ -89,7 +139,7 @@ struct ReadinessRow: View {
         if isLoading {
             ProgressView()
                 .tint(Color.rm.amber)
-        } else {
+        } else if let actionLabel {
             HStack(spacing: Spacing.xs) {
                 Text(actionLabel)
                     .textStyle(.telemetry)

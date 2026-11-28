@@ -184,6 +184,7 @@ nonisolated enum Metrics {
     /// How far a radial scrim extends past its content, so it fades out instead of ending at the content's edge.
     static let scrimBleed: CGFloat = 28
     static let scrimEdgeHeight: CGFloat = 140
+    static let incomingMapHeight: CGFloat = 240
 }
 
 // MARK: - Smoked Glass Surface Modifier (DESIGN.md §4)
