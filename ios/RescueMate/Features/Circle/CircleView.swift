@@ -80,7 +80,7 @@ struct CircleView: View {
             addOptions
         }
         .sheet(item: $editing) { draft in
-            ContactEditor(draft: draft, onRemove: remove)
+            ContactEditor(draft: draft, circle: contacts, onSave: save, onRemove: remove)
         }
         .sheet(isPresented: $isShowingCode) { MyCodeSheet() }
         .sheet(isPresented: $isScanning, onDismiss: {
@@ -266,6 +266,17 @@ struct CircleView: View {
         guard let index = contacts.firstIndex(of: contact), contacts.indices.contains(index + step) else { return }
         move(from: [index], to: step > 0 ? index + step + 1 : index + step)
         UIAccessibility.post(notification: .announcement, argument: "\(contact.name) is now number \(index + step + 1)")
+    }
+
+    /// Adds a new contact at the end of the call order, or updates the one being edited.
+    private func save(_ contact: EmergencyContact) {
+        model.update { data in
+            if let index = data.contacts.firstIndex(where: { $0.id == contact.id }) {
+                data.contacts[index] = contact
+            } else if data.contacts.count < CircleLimit.max {
+                data.contacts.append(contact)
+            }
+        }
     }
 
     private func remove(_ contact: EmergencyContact) {
