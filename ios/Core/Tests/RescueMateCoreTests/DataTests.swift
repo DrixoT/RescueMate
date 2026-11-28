@@ -222,6 +222,30 @@ private func object(_ value: some Encodable) throws -> NSDictionary {
         await #expect(throws: LocalStoreError.self) { try await store.load() }
     }
 
+    @Test func aContactWithoutAnIDFailsTheFileInsteadOfEmptyingTheCircle() async throws {
+        let folder = directory()
+        let store = LocalStore(directory: folder)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(#"{"contacts":[{"id":"c1","name":"Maya"},{"name":"No id"}]}"#.utf8).write(to: store.fileURL)
+        await #expect(throws: LocalStoreError.self) { try await store.load() }
+    }
+
+    @Test func aFileThatCannotBeOpenedIsLeftAloneAndNotOverwritten() async throws {
+        let folder = directory()
+        let store = LocalStore(directory: folder)
+        // A directory where the file should be: it exists but cannot be read, like a protected file before
+        // the first unlock.
+        try FileManager.default.createDirectory(at: store.fileURL, withIntermediateDirectories: true)
+        do {
+            _ = try await store.load()
+            Issue.record("expected an error")
+        } catch {
+            guard case .inaccessible = error else { Issue.record("wrong error \(error)"); return }
+        }
+        #expect(FileManager.default.fileExists(atPath: store.fileURL.path), "not moved aside")
+        await #expect(throws: LocalStoreError.self) { try await store.save(AppSnapshot()) }
+    }
+
     @Test func olderFilesWithMissingFieldsStillLoad() async throws {
         let folder = directory()
         let store = LocalStore(directory: folder)

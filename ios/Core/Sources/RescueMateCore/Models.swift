@@ -501,16 +501,17 @@ public struct AppSnapshot: Codable, Sendable, Equatable {
         self.emergency = emergency
     }
 
+    /// Missing fields take their defaults (older files); a field that is present but unreadable fails the
+    /// whole snapshot, so `LocalStore` reports it instead of silently dropping a contact or an emergency.
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        hasSeenOnboarding = c.lenient(.hasSeenOnboarding, false)
-        isSetupComplete = c.lenient(.isSetupComplete, false)
-        user = c.lenient(.user, nil)
-        medical = c.lenient(.medical, MedicalProfile())
-        contacts = c.lenient(.contacts, [])
-        settings = c.lenient(.settings, AppSettings())
-        history = c.lenient(.history, [])
-        // An active emergency must never be silently dropped: a snapshot whose emergency cannot be read is corrupt.
+        hasSeenOnboarding = try c.decodeIfPresent(Bool.self, forKey: .hasSeenOnboarding) ?? false
+        isSetupComplete = try c.decodeIfPresent(Bool.self, forKey: .isSetupComplete) ?? false
+        user = try c.decodeIfPresent(UserProfile.self, forKey: .user)
+        medical = try c.decodeIfPresent(MedicalProfile.self, forKey: .medical) ?? MedicalProfile()
+        contacts = try c.decodeIfPresent([EmergencyContact].self, forKey: .contacts) ?? []
+        settings = try c.decodeIfPresent(AppSettings.self, forKey: .settings) ?? AppSettings()
+        history = try c.decodeIfPresent([EmergencyRecord].self, forKey: .history) ?? []
         emergency = try c.decodeIfPresent(EmergencyState.self, forKey: .emergency) ?? .idle
     }
 }

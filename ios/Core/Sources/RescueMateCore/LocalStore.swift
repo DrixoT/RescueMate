@@ -1,8 +1,11 @@
 import Foundation
 
 public enum LocalStoreError: Error, Equatable, Sendable {
-    /// The saved file could not be read. It was moved to `movedTo`, untouched, and nothing replaced it.
+    /// The saved file could not be decoded. It was moved to `movedTo`, untouched, and nothing replaced it.
     case unreadable(movedTo: URL)
+    /// The file exists but cannot be opened now, typically before the first unlock after a restart.
+    /// It is left alone and saving is paused until a later `load()` succeeds.
+    case inaccessible(String)
     case writeFailed(String)
 }
 
@@ -14,28 +17,30 @@ public enum LocalStoreError: Error, Equatable, Sendable {
 /// Writes are atomic. A file that cannot be decoded is moved aside and reported, never overwritten.
 public actor LocalStore {
     public nonisolated let fileURL: URL
-    /// Set when an unreadable file could not be moved aside; saving would destroy it.
+    /// Set while the saved file exists but has not been read; saving would destroy it.
     private var isBlocked = false
 
     public init(directory: URL) {
         fileURL = directory.appending(path: "rescuemate.json")
     }
 
-    /// The store in Application Support.
-    public static func applicationSupport() throws -> LocalStore {
-        let directory = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
-                                                    appropriateFor: nil, create: true)
-        return LocalStore(directory: directory)
-    }
-
     /// The saved snapshot, or `nil` when nothing has been saved yet.
     public func load() throws(LocalStoreError) -> AppSnapshot? {
-        guard let data = try? Data(contentsOf: fileURL) else {
-            if FileManager.default.fileExists(atPath: fileURL.path) { throw moveAside() }
+        guard FileManager.default.fileExists(atPath: fileURL.path) else {
+            isBlocked = false
             return nil
         }
+        let data: Data
         do {
-            return try Self.decoder.decode(AppSnapshot.self, from: data)
+            data = try Data(contentsOf: fileURL)
+        } catch {
+            isBlocked = true
+            throw .inaccessible(error.localizedDescription)
+        }
+        do {
+            let snapshot = try Self.decoder.decode(AppSnapshot.self, from: data)
+            isBlocked = false
+            return snapshot
         } catch {
             throw moveAside()
         }
@@ -62,6 +67,7 @@ public actor LocalStore {
         let aside = fileURL.deletingPathExtension().appendingPathExtension("unreadable-\(stamp).json")
         do {
             try FileManager.default.moveItem(at: fileURL, to: aside)
+            isBlocked = false
             return .unreadable(movedTo: aside)
         } catch {
             // Could not move it: leave it where it is and refuse to save rather than overwrite it.
