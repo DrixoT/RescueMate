@@ -14,7 +14,7 @@ struct CountdownNumerals: View {
     }
 
     private var formattedText: String {
-        String(format: "%02d", clampedSeconds)
+        String(clampedSeconds) // "6", not "06": a count of seconds, read faster without padding
     }
 
     var body: some View {

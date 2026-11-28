@@ -174,7 +174,7 @@ Haptics are part of the interface, not garnish, because a frightened person may 
 | Component | What it is |
 |---|---|
 | `EclipseBackground` | The shader, driven by one `EclipseState`. Placed once at the app root. |
-| `SOSCore` | The hold target over the orb: the word SOS, tick ring, progress arc, "Hold to call for help". Hold 1.5 s; only a finger that is still down, with the app in the foreground, can complete it. It works whether or not automatic protection is paused. |
+| `SOSCore` | The hold target over the orb: the word SOS, tick ring, progress arc, "Hold to alert your circle" (it alerts the circle; calling emergency services is its own button). Hold 1.5 s; only a finger that is still down, with the app in the foreground and the control uncovered, can complete it. Return or Space activates it under Full Keyboard Access. It works whether or not automatic protection is paused. |
 | `StatusPill` | One mark and a telemetry word: a breathing dot for a live state (`PROTECTED`, `ALERTING`), a symbol for a still one (`PAUSED`, `OFFLINE`, `NEEDS ATTENTION`). It never says `PROTECTED` while something protection depends on is missing. |
 | `GlassCard` | Smoked-glass container, radius `card`, padding `l`. |
 | `VitalTile` | Hero number + telemetry label + optional live trace (heart rate). Shows `—` and "No sensor" when empty; never fake values. |

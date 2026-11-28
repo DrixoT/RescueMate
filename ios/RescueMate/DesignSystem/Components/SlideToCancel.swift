@@ -18,6 +18,7 @@ struct SlideToCancel: View {
     @State private var thumbOffset: CGFloat = 0
     @State private var isDragging = false
     @State private var hasCompleted = false
+    @State private var isConfirmingFromKeyboard = false
 
     init(
         label: String = "Slide if you're OK",
@@ -73,6 +74,17 @@ struct SlideToCancel: View {
             .opacity(isDisabled ? Metrics.disabledOpacity : 1.0)
         }
         .frame(height: Metrics.sliderTrackHeight)
+        // Full Keyboard Access: focusable; Return or Space asks first, because a key press is not a slide.
+        .focusable(isInteractive)
+        .onKeyPress(keys: [.return, .space]) { _ in
+            guard isInteractive else { return .ignored }
+            isConfirmingFromKeyboard = true
+            return .handled
+        }
+        .confirmationDialog(label, isPresented: $isConfirmingFromKeyboard, titleVisibility: .visible) {
+            Button(accessibilityActionLabel) { commitCancellation(maxTravel: nil) }
+            Button("Not now", role: .cancel) {}
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
         .accessibilityValue(isLoading ? "Cancelling" : hasCompleted ? "Cancelled" : "")

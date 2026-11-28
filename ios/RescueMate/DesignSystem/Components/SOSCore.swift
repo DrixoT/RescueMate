@@ -13,6 +13,9 @@ struct SOSCore: View {
     let isPaused: Bool
     let isLoading: Bool
     let isDisabled: Bool
+    /// False while another screen covers this one. Unlike `isDisabled` it does not dim the control;
+    /// it ends a hold in progress and refuses to complete one.
+    let isActive: Bool
     let prompt: String
     let progressBinding: Binding<Double>?
     let onProgressChange: ((Double) -> Void)?
@@ -31,7 +34,8 @@ struct SOSCore: View {
         isPaused: Bool = false,
         isLoading: Bool = false,
         isDisabled: Bool = false,
-        prompt: String = "Hold to call for help",
+        isActive: Bool = true,
+        prompt: String = "Hold to alert your circle",
         progress: Binding<Double>? = nil,
         onProgressChange: ((Double) -> Void)? = nil,
         onTrigger: @escaping () -> Void
@@ -40,6 +44,7 @@ struct SOSCore: View {
         self.isPaused = isPaused
         self.isLoading = isLoading
         self.isDisabled = isDisabled
+        self.isActive = isActive
         self.prompt = prompt
         self.progressBinding = progress
         self.onProgressChange = onProgressChange
@@ -47,7 +52,12 @@ struct SOSCore: View {
     }
 
     private var isInteractive: Bool {
-        !isDisabled && !isLoading
+        !isDisabled && !isLoading && isActive
+    }
+
+    /// A finger still down, the app in front, and the control still live and uncovered.
+    private var mayComplete: Bool {
+        isPressed && scenePhase == .active && isInteractive
     }
 
     private var activePrompt: String {
@@ -99,6 +109,18 @@ struct SOSCore: View {
         }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active, isHolding { cancelHold(animateReset: false) }
+        }
+        .onChange(of: isInteractive) { _, interactive in
+            // Disabled or covered by another screen mid-hold: the hold ends, it does not finish unseen.
+            if !interactive, isHolding { cancelHold(animateReset: false) }
+        }
+        // Full Keyboard Access: focusable, and Return or Space starts the countdown, which is itself
+        // the confirmation step.
+        .focusable(isInteractive)
+        .onKeyPress(keys: [.return, .space]) { _ in
+            guard isInteractive else { return .ignored }
+            triggerImmediately()
+            return .handled
         }
         .onDisappear {
             cancelHold(animateReset: false)
@@ -191,7 +213,7 @@ struct SOSCore: View {
 
                 if progress >= 1.0 {
                     // Only a finger that is still down, in the foreground, may start an emergency.
-                    if isPressed, scenePhase == .active {
+                    if mayComplete {
                         completeHold()
                     } else {
                         cancelHold(animateReset: true)

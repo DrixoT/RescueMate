@@ -303,6 +303,8 @@ struct GuardView: View {
             diameter: diameter,
             isPaused: !isProtectionOn,
             isLoading: isTriggeringSOS,
+            // Covered by an incoming alert or the emergency layer: a hold in progress ends.
+            isActive: isGuardVisible,
             onProgressChange: { progress in
                 guard !isTriggeringSOS else { return }
                 holdProgress = progress
