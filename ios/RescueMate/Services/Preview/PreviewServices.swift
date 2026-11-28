@@ -14,6 +14,7 @@ extension AppEnvironment {
             auth: PreviewAuth(signedIn: signedIn),
             cloud: PreviewCloudSync(),
             alerts: PreviewAlertDispatcher(),
+            push: PreviewPush(),
             location: PreviewLocation(granted: attention ? .denied : .always),
             motion: PreviewMotion(),
             heartRate: PreviewHeartRate(isConnected: !attention),
@@ -55,8 +56,16 @@ final class PreviewAuth: AuthService {
     func signInWithGoogle() async throws { state.send(.signedIn(PreviewPersona.authUser)) }
     func signIn(email: String, password: String) async throws { state.send(.signedIn(PreviewPersona.authUser)) }
     func signUp(email: String, password: String) async throws { state.send(.signedIn(PreviewPersona.authUser)) }
+    func sendPasswordReset(email: String) async throws {}
     func signOut() async throws { state.send(.signedOut) }
     func deleteAccount() async throws { state.send(.signedOut) }
+}
+
+/// Registers nothing; incoming alerts in the demo come from `-screen incoming`.
+struct PreviewPush: CloudPush {
+    func register() {}
+    func unregister() async throws {}
+    func incomingAlert(ownerUID: String, emergencyID: String) async -> IncomingAlert? { nil }
 }
 
 struct PreviewCloudSync: CloudSync {
@@ -73,7 +82,7 @@ final class PreviewAlertDispatcher: AlertDispatcher {
     private var runs: [String: Task<Void, Never>] = [:]
     private var statuses: [String: Broadcast<[ContactAttempt]>] = [:]
 
-    func arm(_ request: ArmRequest, senderName: String, circle: [EmergencyContact], medicalSummary: String?) async throws {
+    func arm(_ request: ArmRequest, senderName: String, circle: [EmergencyContact], medical: MedicalProfile?) async throws {
         circles[request.eventID] = circle
         start(request.eventID, at: request.deadline)
     }
@@ -82,7 +91,9 @@ final class PreviewAlertDispatcher: AlertDispatcher {
     func alertNow(eventID: String) async throws { start(eventID, at: .now) }
     func updateLocation(eventID: String, _ location: Coordinate) async throws {}
     func resolve(eventID: String, outcome: EmergencyOutcome) async throws { runs[eventID]?.cancel() }
-    func status(eventID: String) -> AsyncStream<[ContactAttempt]> { broadcast(eventID).stream() }
+    func status(eventID: String, circle: [EmergencyContact]) -> AsyncStream<[ContactAttempt]> {
+        broadcast(eventID).stream()
+    }
 
     private func broadcast(_ eventID: String) -> Broadcast<[ContactAttempt]> {
         if let existing = statuses[eventID] { return existing }
@@ -132,6 +143,7 @@ struct PreviewLocation: LocationService {
         guard isOn else { return AsyncStream { $0.finish() } }
         return ticking(every: .seconds(5)) { _ in PreviewPersona.location() }
     }
+    func isPrecise() -> AsyncStream<Bool> { AsyncStream { $0.yield(true) } }
     func setEmergencyTracking(_ isOn: Bool) {}
 }
 
@@ -153,7 +165,8 @@ struct PreviewHeartRate: HeartRateService {
     func connection() -> AsyncStream<SensorConnection> {
         AsyncStream { $0.yield(isConnected ? .connected(Self.sensor) : .none) }
     }
-    func heartRates() -> AsyncStream<HeartRateSample> {
+    func radio() -> AsyncStream<BluetoothRadio> { AsyncStream { $0.yield(.ready) } }
+    func heartRates() -> AsyncStream<HeartRateSample?> {
         guard isConnected else { return AsyncStream { $0.finish() } }
         return ticking(every: .seconds(1)) { n in
             HeartRateSample(bpm: 72 + Self.variation[n % Self.variation.count], at: .now)
@@ -167,7 +180,8 @@ struct PreviewNotifications: NotificationService {
     func access() async -> NotificationAccess { granted }
     func requestAccess() async -> NotificationAccess { granted }
     func scheduleDeadline(at date: Date, eventID: String) async throws {}
-    func cancelEmergencyNotifications() async {}
+    func showAlerting(eventID: String) async {}
+    func cancelEmergencyNotifications(eventID: String) async {}
     func pushTokens() -> AsyncStream<String> { AsyncStream { $0.finish() } }
 }
 

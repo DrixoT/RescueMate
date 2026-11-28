@@ -25,7 +25,9 @@ final class LiveHeartRateService: NSObject, HeartRateService, @preconcurrency CB
     private let measurementID = CBUUID(string: "2A37")
     private let scans = LiveStreams<[HeartRateSensor]>()
     private let connections = LiveStreams<SensorConnection>()
-    private let readings = LiveStreams<HeartRateSample>()
+    private let readings = LiveStreams<HeartRateSample?>()
+    /// A number has been sent since the last `nil`, so ending the link must say it is no longer current.
+    private var hasLiveReading = false
     private let bluetooth = LiveStreams<LiveBluetoothState>()
 
     private var central: CBCentralManager?
@@ -85,6 +87,24 @@ final class LiveHeartRateService: NSObject, HeartRateService, @preconcurrency CB
         bluetooth.stream(initial: bluetoothState)
     }
 
+    func radio() -> AsyncStream<BluetoothRadio> {
+        let states = bluetoothStates()
+        return AsyncStream { continuation in
+            let task = Task {
+                for await state in states {
+                    switch state {
+                    case .starting, .ready: continuation.yield(.ready)
+                    case .poweredOff: continuation.yield(.off)
+                    case .unauthorized: continuation.yield(.unauthorized)
+                    case .unsupported: continuation.yield(.unsupported)
+                    }
+                }
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
     /// A user-initiated scan starts the central. The last listener releases discovery, except for a
     /// targeted lookup of a paired sensor that CoreBluetooth could not retrieve by identifier.
     func scan() -> AsyncStream<[HeartRateSensor]> {
@@ -102,8 +122,9 @@ final class LiveHeartRateService: NSObject, HeartRateService, @preconcurrency CB
         return stream
     }
 
-    /// No sample is replayed. Only measurements from the currently subscribed peripheral are emitted.
-    func heartRates() -> AsyncStream<HeartRateSample> {
+    /// No sample is replayed. Only measurements from the currently subscribed peripheral are emitted, and
+    /// `nil` when a notifying sensor's link ends or it reports lost skin contact.
+    func heartRates() -> AsyncStream<HeartRateSample?> {
         let stream = readings.stream() { [weak self] in self?.reconcile() }
         resumePairedSensor()
         return stream
@@ -270,6 +291,7 @@ final class LiveHeartRateService: NSObject, HeartRateService, @preconcurrency CB
 
     private func disconnect() {
         guard let peripheral, let central, central.state == .poweredOn, phase != .disconnecting else { return }
+        signalLost()
         setupTimeout?.cancel()
         setupTimeout = nil
         measurement = nil
@@ -278,7 +300,14 @@ final class LiveHeartRateService: NSObject, HeartRateService, @preconcurrency CB
         central.cancelPeripheralConnection(peripheral)
     }
 
+    private func signalLost() {
+        guard hasLiveReading else { return }
+        hasLiveReading = false
+        readings.send(nil)
+    }
+
     private func clearLink() {
+        signalLost()
         endRestorationWait()
         setupTimeout?.cancel()
         setupTimeout = nil
@@ -501,8 +530,19 @@ final class LiveHeartRateService: NSObject, HeartRateService, @preconcurrency CB
             profileFailed(.sensorDisconnected)
             return
         }
-        guard let data = characteristic.value, let bpm = Self.parseMeasurement(data) else { return }
-        readings.send(HeartRateSample(bpm: bpm, at: .now))
+        guard let data = characteristic.value else { return }
+        if Self.hasLostContact(data) {
+            signalLost()
+        } else if let bpm = Self.parseMeasurement(data) {
+            hasLiveReading = true
+            readings.send(HeartRateSample(bpm: bpm, at: .now))
+        }
+    }
+
+    /// Bit 2 advertises skin-contact support; bit 1 clear then means the strap is not on the skin.
+    private static func hasLostContact(_ data: Data) -> Bool {
+        guard let flags = data.first else { return false }
+        return flags & 0b100 != 0 && flags & 0b010 == 0
     }
 
     private static func parseMeasurement(_ data: Data) -> Int? {
@@ -545,6 +585,9 @@ final class LiveHeartRateService: NSObject, HeartRateService, @preconcurrency CB
         precondition(parseMeasurement(Data([8, 80, 1])) == nil)
         precondition(parseMeasurement(Data([16, 80, 1, 0, 2])) == nil)
         precondition(parseMeasurement(Data([16, 80])) == nil)
+        precondition(hasLostContact(Data([4, 72])))
+        precondition(!hasLostContact(Data([6, 72])))
+        precondition(!hasLostContact(Data([0, 72])))
     }
     #endif
 }

@@ -33,6 +33,12 @@ public struct ArmPayload: Encodable, Equatable, Sendable {
         public var latitude: Double
         public var longitude: Double
         public var accuracy: Double?
+
+        public init(latitude: Double, longitude: Double, accuracy: Double?) {
+            self.latitude = latitude
+            self.longitude = longitude
+            self.accuracy = accuracy
+        }
     }
 
     public struct Contact: Encodable, Equatable, Sendable {

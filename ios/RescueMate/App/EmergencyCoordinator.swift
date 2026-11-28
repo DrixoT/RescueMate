@@ -7,7 +7,8 @@ import RescueMateCore
 struct AlertContext {
     var senderName: String
     var circle: [EmergencyContact]
-    var medicalSummary: String?
+    /// `nil` when the person does not share their medical details.
+    var medical: MedicalProfile?
     var countdownSeconds: Int
 }
 
@@ -24,7 +25,7 @@ final class EmergencyCoordinator {
     private(set) var heartRate: HeartRateSample?
 
     @ObservationIgnored var context: () -> AlertContext = {
-        AlertContext(senderName: "", circle: [], medicalSummary: nil, countdownSeconds: 60)
+        AlertContext(senderName: "", circle: [], medical: nil, countdownSeconds: 60)
     }
     @ObservationIgnored var persist: (EmergencySnapshot) async -> Void = { _ in }
     @ObservationIgnored var archive: (EmergencyRecord) -> Void = { _ in }
@@ -61,6 +62,18 @@ final class EmergencyCoordinator {
     func markSafe() { send(.markSafe(at: env.clock.now())) }
     func dismiss() { send(.dismiss) }
 
+    /// "I'm OK" from a notification: acted on only while that same emergency is the active one.
+    func imOK(eventID: String) {
+        let isActive = switch state {
+        case .countdown, .alerting: true
+        case .idle, .resolved: false
+        }
+        guard isActive, state.event?.id == eventID else {
+            return log.notice("Ignored a notification action for an emergency that is not active.")
+        }
+        imOK()
+    }
+
     // MARK: - What the app calls
 
     func restore(_ snapshot: EmergencySnapshot) { send(.restored(snapshot, now: env.clock.now())) }
@@ -80,7 +93,9 @@ final class EmergencyCoordinator {
         if jobs[.heart] == nil {
             let samples = env.heartRate.heartRates()
             jobs[.heart] = Task { [weak self] in
-                for await sample in samples { self?.ingest(sample) }
+                for await sample in samples {
+                    if let sample { self?.ingest(sample) } else { self?.signalLost() }
+                }
             }
         }
         if protection && fallDetection && env.motion.isAvailable {
@@ -107,6 +122,13 @@ final class EmergencyCoordinator {
                       hasCircle: !context().circle.isEmpty))
     }
 
+    /// The sensor dropped or lost skin contact: no number on screen is current, and the analyzer starts over
+    /// rather than judging across the gap.
+    private func signalLost() {
+        heartRate = nil
+        heartRateAnalyzer = HeartRateAnalyzer()
+    }
+
     private func ingest(_ sample: HeartRateSample) {
         heartRate = sample
         guard isProtected else { return }
@@ -125,11 +147,13 @@ final class EmergencyCoordinator {
     private func run(_ effect: EmergencyMachine.Effect) {
         let alerts = env.alerts
         switch effect {
-        case .arm(let request):
+        case .arm(var request):
             let context = context()
+            // A retry minutes later must not tell the circle the person is where they were at the trigger.
+            if let location = request.location, !location.isFresh(at: env.clock.now()) { request.location = nil }
             call(request.eventID, ok: EmergencyMachine.Input.armed, failed: EmergencyMachine.Input.armFailed) {
                 try await alerts.arm(request, senderName: context.senderName, circle: context.circle,
-                                     medicalSummary: context.medicalSummary)
+                                     medical: context.medical)
             }
         case .alertNowRemote(let id):
             call(id, ok: EmergencyMachine.Input.armed, failed: EmergencyMachine.Input.dispatchFailed) {
@@ -151,7 +175,13 @@ final class EmergencyCoordinator {
                 }
             }
         case .cancelNotifications:
-            Task { [env] in await env.notifications.cancelEmergencyNotifications() }
+            // At the deadline the notification changes to "being alerted"; on resolve it goes.
+            guard let event = state.event else { return }
+            if case .alerting = state {
+                Task { [env] in await env.notifications.showAlerting(eventID: event.id) }
+            } else {
+                Task { [env] in await env.notifications.cancelEmergencyNotifications(eventID: event.id) }
+            }
         case .startLocationTracking:
             env.location.setEmergencyTracking(true)
             guard jobs[.location] == nil else { return }
@@ -223,7 +253,7 @@ final class EmergencyCoordinator {
             guard statusEventID != event.id else { break }
             statusEventID = event.id
             jobs[.status]?.cancel()
-            let updates = env.alerts.status(eventID: event.id)
+            let updates = env.alerts.status(eventID: event.id, circle: context().circle)
             jobs[.status] = Task { [weak self, clock = env.clock] in
                 for await attempts in updates {
                     self?.send(.attemptsUpdated(eventID: event.id, attempts, at: clock.now()))

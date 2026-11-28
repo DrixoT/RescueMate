@@ -4,6 +4,9 @@ import UserNotifications
 
 final class LiveNotificationService: NotificationService {
     private static let deadlinePrefix = "rescuemate.emergency.deadline."
+    static let emergencyCategory = "rescuemate.emergency"
+    static let imOKAction = "rescuemate.emergency.imOK"
+    private static let eventKey = "eventID"
     private let center = UNUserNotificationCenter.current()
     private let tokens = LiveStreams<String>()
     private let failures = LiveStreams<LiveServiceError>()
@@ -11,6 +14,31 @@ final class LiveNotificationService: NotificationService {
     private var isRegistering = false
     private var scheduledDeadlines: [String: Date] = [:]
     private var notificationWork: Task<Void, Never>?
+
+    init() {
+        // "I'm OK" needs the phone unlocked: a bystander holding a locked phone cannot call off an alert.
+        let imOK = UNNotificationAction(identifier: Self.imOKAction, title: "I'm OK", options: [.authenticationRequired])
+        center.setNotificationCategories([
+            UNNotificationCategory(identifier: Self.emergencyCategory, actions: [imOK], intentIdentifiers: []),
+        ])
+    }
+
+    /// What a response to one of the emergency notifications asks for. Only the event id is read from it.
+    static func action(for response: UNNotificationResponse) -> NotificationAction? {
+        let request = response.notification.request
+        guard request.identifier.hasPrefix(deadlinePrefix),
+              let eventID = request.content.userInfo[eventKey] as? String,
+              request.identifier == deadlinePrefix + eventID else { return nil }
+        switch response.actionIdentifier {
+        case imOKAction: return .imOK(eventID: eventID)
+        case UNNotificationDefaultActionIdentifier: return .openEmergency(eventID: eventID)
+        default: return nil
+        }
+    }
+
+    static func isEmergencyNotification(_ notification: UNNotification) -> Bool {
+        notification.request.identifier.hasPrefix(deadlinePrefix)
+    }
 
     func access() async -> NotificationAccess {
         switch await center.notificationSettings().authorizationStatus {
@@ -43,12 +71,8 @@ final class LiveNotificationService: NotificationService {
             let delivered = await self.center.deliveredNotifications()
             guard !delivered.contains(where: { $0.request.identifier == id }) else { return }
 
-            let content = UNMutableNotificationContent()
-            content.title = "Alerting your circle now"
-            content.body = "Open RescueMate to check your emergency status."
-            content.sound = .default
-            content.interruptionLevel = .timeSensitive
-
+            let content = Self.content(title: "Alerting your circle now",
+                                       body: "Open RescueMate to check your emergency status.", eventID: eventID)
             let interval = date.timeIntervalSinceNow
             let trigger = interval > 0 ? UNTimeIntervalNotificationTrigger(timeInterval: interval, repeats: false) : nil
             do {
@@ -61,18 +85,31 @@ final class LiveNotificationService: NotificationService {
         try await work.value
     }
 
-    func cancelDeadline(eventID: String) async {
+    /// Same identifier, so it replaces the deadline notification whether it is still pending or already shown.
+    func showAlerting(eventID: String) async {
+        let id = Self.deadlinePrefix + eventID
+        _ = await enqueue {
+            guard await self.access() == .allowed else { return }
+            let content = Self.content(title: "Your circle is being alerted",
+                                       body: "Open RescueMate to see who has been reached.", eventID: eventID)
+            try await self.center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
+        }.result
+    }
+
+    func cancelEmergencyNotifications(eventID: String) async {
         let id = Self.deadlinePrefix + eventID
         _ = await enqueue { self.remove([id]) }.result
     }
 
-    func cancelEmergencyNotifications() async {
-        _ = await enqueue {
-            let pending = await self.center.pendingNotificationRequests().map(\.identifier)
-            let delivered = await self.center.deliveredNotifications().map(\.request.identifier)
-            let ids = Set(pending + delivered).filter { $0.hasPrefix(Self.deadlinePrefix) }
-            self.remove(ids.union(self.scheduledDeadlines.keys))
-        }.result
+    private static func content(title: String, body: String, eventID: String) -> UNMutableNotificationContent {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        content.interruptionLevel = .timeSensitive
+        content.categoryIdentifier = emergencyCategory
+        content.userInfo = [eventKey: eventID]
+        return content
     }
 
     private func remove(_ ids: some Collection<String>) {

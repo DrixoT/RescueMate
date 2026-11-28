@@ -13,6 +13,7 @@ public enum AccountError: Error, Equatable, Sendable, LocalizedError {
     case otherSignInMethod
     case needsRecentSignIn
     case notConfigured
+    case deletionFailed
     case failed
 
     public var message: String {
@@ -27,6 +28,7 @@ public enum AccountError: Error, Equatable, Sendable, LocalizedError {
         case .otherSignInMethod: "This email already uses another way to sign in. Use Apple, Google or your password."
         case .needsRecentSignIn: "For your safety, sign in again and then try once more."
         case .notConfigured: "Signing in isn't set up in this build."
+        case .deletionFailed: "Your account couldn't be deleted just now. Check your connection and try again."
         case .failed: "Signing in didn't go through. Try again in a moment."
         }
     }

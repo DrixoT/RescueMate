@@ -241,7 +241,7 @@ import Testing
     @Test func everyCaseHasASentence() {
         let all: [AccountError] = [.offline, .wrongCredentials, .emailInUse, .weakPassword, .invalidEmail,
                                    .tooManyAttempts, .disabled, .otherSignInMethod, .needsRecentSignIn,
-                                   .notConfigured, .failed]
+                                   .notConfigured, .deletionFailed, .failed]
         for error in all { #expect(error.message.hasSuffix(".")) }
     }
 }

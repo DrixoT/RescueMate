@@ -15,35 +15,45 @@ private func just<T: Sendable>(_ value: T) -> AsyncStream<T> {
     }
 }
 
+/// The build has no Firebase configuration (`GoogleService-Info.plist`), so nothing that needs an account works.
 struct UnavailableAuth: AuthService {
-    private var error: ServiceUnavailable { unavailable("Signing in isn't available in this version yet.") }
+    private var error: ServiceUnavailable {
+        unavailable("Signing in isn't set up in this build, so RescueMate can't reach your account.")
+    }
     func states() -> AsyncStream<AuthState> { just(.signedOut) }
     func signInWithApple() async throws { throw error }
     func signInWithGoogle() async throws { throw error }
     func signIn(email: String, password: String) async throws { throw error }
     func signUp(email: String, password: String) async throws { throw error }
+    func sendPasswordReset(email: String) async throws { throw error }
     func signOut() async throws {}
     func deleteAccount() async throws { throw error }
 }
 
 struct UnavailableCloudSync: CloudSync {
-    private var error: ServiceUnavailable { unavailable("Backing up to your account isn't available yet.") }
+    private var error: ServiceUnavailable { unavailable("Backing up to your account isn't set up in this build.") }
     func download() async throws -> CloudRecord { throw error }
     func upload(_ record: CloudRecord) async throws { throw error }
 }
 
 struct UnavailableAlertDispatcher: AlertDispatcher {
     private var error: ServiceUnavailable {
-        unavailable("Alerts can't reach your circle from this version yet. Call them directly.")
+        unavailable("Alerts can't reach your circle from this build. Call them directly.")
     }
-    func arm(_ request: ArmRequest, senderName: String, circle: [EmergencyContact], medicalSummary: String?) async throws {
+    func arm(_ request: ArmRequest, senderName: String, circle: [EmergencyContact], medical: MedicalProfile?) async throws {
         throw error
     }
     func cancel(eventID: String) async throws { throw error }
     func alertNow(eventID: String) async throws { throw error }
     func updateLocation(eventID: String, _ location: Coordinate) async throws { throw error }
     func resolve(eventID: String, outcome: EmergencyOutcome) async throws { throw error }
-    func status(eventID: String) -> AsyncStream<[ContactAttempt]> { finished() }
+    func status(eventID: String, circle: [EmergencyContact]) -> AsyncStream<[ContactAttempt]> { finished() }
+}
+
+struct UnavailablePush: CloudPush {
+    func register() {}
+    func unregister() async throws {}
+    func incomingAlert(ownerUID: String, emergencyID: String) async -> IncomingAlert? { nil }
 }
 
 struct UnavailableLocation: LocationService {
@@ -51,6 +61,7 @@ struct UnavailableLocation: LocationService {
     func requestAccess(always: Bool) async -> LocationAccess { .notDetermined }
     func currentLocation() async throws -> Coordinate { throw unavailable("Location isn't available yet.") }
     func locations() -> AsyncStream<Coordinate> { finished() }
+    func isPrecise() -> AsyncStream<Bool> { just(true) }
     func setEmergencyTracking(_ isOn: Bool) {}
 }
 
@@ -66,7 +77,8 @@ struct UnavailableHeartRate: HeartRateService {
     }
     func forget() async {}
     func connection() -> AsyncStream<SensorConnection> { just(.none) }
-    func heartRates() -> AsyncStream<HeartRateSample> { finished() }
+    func radio() -> AsyncStream<BluetoothRadio> { just(.ready) }
+    func heartRates() -> AsyncStream<HeartRateSample?> { finished() }
 }
 
 struct UnavailableNotifications: NotificationService {
@@ -75,7 +87,8 @@ struct UnavailableNotifications: NotificationService {
     func scheduleDeadline(at date: Date, eventID: String) async throws {
         throw unavailable("Notifications aren't available yet.")
     }
-    func cancelEmergencyNotifications() async {}
+    func showAlerting(eventID: String) async {}
+    func cancelEmergencyNotifications(eventID: String) async {}
     func pushTokens() -> AsyncStream<String> { finished() }
 }
 
