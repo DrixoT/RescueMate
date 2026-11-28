@@ -91,6 +91,7 @@ final class OnDeviceVoiceAssistant: VoiceAssistant {
         }
         isListeningSession = true
         quickFailures = 0
+        if Self.scriptedReason == nil { languageSession().prewarm() }
         if nextLineID == 0 {
             say(CompanionScript.greeting)
         } else {
@@ -290,8 +291,7 @@ final class OnDeviceVoiceAssistant: VoiceAssistant {
     /// Streams the model's reply into one transcript line and speaks each sentence as it completes. Returns
     /// what was said, or `nil` when the model failed and nothing was said.
     private func modelReply(to text: String) async -> String? {
-        let session = modelSession ?? LanguageModelSession(instructions: CompanionScript.instructions(number: emergencyNumber))
-        modelSession = session
+        let session = languageSession()
         let options = GenerationOptions(temperature: 0.3, maximumResponseTokens: 160)
         var lineID: Int?
         var reply = ""
@@ -318,6 +318,13 @@ final class OnDeviceVoiceAssistant: VoiceAssistant {
         let rest = String(Array(reply)[min(spoken, reply.count)...]).trimmingCharacters(in: .whitespacesAndNewlines)
         if !rest.isEmpty && !Task.isCancelled { speak(rest) }
         return reply
+    }
+
+    private func languageSession() -> LanguageModelSession {
+        if let modelSession { return modelSession }
+        let session = LanguageModelSession(instructions: CompanionScript.instructions(number: emergencyNumber))
+        modelSession = session
+        return session
     }
 
     /// Adds a whole line to the transcript and speaks it.
@@ -347,8 +354,8 @@ final class OnDeviceVoiceAssistant: VoiceAssistant {
         guard !isGenerating, phase == .speaking || phase == .thinking else { return }
         if isListeningSession {
             phase = .listening
-            endpointer = Endpointer()
-            if recognition == nil { beginUtterance() }
+            // A fresh utterance, so stray words caught under the assistant's voice don't lead the next one.
+            beginUtterance()
         } else {
             audio.stop()
             phase = .idle

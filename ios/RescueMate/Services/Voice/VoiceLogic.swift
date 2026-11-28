@@ -34,8 +34,8 @@ nonisolated enum EmergencyNumber {
     }
 
     private static let table: [(String, Set<String>)] = [
-        ("911", ["US", "CA", "MX", "PR", "GU", "VI", "AS", "MP", "PH", "AR", "CR", "PA", "SV", "GT", "HN", "NI", "PY", "UY", "DO", "BS", "BB", "JM", "TT"]),
-        ("999", ["GB", "IE", "HK", "MY", "BD", "QA", "BH", "AE", "SA", "KE", "GH", "BW", "ZW", "MU", "MO"]),
+        ("911", ["US", "CA", "MX", "PR", "GU", "VI", "AS", "MP", "PH", "CR", "PA", "SV", "HN", "PY", "UY", "DO"]),
+        ("999", ["GB", "IE", "HK", "MY", "BD", "QA", "BH", "KE", "MO"]),
         ("000", ["AU"]),
         ("111", ["NZ"]),
         ("119", ["JP", "KR", "TW"]),
