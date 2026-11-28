@@ -23,6 +23,11 @@ struct LiveLocationView: View {
     /// How long to look before suggesting the sky.
     private let patience: Duration = .seconds(15)
     private let minimumSpan: Double = 400
+    /// Below this many metres a fix is good enough to find someone at a door.
+    private let preciseAccuracy: Double = 20
+    /// Share of the screen the map takes, and the smaller gap left when there's no map yet.
+    private let mapShare: CGFloat = 0.46
+    private let emptyMapShare: CGFloat = 0.2
 
     private var isCurrent: Bool { fix.map { Date.now.timeIntervalSince($0.timestamp) < staleAfter } ?? false }
 
@@ -30,7 +35,7 @@ struct LiveLocationView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 mapArea
-                    .containerRelativeFrame(.vertical) { height, _ in height * (fix == nil ? 0.2 : 0.46) }
+                    .containerRelativeFrame(.vertical) { height, _ in height * (fix == nil ? emptyMapShare : mapShare) }
                 details
                     .padding(.horizontal, Spacing.gutter)
                     .padding(.bottom, Spacing.section)
@@ -154,7 +159,7 @@ struct LiveLocationView: View {
                 HStack(spacing: Spacing.m) {
                     VitalTile(label: "Accuracy", systemImage: "scope",
                               value: fix.accuracy.formatted(.number.precision(.fractionLength(0))), unit: "m",
-                              caption: fix.accuracy <= 20 ? "Precise" : "Approximate")
+                              caption: fix.accuracy <= preciseAccuracy ? "Precise" : "Approximate")
                     VitalTile(label: "Updated", systemImage: "clock",
                               value: age < 60 ? "\(Int(age))" : "\(Int(age / 60))",
                               unit: age < 60 ? "sec ago" : "min ago",

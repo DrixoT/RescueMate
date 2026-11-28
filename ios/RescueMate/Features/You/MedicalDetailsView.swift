@@ -67,6 +67,7 @@ struct MedicalDetailsView: View {
                     QuietButton("Remove") { birthDate = nil }
                 } else {
                     SecondaryButton("Add date of birth", systemImage: "calendar") {
+                        // A starting point for the wheel, shown and editable before anything is saved.
                         birthDate = Calendar.current.date(byAdding: .year, value: -30, to: .now)
                     }
                 }

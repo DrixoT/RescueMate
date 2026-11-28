@@ -11,6 +11,9 @@ struct MyCodeSheet: View {
     @State private var phoneError: String?
     @State private var isShown = false
 
+    /// Pixels per QR module, so the code stays sharp at any size it's drawn.
+    private let moduleScale: CGFloat = 12
+
     private var code: ContactCode? {
         guard let user = model.data.user, let name = try? Validation.name(user.name),
               let phone = user.phone, let valid = try? Validation.phone(phone) else { return nil }
@@ -46,7 +49,7 @@ struct MyCodeSheet: View {
 
     private func plate(for code: ContactCode) -> some View {
         VStack(spacing: Spacing.xl) {
-            if let image = code.image(scale: 12) {
+            if let image = code.image(scale: moduleScale) {
                 Image(uiImage: image)
                     .interpolation(.none)
                     .resizable()

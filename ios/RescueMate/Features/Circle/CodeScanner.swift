@@ -8,7 +8,7 @@ struct CodeScannerSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
 
-    /// Called with a validated code; the sheet closes itself.
+    /// Called with a validated code, just before the sheet closes itself.
     let onScan: (ContactCode) -> Void
     let onEnterByHand: () -> Void
 
@@ -69,16 +69,16 @@ struct CodeScannerSheet: View {
             EmptyView()
         }
         QuietButton("Enter their details", systemImage: "keyboard") {
-            dismiss()
             onEnterByHand()
+            dismiss()
         }
     }
 
     private var scanner: some View {
         DataScanner { text in
             if let code = ContactCode(scanned: text) {
-                dismiss()
                 onScan(code)
+                dismiss()
             } else if !rejected {
                 rejected = true
                 Haptics.shared.error()

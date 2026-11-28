@@ -14,6 +14,7 @@ struct CircleView: View {
     @State private var isImporting = false
     @State private var importError: String?
     @State private var removed: Removed?
+    @State private var afterScan: ContactDraft?
 
     private struct Removed: Equatable {
         var contact: EmergencyContact
@@ -85,10 +86,14 @@ struct CircleView: View {
             ContactEditor(draft: draft, onRemove: remove)
         }
         .sheet(isPresented: $isShowingCode) { MyCodeSheet() }
-        .sheet(isPresented: $isScanning) {
+        .sheet(isPresented: $isScanning, onDismiss: {
+            // One sheet at a time: the editor opens once the scanner has gone.
+            editing = afterScan
+            afterScan = nil
+        }) {
             CodeScannerSheet(onScan: { code in
-                editing = ContactDraft(name: code.name, phone: code.phone)
-            }, onEnterByHand: { editing = ContactDraft() })
+                afterScan = ContactDraft(name: code.name, phone: code.phone)
+            }, onEnterByHand: { afterScan = ContactDraft() })
         }
         .task(id: removed) {
             guard removed != nil else { return }
