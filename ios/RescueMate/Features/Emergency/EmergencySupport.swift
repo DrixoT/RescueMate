@@ -144,6 +144,16 @@ extension TriggerKind {
 }
 
 enum EmergencyHelpers {
+    /// Top padding that starts content `Spacing.l` below the alerting cap's rim. The rim is measured in
+    /// the Eclipse's space (the full screen, ignoring safe areas), so this holds on every iPhone size.
+    /// `proxy` must read the screen's safe area (a reader that fills the screen and respects it).
+    static func alertingContentTop(in proxy: GeometryProxy) -> CGFloat {
+        let frame = proxy.frame(in: .global)
+        let screenHeight = frame.maxY + proxy.safeAreaInsets.bottom
+        let rimBottom = screenHeight * EclipseGeometry.alertingRimBottomY
+        return max(Spacing.l, rimBottom + Spacing.l - frame.minY)
+    }
+
     static func firstName(of fullName: String) -> String {
         let trimmed = fullName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let first = trimmed.split(whereSeparator: \.isWhitespace).first else {

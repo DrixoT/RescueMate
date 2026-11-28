@@ -55,25 +55,27 @@ struct IncomingAlertView: View {
     }
 
     var body: some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: Spacing.xl) {
-                topBar
-                headerSection
-                mapSection
+        GeometryReader { proxy in
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: Spacing.xl) {
+                    topBar
+                    headerSection
+                    mapSection
+                }
+                .padding(.horizontal, Spacing.gutter)
+                .padding(.top, EmergencyHelpers.alertingContentTop(in: proxy))
+                .padding(.bottom, Spacing.section)
             }
-            .padding(.horizontal, Spacing.gutter)
-            .padding(.top, Spacing.l)
-            .padding(.bottom, Spacing.section)
-        }
-        .scrollContentBackground(.hidden)
-        .scrollBounceBehavior(.basedOnSize)
-        .background(alignment: .top) {
-            EclipseScrim(placement: .top)
-                .frame(height: Metrics.scrimEdgeHeight)
-                .ignoresSafeArea(edges: .top)
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            bottomBar
+            .scrollContentBackground(.hidden)
+            .scrollBounceBehavior(.basedOnSize)
+            .background(alignment: .top) {
+                EclipseScrim(placement: .top)
+                    .frame(height: Metrics.scrimEdgeHeight)
+                    .ignoresSafeArea(edges: .top)
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                bottomBar
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .eclipse(.alerting)
@@ -295,10 +297,10 @@ struct IncomingAlertView: View {
             }
         }
         .padding(.horizontal, Spacing.gutter)
-        .padding(.top, Spacing.l)
+        .padding(.top, Spacing.xl)
         .padding(.bottom, Spacing.l)
         .background(alignment: .bottom) {
-            EclipseScrim(placement: .bottom)
+            BottomFade()
                 .ignoresSafeArea(edges: .bottom)
         }
     }
