@@ -10,7 +10,7 @@ struct SetupCircleStep: View {
 
     @Binding var isShowingAddSheet: Bool
 
-    @State private var draftContact: ContactDraft?
+    @State private var draftContact: SetupContactDraft?
     @State private var isImportingContact = false
     @State private var importError: String?
 
@@ -61,7 +61,7 @@ struct SetupCircleStep: View {
         .onChange(of: isShowingAddSheet) { _, shouldShow in
             guard shouldShow else { return }
             isShowingAddSheet = false
-            draftContact = ContactDraft()
+            draftContact = SetupContactDraft()
         }
         .sheet(item: $draftContact) { draft in
             AddContactSheet(
@@ -204,7 +204,7 @@ struct SetupCircleStep: View {
                 isDisabled: isImportingContact
             ) {
                 importError = nil
-                draftContact = ContactDraft()
+                draftContact = SetupContactDraft()
             }
         }
     }
@@ -249,7 +249,7 @@ struct SetupCircleStep: View {
                 }
                 return
             }
-            draftContact = ContactDraft(
+            draftContact = SetupContactDraft(
                 name: picked.name,
                 phone: picked.phoneNumbers.first ?? "",
                 pickedNumbers: picked.phoneNumbers
@@ -310,7 +310,7 @@ struct SetupCircleStep: View {
 
 // MARK: - Contact Draft & Manual Entry Sheet
 
-private struct ContactDraft: Identifiable {
+private struct SetupContactDraft: Identifiable {
     let id = UUID()
     var name: String = ""
     var phone: String = ""
@@ -356,7 +356,7 @@ private struct AddContactSheet: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
 
-    let draft: ContactDraft
+    let draft: SetupContactDraft
     let existingPhones: Set<String>
     let onSave: (EmergencyContact) -> Void
 
@@ -382,7 +382,7 @@ private struct AddContactSheet: View {
     ]
 
     init(
-        draft: ContactDraft,
+        draft: SetupContactDraft,
         existingPhones: Set<String>,
         onSave: @escaping (EmergencyContact) -> Void
     ) {
