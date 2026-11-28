@@ -98,7 +98,7 @@ enum RescueMateColors {
 
 // MARK: - Spacing Tokens (DESIGN.md §4 — 4 pt grid)
 
-enum Spacing {
+nonisolated enum Spacing {
     static let xs: CGFloat = 4
     static let s: CGFloat = 8
     static let m: CGFloat = 12
@@ -114,7 +114,7 @@ enum Spacing {
 
 // MARK: - Radius Tokens (DESIGN.md §4)
 
-enum Radius {
+nonisolated enum Radius {
     static let card: CGFloat = 22
     static let control: CGFloat = 14
     static let chip: CGFloat = 999
@@ -127,7 +127,7 @@ enum Radius {
 
 // MARK: - Stroke Widths
 
-enum Stroke {
+nonisolated enum Stroke {
     /// 1 logical px hairline matching `DESIGN.md` §4 borders.
     static let hairline: CGFloat = 1
     /// Focused or increased-contrast border.
@@ -142,7 +142,7 @@ enum Stroke {
 
 // MARK: - Component Metrics & Opacity Tokens
 
-enum Metrics {
+nonisolated enum Metrics {
     static let minHitTarget: CGFloat = 44
     static let buttonHeight: CGFloat = 56
     static let fieldHeight: CGFloat = 56
@@ -259,5 +259,48 @@ extension View {
                 elevated: elevated
             )
         )
+    }
+
+    /// Floating system Liquid Glass chrome (`DESIGN.md` §4). Reserved for toolbars,
+    /// floating top controls, and bottom action bars. Never used on content cards.
+    func liquidGlassChrome(
+        cornerRadius: CGFloat = Radius.card,
+        interactive: Bool = false
+    ) -> some View {
+        modifier(
+            LiquidGlassChromeModifier(
+                cornerRadius: cornerRadius,
+                interactive: interactive
+            )
+        )
+    }
+}
+
+private struct LiquidGlassChromeModifier: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    let cornerRadius: CGFloat
+    let interactive: Bool
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        if reduceTransparency {
+            content
+                .background(shape.fill(Color.rm.ink))
+                .overlay {
+                    shape.strokeBorder(
+                        contrast == .increased ? Color.rm.lineHighContrast : Color.rm.lineStrong,
+                        lineWidth: contrast == .increased ? Stroke.focus : Stroke.hairline
+                    )
+                }
+                .clipShape(shape)
+        } else {
+            content
+                .glassEffect(
+                    interactive ? .regular.interactive() : .regular,
+                    in: shape
+                )
+        }
     }
 }
