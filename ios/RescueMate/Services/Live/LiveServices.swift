@@ -1,5 +1,24 @@
 import Foundation
 
+/// Construct once at app launch. The app delegate forwards APNs callbacks to this notifications instance.
+struct LiveServices {
+    let location = LiveLocationService()
+    let motion = LiveMotionService()
+    let heartRate = LiveHeartRateService()
+    let notifications = LiveNotificationService()
+    let contactsImporter = LiveContactsImporter()
+    let permissions: LivePermissionsService
+
+    init() {
+        permissions = LivePermissionsService(location: location, motion: motion, notifications: notifications, heartRate: heartRate)
+        #if DEBUG
+        LiveLocationService.checkFixValidity()
+        LiveMotionService.checkConversion()
+        LiveHeartRateService.checkMeasurementParser()
+        #endif
+    }
+}
+
 /// Main-actor fan-out with bounded buffers and a hook to release hardware on cancellation.
 final class LiveStreams<Value: Sendable> {
     private var listeners: [UUID: AsyncStream<Value>.Continuation] = [:]
