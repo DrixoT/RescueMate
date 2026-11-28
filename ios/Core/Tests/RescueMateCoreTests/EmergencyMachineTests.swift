@@ -46,6 +46,10 @@ private func snapshot(_ state: EmergencyState, _ outbox: [PendingResolution] = [
     EmergencySnapshot(current: state, outbox: outbox)
 }
 
+private let alreadyAlerting = Refusal(code: Refusal.alreadyAlerting, message: "Your circle is already being alerted.")
+private let permanentRefusals = ["rate-limited", "too-old", "invalid", "not-found", "already-ended", "not-alerted"]
+    .map { Refusal(code: $0, message: "Refused: \($0).") }
+
 private let trigger = Input.trigger(.manualSOS, id: "e1", at: t0, location: here, hasCircle: true)
 
 @Suite struct Trigger {
@@ -151,7 +155,7 @@ private let trigger = Input.trigger(.manualSOS, id: "e1", at: t0, location: here
     private func expectAllClear(_ inputs: Input..., at resolvedAt: Date) {
         var snapshot = EmergencySnapshot(current: countdown(.confirmed))
         var effects: [Effect] = []
-        for input in [.userIsOK(at: resolvedAt)] + inputs + [.cancelRejected(eventID: "e1")] {
+        for input in [.userIsOK(at: resolvedAt)] + inputs + [.refused(eventID: "e1", alreadyAlerting)] {
             let result = machine.reduce(snapshot, input)
             snapshot = result.snapshot
             effects = result.effects
@@ -174,14 +178,16 @@ private let trigger = Input.trigger(.manualSOS, id: "e1", at: t0, location: here
 
     @Test func rejectedAfterTheScreenWasDismissed() {
         let (result, effects) = run(countdown(.confirmed), .userIsOK(at: after(30)), .dismiss,
-                                    .cancelRejected(eventID: "e1"))
+                                    .refused(eventID: "e1", alreadyAlerting))
         #expect(result == snapshot(.idle, [pending(.markedSafe, at: after(30))]))
         #expect(effects.suffix(2) == [.resolveRemote(eventID: "e1", .markedSafe), .archive(record(.markedSafe, at: after(30)))])
     }
 
-    @Test func aRejectedAllClearIsNotRewritten() {
+    @Test func anAllClearRefusedAsAlreadyAlertingIsNotRewrittenAndCountsAsDelivered() {
         let outbox = [pending(.markedSafe, at: after(90))]
-        #expect(run(.idle, outbox: outbox, .cancelRejected(eventID: "e1")) == (snapshot(.idle, outbox), []))
+        let (result, effects) = run(.idle, outbox: outbox, .refused(eventID: "e1", alreadyAlerting))
+        #expect(result == snapshot(.idle))
+        #expect(!effects.contains { if case .archive = $0 { true } else { false } })
     }
 }
 
@@ -253,6 +259,63 @@ private let trigger = Input.trigger(.manualSOS, id: "e1", at: t0, location: here
     @Test func aResolutionReplacesAnEntryForTheSameEvent() {
         let (result, _) = run(alerting(.confirmed), outbox: cancel, .markSafe(at: after(90)))
         #expect(result.outbox == [pending(.markedSafe, at: after(90))])
+    }
+}
+
+/// Finding 5: permanent refusals are never retried.
+@Suite struct Refusals {
+    @Test func aRefusedArmInTheCountdownStopsRetryingAndOffersTheDirectCallAtTheDeadline() {
+        for refusal in permanentRefusals {
+            let (refused, effects) = run(countdown(.failing(attempts: 2, reason: "offline")),
+                                         .refused(eventID: "e1", refusal), .retryDue(eventID: "e1", at: after(10)),
+                                         .connectivityRestored(at: after(11)), .armFailed(eventID: "e1", reason: "late"),
+                                         .deadlineReached(at: deadline))
+            #expect(refused.current == alerting(.refused(refusal)), "\(refusal.code)")
+            #expect(refused.current.canFallBackToDirectCall)
+            #expect(!refused.current.hasNobodyToAlert)
+            #expect(!effects.contains { if case .arm = $0 { true } else if case .retryDispatch = $0 { true } else { false } })
+        }
+    }
+
+    @Test func aRefusedAlertNowInAlertingStopsRetrying() {
+        for refusal in permanentRefusals {
+            let (result, effects) = run(countdown(.confirmed), .alertNow(at: after(10)), .refused(eventID: "e1", refusal),
+                                        .dispatchFailed(eventID: "e1", reason: "late"),
+                                        .retryDue(eventID: "e1", at: after(20)), .connectivityRestored(at: after(21)))
+            #expect(result.current == alerting(.refused(refusal), since: after(10)), "\(refusal.code)")
+            #expect(result.current.canFallBackToDirectCall)
+            #expect(!effects.contains { if case .arm = $0 { true } else if case .retryDispatch = $0 { true } else { false } })
+        }
+    }
+
+    @Test func aRefusedResolutionCountsAsDelivered() {
+        for refusal in permanentRefusals + [alreadyAlerting] {
+            let resolved = EmergencyState.resolved(event, outcome: .markedSafe, at: after(90), remote: .failing(attempts: 1, reason: "x"))
+            let (result, effects) = run(resolved, outbox: [pending(.markedSafe, at: after(90), failures: 1)],
+                                        .refused(eventID: "e1", refusal), .retryDue(eventID: "e1", at: after(95)))
+            #expect(result == snapshot(.resolved(event, outcome: .markedSafe, at: after(90), remote: .confirmed)),
+                    "\(refusal.code)")
+            #expect(effects == [.persist(result)])
+        }
+    }
+
+    @Test func aCancelRefusedForAnyOtherReasonIsDropped() {
+        for refusal in permanentRefusals {
+            let (result, _) = run(.idle, outbox: [pending(.cancelled, at: after(10))], .refused(eventID: "e1", refusal))
+            #expect(result == snapshot(.idle), "\(refusal.code)")
+        }
+    }
+
+    @Test func aRefusalFollowedByARestoreDoesNotRestartRetries() {
+        let refusal = permanentRefusals[0]
+        for saved in [countdown(.refused(refusal)), alerting(.refused(refusal))] {
+            let (result, effects) = run(.idle, .restored(snapshot(saved), now: after(30)))
+            #expect(result.current.canFallBackToDirectCall || result.current == saved)
+            #expect(!effects.contains { if case .arm = $0 { true } else if case .alertNowRemote = $0 { true } else { false } })
+        }
+        let (late, lateEffects) = run(.idle, .restored(snapshot(countdown(.refused(refusal))), now: after(600)))
+        #expect(late.current == alerting(.refused(refusal)))
+        #expect(!lateEffects.contains { if case .arm = $0 { true } else { false } })
     }
 }
 
@@ -362,7 +425,7 @@ private let trigger = Input.trigger(.manualSOS, id: "e1", at: t0, location: here
     @Test func answersAboutAnotherEventAreIgnored() {
         for input: Input in [.armed(eventID: "old"), .armFailed(eventID: "old", reason: "x"),
                              .retryDue(eventID: "old", at: t0), .attemptsUpdated(eventID: "old", [], at: t0),
-                             .cancelRejected(eventID: "old"), .resolutionDelivered(eventID: "old")] {
+                             .refused(eventID: "old", alreadyAlerting), .resolutionDelivered(eventID: "old")] {
             #expect(run(countdown(), input) == (snapshot(countdown()), []))
         }
     }

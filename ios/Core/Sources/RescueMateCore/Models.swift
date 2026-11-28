@@ -398,6 +398,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var isProtectionOn: Bool
     public var isFallDetectionOn: Bool
     /// Seconds the user has to say they are OK. Android `PHASE_1_DURATION_MS` = 60 000 (`EmergencyConstants.kt:9`).
+    /// At most 900: the backend refuses a deadline more than 15 minutes ahead.
     public var countdownSeconds: Int
     public var sharesMedicalDetails: Bool
 

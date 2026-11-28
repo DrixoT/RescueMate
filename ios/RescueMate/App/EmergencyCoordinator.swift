@@ -136,15 +136,8 @@ final class EmergencyCoordinator {
                 try await alerts.alertNow(eventID: id)
             }
         case .cancelRemote(let id):
-            Task { [weak self] in
-                do {
-                    try await alerts.cancel(eventID: id)
-                    self?.send(.resolutionDelivered(eventID: id))
-                } catch AlertDispatchError.alreadyAlerting {
-                    self?.send(.cancelRejected(eventID: id))
-                } catch {
-                    self?.send(.dispatchFailed(eventID: id, reason: error.localizedDescription))
-                }
+            call(id, ok: EmergencyMachine.Input.resolutionDelivered, failed: EmergencyMachine.Input.dispatchFailed) {
+                try await alerts.cancel(eventID: id)
             }
         case .resolveRemote(let id, let outcome):
             call(id, ok: EmergencyMachine.Input.resolutionDelivered, failed: EmergencyMachine.Input.dispatchFailed) {
@@ -189,7 +182,8 @@ final class EmergencyCoordinator {
         }
     }
 
-    /// Runs a backend call off the loop and reports its answer as an input.
+    /// Runs a backend call off the loop and reports its answer as an input: a refusal is permanent,
+    /// anything else is a transient failure the machine retries.
     private func call(_ id: String, ok: @escaping (String) -> EmergencyMachine.Input,
                       failed: @escaping (String, String) -> EmergencyMachine.Input,
                       _ work: @escaping () async throws -> Void) {
@@ -197,6 +191,8 @@ final class EmergencyCoordinator {
             do {
                 try await work()
                 self?.send(ok(id))
+            } catch AlertDispatchError.refused(let code, let message) {
+                self?.send(.refused(eventID: id, Refusal(code: code, message: message)))
             } catch {
                 self?.send(failed(id, error.localizedDescription))
             }

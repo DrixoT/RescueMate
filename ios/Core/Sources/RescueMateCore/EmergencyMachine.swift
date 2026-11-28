@@ -15,9 +15,11 @@ import Foundation
 //     Cancels and all-clears go into the `outbox`, which is persisted: they survive dismissing the screen,
 //     a new emergency and a relaunch, are re-sent at launch and when the network returns, and expire after
 //     24 hours.
-//  4. A cancel that reaches the backend after it started alerting is rejected (`cancelRejected`). The
-//     resolution then becomes "marked safe" and the all-clear is sent, so the circle is told it was a
-//     false alarm.
+//  4. Transient failures (offline, timeout, server error) are retried; a refusal (`refused`, a stable reason
+//     code) is permanent and never retried. A refused arm or alert-now leaves the state `.refused`, which
+//     offers the direct call; a refused cancel or all-clear counts as delivered. The exception is a cancel
+//     refused as `already-alerting`: the resolution becomes "marked safe" and the all-clear is sent, so the
+//     circle is told it was a false alarm.
 //  5. If the backend has not acknowledged the current deadline when alerting starts, the machine keeps
 //     retrying and `canFallBackToDirectCall` is true, so the screen offers "Call <first contact>" and a
 //     pre-filled message the user sends themselves.
@@ -38,9 +40,19 @@ public enum RemoteStatus: Codable, Sendable, Equatable {
     case failing(attempts: Int, reason: String)
     /// The circle is empty: nothing is sent and nothing retried.
     case noCircle
+    /// The backend refused for good; nothing is retried. `Refusal.message` can be shown.
+    case refused(Refusal)
 
     var failures: Int {
         if case .failing(let attempts, _) = self { attempts } else { 0 }
+    }
+
+    /// Nothing more will be sent: nobody to alert, or the backend said no for good.
+    var isFinal: Bool {
+        switch self {
+        case .noCircle, .refused: true
+        case .pending, .confirmed, .failing: false
+        }
     }
 }
 
@@ -75,6 +87,23 @@ public enum EmergencyState: Codable, Sendable, Equatable {
 
     /// Nobody can be alerted: the circle is empty. The screens offer the emergency number instead.
     public var hasNobodyToAlert: Bool { remote == .noCircle }
+}
+
+/// A permanent "no" from the backend.
+public struct Refusal: Codable, Sendable, Equatable {
+    /// A cancel that arrived after alerting began.
+    public static let alreadyAlerting = "already-alerting"
+
+    /// Stable reason: "rate-limited", "too-old", "invalid", "not-found", "already-ended", "not-alerted",
+    /// "already-alerting".
+    public var code: String
+    /// One sentence the screen can show as is.
+    public var message: String
+
+    public init(code: String, message: String) {
+        self.code = code
+        self.message = message
+    }
 }
 
 /// A cancel or all-clear the backend has not acknowledged yet.
@@ -133,10 +162,10 @@ public struct EmergencyMachine: Sendable {
         /// The backend accepted `arm` or `alertNowRemote` for this event.
         case armed(eventID: String)
         case armFailed(eventID: String, reason: String)
-        /// `alertNowRemote`, `cancelRemote` or `resolveRemote` failed.
+        /// `alertNowRemote`, `cancelRemote` or `resolveRemote` failed and can be retried.
         case dispatchFailed(eventID: String, reason: String)
-        /// The backend refused `cancelRemote` because it had already started alerting.
-        case cancelRejected(eventID: String)
+        /// The backend refused a call for good. Never retried.
+        case refused(eventID: String, Refusal)
         /// The backend accepted `cancelRemote` or `resolveRemote`.
         case resolutionDelivered(eventID: String)
         /// A `retryDispatch` delay has passed.
@@ -150,7 +179,7 @@ public struct EmergencyMachine: Sendable {
 
         var eventID: String? {
             switch self {
-            case .armed(let id), .armFailed(let id, _), .dispatchFailed(let id, _), .cancelRejected(let id),
+            case .armed(let id), .armFailed(let id, _), .dispatchFailed(let id, _), .refused(let id, _),
                  .resolutionDelivered(let id), .retryDue(let id, _), .attemptsUpdated(let id, _, _): id
             default: nil
             }
@@ -255,9 +284,11 @@ public struct EmergencyMachine: Sendable {
             return (.countdown(event, deadline: deadline, remote: .confirmed), [])
         case (.countdown(let event, let deadline, let remote), .armFailed(_, let reason)),
              (.countdown(let event, let deadline, let remote), .dispatchFailed(_, let reason)):
-            guard remote != .noCircle else { return (state, []) }
+            guard !remote.isFinal else { return (state, []) }
             let failing = RemoteStatus.failing(attempts: remote.failures + 1, reason: reason)
             return (.countdown(event, deadline: deadline, remote: failing), retry(event.id, failing))
+        case (.countdown(let event, let deadline, let remote), .refused(_, let refusal)) where remote != .noCircle:
+            return (.countdown(event, deadline: deadline, remote: .refused(refusal)), [refusedLog(refusal)])
         case (.countdown(let event, let deadline, .failing), .retryDue(_, _)):
             return (state, [.arm(ArmRequest(event: event, deadline: deadline))])
 
@@ -272,9 +303,12 @@ public struct EmergencyMachine: Sendable {
             return (.alerting(event, attempts: attempts, since: since, remote: .confirmed), [])
         case (.alerting(let event, let attempts, let since, let remote), .armFailed(_, let reason)),
              (.alerting(let event, let attempts, let since, let remote), .dispatchFailed(_, let reason)):
-            guard remote != .noCircle else { return (state, []) }
+            guard !remote.isFinal else { return (state, []) }
             let failing = RemoteStatus.failing(attempts: remote.failures + 1, reason: reason)
             return (.alerting(event, attempts: attempts, since: since, remote: failing), retry(event.id, failing))
+        case (.alerting(let event, let attempts, let since, let remote), .refused(_, let refusal))
+            where remote != .noCircle:
+            return (.alerting(event, attempts: attempts, since: since, remote: .refused(refusal)), [refusedLog(refusal)])
         case (.alerting(let event, _, let since, .failing), .retryDue(_, _)):
             return (state, [.arm(ArmRequest(event: event, deadline: since))])
 
@@ -295,8 +329,8 @@ public struct EmergencyMachine: Sendable {
         case .confirmed where since < deadline:
             effects.append(.alertNowRemote(eventID: event.id))
             remote = .pending
-        case .confirmed, .noCircle:
-            break // The backend alerts on its own, or there is nobody to alert.
+        case .confirmed, .noCircle, .refused:
+            break // The backend alerts on its own, there is nobody to alert, or it said no for good.
         case .pending, .failing:
             effects.append(.arm(ArmRequest(event: event, deadline: since)))
         }
@@ -337,8 +371,13 @@ public struct EmergencyMachine: Sendable {
         case .retryDue(_, let now):
             guard !s.outbox[index].hasExpired(at: now) else { return expire(&s, now: now) }
             return [send(s.outbox[index])]
-        case .cancelRejected:
-            guard s.outbox[index].record.outcome == .cancelled else { return [] }
+        case .refused(_, let refusal):
+            guard refusal.code == Refusal.alreadyAlerting, s.outbox[index].record.outcome == .cancelled else {
+                // Permanent: nothing more can be delivered.
+                s.outbox.remove(at: index)
+                mirror(&s, id, .confirmed)
+                return [refusedLog(refusal)]
+            }
             // The circle is already being alerted: tell them the person is safe.
             s.outbox[index].record.outcome = .markedSafe
             s.outbox[index].failures = 0
@@ -364,6 +403,10 @@ public struct EmergencyMachine: Sendable {
         guard !expired.isEmpty else { return [] }
         s.outbox.removeAll { $0.hasExpired(at: now) }
         return expired.map { .log("Gave up on the \($0.record.outcome.rawValue) resolution for \($0.id) after 24 hours.") }
+    }
+
+    private func refusedLog(_ refusal: Refusal) -> Effect {
+        .log("The backend refused (\(refusal.code)): \(refusal.message)")
     }
 
     private func retry(_ id: String, _ failing: RemoteStatus) -> [Effect] {
@@ -408,7 +451,7 @@ public struct EmergencyMachine: Sendable {
     private func needsArm(_ remote: RemoteStatus) -> Bool {
         switch remote {
         case .pending, .failing: true
-        case .confirmed, .noCircle: false
+        case .confirmed, .noCircle, .refused: false
         }
     }
 

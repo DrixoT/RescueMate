@@ -49,16 +49,21 @@ protocol CloudSync: Sendable {
 
 // MARK: - Alerting
 
+/// The one error an `AlertDispatcher` throws for a permanent "no". Anything else it throws (offline,
+/// timeout, server error) is treated as transient and retried.
 enum AlertDispatchError: Error, Equatable {
-    /// `cancel` arrived after the backend started alerting the circle; send `resolve` instead.
-    case alreadyAlerting
+    /// `code` is the backend's stable reason ("rate-limited", "too-old", "invalid", "not-found",
+    /// "already-ended", "not-alerted", "already-alerting"); `message` is one sentence safe to show.
+    case refused(code: String, message: String)
 }
 
+/// Every call throws `AlertDispatchError.refused` for a permanent refusal and any other error for a
+/// transient failure.
 protocol AlertDispatcher: Sendable {
     /// Hands the emergency to the backend, which alerts `circle` at `request.deadline` unless cancelled.
     /// Idempotent per `request.eventID`; a deadline in the past means now.
     func arm(_ request: ArmRequest, senderName: String, circle: [EmergencyContact], medicalSummary: String?) async throws
-    /// Throws `AlertDispatchError.alreadyAlerting` when the circle is already being alerted.
+    /// Refused as "already-alerting" when the circle is already being alerted.
     func cancel(eventID: String) async throws
     func alertNow(eventID: String) async throws
     func updateLocation(eventID: String, _ location: Coordinate) async throws
