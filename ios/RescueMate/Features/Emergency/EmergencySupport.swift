@@ -16,10 +16,6 @@ extension Coordinate {
             && !(abs(latitude) < 1e-6 && abs(longitude) < 1e-6)
     }
 
-    var clCoordinate: CLLocationCoordinate2D {
-        CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
-    }
-
     var clLocation: CLLocation {
         CLLocation(latitude: latitude, longitude: longitude)
     }
