@@ -7,6 +7,7 @@ struct SOSCore: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.scenePhase) private var scenePhase
 
     let diameter: CGFloat
     let isPaused: Bool
@@ -21,13 +22,16 @@ struct SOSCore: View {
     @State private var isHolding = false
     @State private var holdTask: Task<Void, Never>?
     @State private var hasTriggeredInGesture = false
+    /// True only while a finger is down. SwiftUI resets it when the touch ends *or is cancelled by the
+    /// system* (a call, a banner, Control Center), which `onEnded` alone never reports.
+    @GestureState private var isPressed = false
 
     init(
         diameter: CGFloat = Metrics.sosDefaultDiameter,
         isPaused: Bool = false,
         isLoading: Bool = false,
         isDisabled: Bool = false,
-        prompt: String = "Hold for SOS",
+        prompt: String = "Hold to call for help",
         progress: Binding<Double>? = nil,
         onProgressChange: ((Double) -> Void)? = nil,
         onTrigger: @escaping () -> Void
@@ -54,12 +58,8 @@ struct SOSCore: View {
 
     private var promptColor: Color {
         if isHolding { return Color.rm.ember }
-        if isPaused || isDisabled { return Color.rm.textTertiary }
+        if isDisabled { return Color.rm.textTertiary }
         return Color.rm.textSecondary
-    }
-
-    private var shieldSize: CGFloat {
-        dynamicTypeSize.isAccessibilitySize ? Metrics.sosShieldSize * 0.72 : Metrics.sosShieldSize
     }
 
     var body: some View {
@@ -90,6 +90,16 @@ struct SOSCore: View {
             guard isInteractive else { return }
             triggerImmediately()
         }
+        .onChange(of: isPressed) { _, pressed in
+            // The finger left the glass, by choice or because the system took the touch away.
+            if !pressed {
+                if isHolding { cancelHold(animateReset: true) }
+                hasTriggeredInGesture = false
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active, isHolding { cancelHold(animateReset: false) }
+        }
         .onDisappear {
             cancelHold(animateReset: false)
         }
@@ -102,15 +112,17 @@ struct SOSCore: View {
                     .tint(Color.rm.textPrimary)
                     .controlSize(.large)
             } else {
-                Image(systemName: isPaused ? "shield.slash" : "checkmark.shield")
-                    .font(.system(size: shieldSize, weight: .light))
+                // The word, not a status badge: this is the help button, and it works whether or not
+                // automatic protection is paused.
+                Text("SOS")
+                    .textStyle(.heroNumber)
                     .foregroundStyle(glyphColor)
-                    .symbolRenderingMode(.hierarchical)
-                    .contentTransition(.symbolEffect(.replace))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
             }
 
             Text(activePrompt)
-                .textStyle(.telemetry)
+                .textStyle(.footnote)
                 .foregroundStyle(promptColor)
                 .multilineTextAlignment(.center)
                 .lineLimit(2)
@@ -122,13 +134,12 @@ struct SOSCore: View {
 
     private var glyphColor: Color {
         if isHolding { return Color.rm.ember }
-        if isPaused || isDisabled { return Color.rm.textTertiary }
+        if isDisabled { return Color.rm.textTertiary }
         return Color.rm.textPrimary
     }
 
     private var accessibilityValueText: String {
         if isLoading { return "Starting countdown" }
-        if isPaused { return "Paused" }
         if isDisabled { return "Disabled" }
         if isHolding { return "\(Int((visualProgress * 100).rounded())) percent" }
         return "Ready"
@@ -136,6 +147,7 @@ struct SOSCore: View {
 
     private var holdGesture: some Gesture {
         DragGesture(minimumDistance: 0)
+            .updating($isPressed) { _, pressed, _ in pressed = true }
             .onChanged { value in
                 guard isInteractive else { return }
                 let center = CGPoint(x: diameter / 2, y: diameter / 2)
@@ -178,7 +190,12 @@ struct SOSCore: View {
                 Haptics.shared.updateSOSRamp(progress: progress)
 
                 if progress >= 1.0 {
-                    completeHold()
+                    // Only a finger that is still down, in the foreground, may start an emergency.
+                    if isPressed, scenePhase == .active {
+                        completeHold()
+                    } else {
+                        cancelHold(animateReset: true)
+                    }
                     return
                 }
 

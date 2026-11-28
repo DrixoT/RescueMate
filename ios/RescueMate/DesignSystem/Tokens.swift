@@ -28,6 +28,12 @@ enum RescueMateColors {
     /// `#FF4B8B` — Pressed and highlighted pink, gradient partner.
     static let pinkHot = Color(red: 1.0, green: 75.0 / 255.0, blue: 139.0 / 255.0)
 
+    /// `#E60053` — The filled primary button. A step deeper than `pink` so its white label reaches 4.68:1.
+    static let pinkAction = Color(red: 230.0 / 255.0, green: 0.0, blue: 83.0 / 255.0)
+
+    /// `#C70048` — Gradient partner and pressed fill of the primary button (white label 5.97:1).
+    static let pinkActionDeep = Color(red: 199.0 / 255.0, green: 0.0, blue: 72.0 / 255.0)
+
     /// `#FF9EC7` — White-hot rim; countdown numerals in the last 10 s.
     static let ember = Color(red: 1.0, green: 158.0 / 255.0, blue: 199.0 / 255.0)
 
@@ -81,16 +87,17 @@ enum RescueMateColors {
     static let scrimMedium = void.opacity(0.54)
     static let scrimSubtle = void.opacity(0.24)
 
-    /// `pink → pinkHot` gradient permitted solely on the filled primary button.
+    /// `pinkAction → pinkActionDeep`, the only gradient besides the corona. Both ends keep a white
+    /// 17 pt semibold label above 4.5:1.
     static let primaryGradient = LinearGradient(
-        colors: [pink, pinkHot],
+        colors: [pinkAction, pinkActionDeep],
         startPoint: .topLeading,
         endPoint: .bottomTrailing
     )
 
     /// Pressed state fill for the primary button.
     static let primaryPressedGradient = LinearGradient(
-        colors: [pinkHot, pinkHot],
+        colors: [pinkActionDeep, pinkActionDeep],
         startPoint: .topLeading,
         endPoint: .bottomTrailing
     )
@@ -185,6 +192,8 @@ nonisolated enum Metrics {
     static let scrimBleed: CGFloat = 28
     /// The least the wordmark may shrink to stay on one line.
     static let wordmarkMinimumScale: CGFloat = 0.8
+    /// How dark a bottom fade is a third of the way down, before it reaches full black.
+    static let bottomFadeMidOpacity: Double = 0.85
     static let scrimEdgeHeight: CGFloat = 140
     static let incomingMapHeight: CGFloat = 240
 }

@@ -96,10 +96,6 @@ struct VitalTile: View {
                     }
                 }
 
-                if fillHeight && traceSamples == nil && valueStyle != .heroNumber {
-                    Spacer(minLength: Spacing.s)
-                }
-
                 HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
                     if valueStyle == .heroNumber {
                         Text(hasValue ? (value ?? "—") : "—")

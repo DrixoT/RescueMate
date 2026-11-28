@@ -24,7 +24,7 @@ struct TelemetryLabel: View {
     }
 
     private var displayText: String {
-        prefixed ? "// \(text)" : text
+        text // The website's "// " eyebrow is not used in the app: it reads as noise to a person in distress.
     }
 
     var body: some View {

@@ -196,8 +196,9 @@ inline float rmStarLayer(
 
     col += coronaCol;
 
-    // Gentle filmic shoulder to keep the hot core from clipping harshly.
-    col = col / (1.0 + col * 0.18);
+    // A bounded shoulder: every channel stays in 0...1, so the white-hot rim rolls off to white
+    // instead of clipping one channel at a time into an off-palette fringe.
+    col = 1.0 - exp(-col * 1.15);
 
     return half4(half3(col), 1.0h);
 }
