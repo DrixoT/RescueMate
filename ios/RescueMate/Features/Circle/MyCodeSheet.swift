@@ -1,0 +1,109 @@
+import RescueMateCore
+import SwiftUI
+
+/// The user's own code: their name and number, for someone else to add them to their circle.
+struct MyCodeSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @State private var phone = ""
+    @State private var phoneError: String?
+    @State private var isShown = false
+
+    private var code: ContactCode? {
+        guard let user = model.data.user, let name = try? Validation.name(user.name),
+              let phone = user.phone, let valid = try? Validation.phone(phone) else { return nil }
+        return ContactCode(name: name, phone: valid)
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScreenScaffold(title: "My code") {
+                VStack(alignment: .leading, spacing: Spacing.xxl) {
+                    if let code {
+                        Text("Let someone scan this to add you to their circle. It holds only your name and number.")
+                            .textStyle(.callout)
+                            .foregroundStyle(Color.rm.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        plate(for: code)
+                    } else {
+                        addNumber
+                    }
+                }
+            }
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done", systemImage: "checkmark") { dismiss() }
+                }
+            }
+        }
+        .presentationBackground(Color.rm.ink)
+        .onAppear {
+            withAnimation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion)) { isShown = true }
+        }
+    }
+
+    private func plate(for code: ContactCode) -> some View {
+        VStack(spacing: Spacing.xl) {
+            if let image = code.image(scale: 12) {
+                Image(uiImage: image)
+                    .interpolation(.none)
+                    .resizable()
+                    .scaledToFit()
+                    .padding(Spacing.xl)
+                    .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
+                        .fill(Color.rm.textPrimary))
+                    .scaleEffect(isShown || reduceMotion ? 1 : 0.92)
+                    .blur(radius: isShown || reduceMotion ? 0 : Spacing.s)
+                    .opacity(isShown ? 1 : 0)
+                    .accessibilityLabel("Your RescueMate code")
+            }
+            VStack(spacing: Spacing.xs) {
+                Text(code.name)
+                    .textStyle(.sectionTitle)
+                    .foregroundStyle(Color.rm.textPrimary)
+                Text(code.phone)
+                    .textStyle(.telemetryLarge)
+                    .foregroundStyle(Color.rm.textSecondary)
+            }
+            .multilineTextAlignment(.center)
+            .accessibilityElement(children: .combine)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var addNumber: some View {
+        VStack(alignment: .leading, spacing: Spacing.xl) {
+            Text("Add your mobile number to make your code. It's how the people who add you can call you.")
+                .textStyle(.callout)
+                .foregroundStyle(Color.rm.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Field(label: "Your mobile number", text: $phone, placeholder: "+44 7700 900123",
+                  helperText: "Include the country code, starting with +.", error: phoneError,
+                  systemImage: "phone", keyboardType: .phonePad, textContentType: .telephoneNumber)
+            SecondaryButton("Make my code", systemImage: "qrcode", action: saveNumber)
+            if model.data.user == nil {
+                Text("Add your name under You first.")
+                    .textStyle(.footnote)
+                    .foregroundStyle(Color.rm.textTertiary)
+            }
+        }
+    }
+
+    private func saveNumber() {
+        do {
+            let valid = try Validation.phone(phone)
+            phoneError = nil
+            model.update { $0.user?.phone = valid }
+        } catch {
+            phoneError = error.message
+            Haptics.shared.error()
+        }
+    }
+}
+
+#Preview {
+    Color.clear.sheet(isPresented: .constant(true)) { MyCodeSheet() }
+        .previewApp(.circle)
+}
