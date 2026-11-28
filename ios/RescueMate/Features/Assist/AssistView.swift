@@ -88,22 +88,57 @@ struct AssistScreen: View {
 
     // MARK: Top bar
 
+    /// The title sits where Circle's and You's do (`ScreenScaffold`), and the local emergency number stays one tap
+    /// away in every state: first use, conversation and typing.
     private var topBar: some View {
-        HStack(spacing: Spacing.m) {
-            TelemetryLabel("Assistant", prefixed: true, color: Color.rm.textSecondary)
+        VStack(alignment: .leading, spacing: Spacing.s) {
+            Text("Assistant")
+                .textStyle(.screenTitle)
+                .foregroundStyle(Color.rm.textPrimary)
                 .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: Spacing.s)
-            switch model.mode {
-            case .online: StatusPill.online
-            // `ice` is the assistant's voice only, so the on-device pill reads as ready, not as speech.
-            case .onDevice: StatusPill("On device", tone: .signal, systemImage: "iphone", isLive: true)
-            case nil: EmptyView()
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: Spacing.m) {
+                    modePill
+                    Spacer(minLength: Spacing.s)
+                    callButton
+                }
+                VStack(alignment: .leading, spacing: Spacing.s) {
+                    modePill
+                    callButton
+                }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, Spacing.gutter)
-        .padding(.top, Spacing.s)
+        .padding(.top, Spacing.l)
         .padding(.bottom, Spacing.m)
         .animation(fluid, value: model.mode)
+    }
+
+    @ViewBuilder private var modePill: some View {
+        switch model.mode {
+        case .online: StatusPill.online
+        // `ice` is the assistant's voice only, so the on-device pill reads as ready, not as speech.
+        case .onDevice: StatusPill("On device", tone: .signal, systemImage: "iphone", isLive: true)
+        case nil: EmptyView()
+        }
+    }
+
+    private var callButton: some View {
+        Button {
+            if let url = URL(string: "tel:\(emergencyNumber)") { openURL(url) }
+        } label: {
+            Label("Call \(emergencyNumber)", systemImage: "phone.fill")
+                .textStyle(.headline)
+                .foregroundStyle(Color.rm.textPrimary)
+                .fixedSize()
+                .padding(.horizontal, Spacing.l)
+                .frame(minHeight: Metrics.minHitTarget)
+                .liquidGlassChrome(cornerRadius: Radius.chip, interactive: true)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Calls emergency services")
     }
 
     // MARK: Orb
@@ -125,7 +160,7 @@ struct AssistScreen: View {
                     .position(x: orb.center.x, y: orb.captionY)
             }
         }
-        .onGeometryChange(for: CGFloat.self) { OrbFrame($0).captionY + Spacing.xxl } action: { orbClearance = $0 }
+        .onGeometryChange(for: CGFloat.self) { OrbFrame($0).captionY + Spacing.l } action: { orbClearance = $0 }
         .ignoresSafeArea(.keyboard)
     }
 
@@ -181,8 +216,7 @@ struct AssistScreen: View {
                 }
             }
             .padding(.horizontal, Spacing.gutter)
-            .padding(.top, Spacing.xl)
-            .padding(.bottom, Spacing.l)
+            .padding(.vertical, Spacing.l)
             .animation(fluid, value: model.lines.count)
         }
         .scrollIndicators(.hidden)
@@ -203,12 +237,15 @@ struct AssistScreen: View {
             }
         }
         .mask {
-            // Lines dissolve as they scroll up towards the orb instead of ending at a hard edge.
-            LinearGradient(
-                stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.14)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
+            // Content dissolves into the orb above and the composer below instead of being cut by either. The
+            // fades are as deep as the content's own padding, so nothing at rest ever sits inside them.
+            VStack(spacing: 0) {
+                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                    .frame(height: Spacing.l)
+                Color.black
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                    .frame(height: Spacing.l)
+            }
         }
         .overlay(alignment: .bottom) {
             if hasUnseenLines {
@@ -253,10 +290,6 @@ struct AssistScreen: View {
                 if model.mode == .onDevice {
                     fact("lock.fill", "Your words stay on this iPhone.")
                 }
-                QuietButton("Call \(emergencyNumber)", systemImage: "phone.fill") {
-                    if let url = URL(string: "tel:\(emergencyNumber)") { openURL(url) }
-                }
-                .accessibilityHint("Calls emergency services")
             }
         }
     }
