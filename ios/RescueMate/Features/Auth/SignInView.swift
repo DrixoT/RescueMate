@@ -50,6 +50,8 @@ struct SignInView: View {
     @State private var confirmPasswordError: String?
     @State private var bannerError: String?
     @State private var resetStatusMessage: String?
+    @State private var resetSentTo: String?
+    @State private var isSendingReset = false
 
     @State private var loadingProvider: ActiveProvider?
     @State private var presentedLegal: LegalDocument?
@@ -438,10 +440,19 @@ struct SignInView: View {
                     .onChange(of: email) { _, _ in
                         if emailError != nil { emailError = nil }
                         if resetStatusMessage != nil { resetStatusMessage = nil }
+                        if resetSentTo != nil { resetSentTo = nil }
                     }
 
                     if let resetStatusMessage {
                         errorNotice(resetStatusMessage)
+                    }
+                    if let resetSentTo {
+                        Label("If there's an account for \(resetSentTo), a reset link is on its way. Check your email.",
+                              systemImage: "checkmark.circle.fill")
+                            .textStyle(.footnote)
+                            .foregroundStyle(Color.rm.signal)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .transition(.opacity)
                     }
                 }
                 .padding(.horizontal, Spacing.gutter)
@@ -769,11 +780,25 @@ struct SignInView: View {
     }
 
     private func submitPasswordReset() {
-        guard validateEmailInput() != nil else { return }
-        // AuthService does not yet define a password-reset method; tell the user plainly rather than faking a send.
-        Haptics.shared.error()
-        withAnimation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion)) {
-            resetStatusMessage = "Password reset isn't available in this version yet. Sign in with Apple or Google, or try again once account recovery is connected."
+        guard let address = validateEmailInput(), !isSendingReset else { return }
+        isSendingReset = true
+        Task {
+            defer { isSendingReset = false }
+            do {
+                try await model.env.auth.sendPasswordReset(email: address)
+                Haptics.shared.cancelled()
+                withAnimation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion)) {
+                    resetStatusMessage = nil
+                    resetSentTo = address
+                }
+            } catch {
+                guard let message = AuthErrorMapper.message(for: error) else { return }
+                Haptics.shared.error()
+                withAnimation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion)) {
+                    resetSentTo = nil
+                    resetStatusMessage = message
+                }
+            }
         }
     }
 

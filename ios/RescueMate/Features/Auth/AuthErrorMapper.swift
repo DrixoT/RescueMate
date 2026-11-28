@@ -1,5 +1,6 @@
 import AuthenticationServices
 import Foundation
+import RescueMateCore
 
 /// Maps authentication failures into one calm, plain sentence with what happened and what to do (DESIGN.md §8).
 /// Returns `nil` when the person deliberately cancelled the sign-in flow.
@@ -26,6 +27,11 @@ enum AuthErrorMapper {
 
         if let unavailable = error as? ServiceUnavailable {
             return unavailable.message
+        }
+
+        // The account service already says what happened and what to do.
+        if let account = error as? AccountError {
+            return account.message
         }
 
         if let urlError = error as? URLError {
