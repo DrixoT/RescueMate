@@ -16,22 +16,27 @@ struct AlertContext {
 /// heart-rate readings into triggers while protection is on.
 @Observable
 final class EmergencyCoordinator {
-    private(set) var state: EmergencyState = .idle
+    /// The current emergency. Undelivered cancels and all-clears are in `outbox`.
+    var state: EmergencyState { snapshot.current }
+    var outbox: [PendingResolution] { snapshot.outbox }
+    private var snapshot = EmergencySnapshot()
     /// The latest sensor reading, shown whether or not protection is on.
     private(set) var heartRate: HeartRateSample?
 
     @ObservationIgnored var context: () -> AlertContext = {
         AlertContext(senderName: "", circle: [], medicalSummary: nil, countdownSeconds: 60)
     }
-    @ObservationIgnored var persist: (EmergencyState) async -> Void = { _ in }
+    @ObservationIgnored var persist: (EmergencySnapshot) async -> Void = { _ in }
     @ObservationIgnored var archive: (EmergencyRecord) -> Void = { _ in }
     @ObservationIgnored var lastKnownLocation: () -> Coordinate? = { nil }
 
-    private enum Job: Hashable { case deadline, retry, status, location, falls, heart }
+    private enum Job: Hashable { case deadline, status, location, falls, heart }
 
     @ObservationIgnored private let env: AppEnvironment
     @ObservationIgnored private let inbox: AsyncStream<EmergencyMachine.Input>.Continuation
     @ObservationIgnored private var jobs: [Job: Task<Void, Never>] = [:]
+    /// One pending retry per event: the current emergency and each outbox entry retry independently.
+    @ObservationIgnored private var retries: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var deadlineScheduled: Date?
     @ObservationIgnored private var statusEventID: String?
     @ObservationIgnored private var isProtected = false
@@ -58,7 +63,10 @@ final class EmergencyCoordinator {
 
     // MARK: - What the app calls
 
-    func restore(_ snapshot: EmergencyState) { send(.restored(snapshot, now: env.clock.now())) }
+    func restore(_ snapshot: EmergencySnapshot) { send(.restored(snapshot, now: env.clock.now())) }
+
+    /// Re-sends undelivered resolutions and a failing arm straight away.
+    func connectivityRestored() { send(.connectivityRestored(at: env.clock.now())) }
 
     /// On return to the foreground: a countdown that ended while suspended moves on now.
     func recheckDeadline() {
@@ -95,7 +103,8 @@ final class EmergencyCoordinator {
     private func send(_ input: EmergencyMachine.Input) { inbox.yield(input) }
 
     private func trigger(_ kind: TriggerKind) {
-        send(.trigger(kind, id: UUID().uuidString, at: env.clock.now(), location: lastKnownLocation()))
+        send(.trigger(kind, id: UUID().uuidString, at: env.clock.now(), location: lastKnownLocation(),
+                      hasCircle: !context().circle.isEmpty))
     }
 
     private func ingest(_ sample: HeartRateSample) {
@@ -106,9 +115,9 @@ final class EmergencyCoordinator {
 
     private func handle(_ input: EmergencyMachine.Input) async {
         let machine = EmergencyMachine(countdown: TimeInterval(context().countdownSeconds))
-        let (next, effects) = machine.reduce(state, input)
-        if case .persist(let snapshot) = effects.first { await persist(snapshot) }
-        state = next
+        let (next, effects) = machine.reduce(snapshot, input)
+        if case .persist(let saved) = effects.first { await persist(saved) }
+        snapshot = next
         for effect in effects { run(effect) }
         syncJobs()
     }
@@ -161,18 +170,20 @@ final class EmergencyCoordinator {
         case .archive(let record):
             archive(record)
         case .retryDispatch(let id, let delay):
-            jobs[.retry]?.cancel()
-            jobs[.retry] = Task { [weak self, clock = env.clock] in
+            retries[id]?.cancel()
+            retries[id] = Task { [weak self, clock = env.clock] in
                 try? await clock.sleep(delay)
                 guard !Task.isCancelled else { return }
-                self?.send(.retryDue(eventID: id))
+                self?.retries[id] = nil
+                self?.send(.retryDue(eventID: id, at: clock.now()))
             }
         case .log(let message):
             log.notice("\(message, privacy: .public)")
         }
     }
 
-    /// Runs a backend call off the loop and reports its answer as an input.
+    /// Runs a backend call off the loop and reports its answer as an input: a refusal is permanent,
+    /// anything else is a transient failure the machine retries.
     private func call(_ id: String, ok: @escaping (String) -> EmergencyMachine.Input,
                       failed: @escaping (String, String) -> EmergencyMachine.Input,
                       _ work: @escaping () async throws -> Void) {
@@ -180,6 +191,8 @@ final class EmergencyCoordinator {
             do {
                 try await work()
                 self?.send(ok(id))
+            } catch AlertDispatchError.refused(let code, let message) {
+                self?.send(.refused(eventID: id, Refusal(code: code, message: message)))
             } catch {
                 self?.send(failed(id, error.localizedDescription))
             }
@@ -221,10 +234,7 @@ final class EmergencyCoordinator {
             cancel(.status)
         }
 
-        if state.isIdle {
-            cancel(.retry)
-            cancel(.location)
-        }
+        if state.isIdle { cancel(.location) }
     }
 
     private func cancel(_ job: Job) {

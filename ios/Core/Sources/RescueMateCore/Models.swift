@@ -398,6 +398,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var isProtectionOn: Bool
     public var isFallDetectionOn: Bool
     /// Seconds the user has to say they are OK. Android `PHASE_1_DURATION_MS` = 60 000 (`EmergencyConstants.kt:9`).
+    /// At most 900: the backend refuses a deadline more than 15 minutes ahead.
     public var countdownSeconds: Int
     public var sharesMedicalDetails: Bool
 
@@ -486,11 +487,13 @@ public struct AppSnapshot: Codable, Sendable, Equatable {
     public var settings: AppSettings
     public var history: [EmergencyRecord]
     public var emergency: EmergencyState
+    /// Cancels and all-clears not yet acknowledged by the backend.
+    public var outbox: [PendingResolution]
 
     public init(hasSeenOnboarding: Bool = false, isSetupComplete: Bool = false, user: UserProfile? = nil,
                 medical: MedicalProfile = MedicalProfile(), contacts: [EmergencyContact] = [],
                 settings: AppSettings = AppSettings(), history: [EmergencyRecord] = [],
-                emergency: EmergencyState = .idle) {
+                emergency: EmergencyState = .idle, outbox: [PendingResolution] = []) {
         self.hasSeenOnboarding = hasSeenOnboarding
         self.isSetupComplete = isSetupComplete
         self.user = user
@@ -499,6 +502,16 @@ public struct AppSnapshot: Codable, Sendable, Equatable {
         self.settings = settings
         self.history = history
         self.emergency = emergency
+        self.outbox = outbox
+    }
+
+    /// What `EmergencyMachine` works on.
+    public var emergencySnapshot: EmergencySnapshot {
+        get { EmergencySnapshot(current: emergency, outbox: outbox) }
+        set {
+            emergency = newValue.current
+            outbox = newValue.outbox
+        }
     }
 
     /// Missing fields take their defaults (older files); a field that is present but unreadable fails the
@@ -513,6 +526,7 @@ public struct AppSnapshot: Codable, Sendable, Equatable {
         settings = try c.decodeIfPresent(AppSettings.self, forKey: .settings) ?? AppSettings()
         history = try c.decodeIfPresent([EmergencyRecord].self, forKey: .history) ?? []
         emergency = try c.decodeIfPresent(EmergencyState.self, forKey: .emergency) ?? .idle
+        outbox = try c.decodeIfPresent([PendingResolution].self, forKey: .outbox) ?? []
     }
 }
 

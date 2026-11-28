@@ -8,18 +8,22 @@ private let here = Coordinate(latitude: 51.5, longitude: -0.12, accuracy: 8, tim
 private let event = EmergencyEvent(id: "e1", kind: .manualSOS, triggeredAt: t0, location: here)
 private let deadline = t0.addingTimeInterval(60)
 
+private typealias Effect = EmergencyMachine.Effect
+private typealias Input = EmergencyMachine.Input
+
 private func after(_ seconds: TimeInterval) -> Date { t0.addingTimeInterval(seconds) }
 
-/// Runs inputs from `state`, returning the final state and every effect except logs.
-private func run(_ state: EmergencyState, _ inputs: EmergencyMachine.Input...) -> (EmergencyState, [EmergencyMachine.Effect]) {
-    var state = state
-    var effects: [EmergencyMachine.Effect] = []
+/// Runs inputs from `state` and `outbox`, returning the final snapshot and every effect except logs.
+private func run(_ state: EmergencyState, outbox: [PendingResolution] = [], _ inputs: Input...)
+    -> (EmergencySnapshot, [Effect]) {
+    var snapshot = EmergencySnapshot(current: state, outbox: outbox)
+    var effects: [Effect] = []
     for input in inputs {
-        let result = machine.reduce(state, input)
-        state = result.state
+        let result = machine.reduce(snapshot, input)
+        snapshot = result.snapshot
         effects += result.effects.filter { if case .log = $0 { false } else { true } }
     }
-    return (state, effects)
+    return (snapshot, effects)
 }
 
 private func countdown(_ remote: RemoteStatus = .pending) -> EmergencyState {
@@ -30,169 +34,399 @@ private func alerting(_ remote: RemoteStatus, since: Date = deadline, attempts: 
     .alerting(event, attempts: attempts, since: since, remote: remote)
 }
 
-private let trigger = EmergencyMachine.Input.trigger(.manualSOS, id: "e1", at: t0, location: here)
+private func record(_ outcome: EmergencyOutcome, at: Date, attempts: [ContactAttempt] = []) -> EmergencyRecord {
+    EmergencyRecord(event: event, outcome: outcome, resolvedAt: at, attempts: attempts)
+}
+
+private func pending(_ outcome: EmergencyOutcome, at: Date, failures: Int = 0) -> PendingResolution {
+    PendingResolution(record: record(outcome, at: at), failures: failures)
+}
+
+private func snapshot(_ state: EmergencyState, _ outbox: [PendingResolution] = []) -> EmergencySnapshot {
+    EmergencySnapshot(current: state, outbox: outbox)
+}
+
+private let alreadyAlerting = Refusal(code: Refusal.alreadyAlerting, message: "Your circle is already being alerted.")
+private let permanentRefusals = ["rate-limited", "too-old", "invalid", "not-found", "already-ended", "not-alerted"]
+    .map { Refusal(code: $0, message: "Refused: \($0).") }
+
+private let trigger = Input.trigger(.manualSOS, id: "e1", at: t0, location: here, hasCircle: true)
 
 @Suite struct Trigger {
     @Test func startsCountdownAndArmsTheBackend() {
-        let (state, effects) = run(.idle, trigger)
-        #expect(state == countdown())
-        #expect(effects == [.persist(countdown()), .arm(ArmRequest(event: event, deadline: deadline)),
+        let (result, effects) = run(.idle, trigger)
+        #expect(result == snapshot(countdown()))
+        #expect(effects == [.persist(result), .arm(ArmRequest(event: event, deadline: deadline)),
                             .scheduleDeadlineNotification(at: deadline), .startLocationTracking])
     }
 
     @Test func countdownLengthComesFromTheMachine() {
         let short = EmergencyMachine(countdown: 30)
-        let (state, _) = short.reduce(.idle, trigger)
-        #expect(state == .countdown(event, deadline: after(30), remote: .pending))
+        let result = short.reduce(EmergencySnapshot(), trigger)
+        #expect(result.snapshot.current == .countdown(event, deadline: after(30), remote: .pending))
     }
 
     @Test func secondTriggerIsIgnoredInEveryActiveState() {
-        let second = EmergencyMachine.Input.trigger(.fallDetected, id: "e2", at: after(5), location: nil)
+        let second = Input.trigger(.fallDetected, id: "e2", at: after(5), location: nil, hasCircle: true)
         for state in [countdown(), alerting(.confirmed)] {
-            let result = machine.reduce(state, second)
-            #expect(result.state == state)
+            let result = machine.reduce(snapshot(state), second)
+            #expect(result.snapshot.current == state)
             #expect(result.effects.allSatisfy { if case .log = $0 { true } else { false } })
             #expect(!result.effects.isEmpty, "a rejected trigger is logged")
         }
     }
 
     @Test func incomingAlertNeverStartsACountdown() {
-        let (state, effects) = run(.idle, .trigger(.incoming, id: "x", at: t0, location: nil))
-        #expect(state == .idle)
-        #expect(effects.isEmpty)
+        #expect(run(.idle, .trigger(.incoming, id: "x", at: t0, location: nil, hasCircle: true)) == (snapshot(.idle), []))
     }
 
     @Test func aNewTriggerAfterAResolutionStartsAgain() {
         let resolved = EmergencyState.resolved(event, outcome: .cancelled, at: after(10), remote: .confirmed)
-        let (state, _) = run(resolved, .trigger(.fallDetected, id: "e2", at: after(100), location: nil))
-        #expect(state.event?.id == "e2")
+        let (result, _) = run(resolved, .trigger(.fallDetected, id: "e2", at: after(100), location: nil, hasCircle: true))
+        #expect(result.current.event?.id == "e2")
     }
 }
 
 @Suite struct Countdown {
     @Test func armedConfirmsTheRemote() {
-        #expect(run(countdown(), .armed(eventID: "e1")).0 == countdown(.confirmed))
+        #expect(run(countdown(), .armed(eventID: "e1")).0.current == countdown(.confirmed))
     }
 
-    @Test func imOKBeforeTheDeadlineCancels() {
-        let (state, effects) = run(countdown(.confirmed), .userIsOK(at: after(59)))
-        #expect(state == .resolved(event, outcome: .cancelled, at: after(59), remote: .pending))
-        #expect(effects == [
-            .persist(state), .cancelRemote(eventID: "e1"), .cancelNotifications, .stopLocationTracking,
-            .archive(EmergencyRecord(event: event, outcome: .cancelled, resolvedAt: after(59), attempts: [])),
-        ])
+    @Test func imOKBeforeTheDeadlineCancelsAndQueuesTheCancel() {
+        let (result, effects) = run(countdown(.confirmed), .userIsOK(at: after(59)))
+        #expect(result == snapshot(.resolved(event, outcome: .cancelled, at: after(59), remote: .pending),
+                                   [pending(.cancelled, at: after(59))]))
+        #expect(effects == [.persist(result), .cancelRemote(eventID: "e1"), .cancelNotifications, .stopLocationTracking,
+                            .archive(record(.cancelled, at: after(59)))])
     }
 
     @Test func alertNowSkipsTheRestOfTheCountdown() {
-        let (state, effects) = run(countdown(.confirmed), .alertNow(at: after(20)))
-        #expect(state == alerting(.pending, since: after(20)))
-        #expect(effects == [.persist(state), .cancelNotifications, .alertNowRemote(eventID: "e1")])
+        let (result, effects) = run(countdown(.confirmed), .alertNow(at: after(20)))
+        #expect(result.current == alerting(.pending, since: after(20)))
+        #expect(effects == [.persist(result), .cancelNotifications, .alertNowRemote(eventID: "e1")])
     }
 
     @Test func alertNowWhileUnarmedArmsWithTheNewDeadline() {
-        let (state, effects) = run(countdown(.pending), .alertNow(at: after(20)))
-        #expect(state == alerting(.pending, since: after(20)))
+        let (result, effects) = run(countdown(.pending), .alertNow(at: after(20)))
+        #expect(result.current == alerting(.pending, since: after(20)))
         #expect(effects.contains(.arm(ArmRequest(event: event, deadline: after(20)))))
     }
 
     @Test func deadlineWithArmedBackendNeedsNoCall() {
-        let (state, effects) = run(countdown(.confirmed), .deadlineReached(at: deadline))
-        #expect(state == alerting(.confirmed))
-        #expect(!state.canFallBackToDirectCall)
-        #expect(effects == [.persist(state), .cancelNotifications])
+        let (result, effects) = run(countdown(.confirmed), .deadlineReached(at: deadline))
+        #expect(result.current == alerting(.confirmed))
+        #expect(!result.current.canFallBackToDirectCall)
+        #expect(effects == [.persist(result), .cancelNotifications])
     }
 
     @Test func anEarlyTimerDoesNothing() {
-        let (state, effects) = run(countdown(), .deadlineReached(at: after(59.9)))
-        #expect(state == countdown())
-        #expect(effects.isEmpty)
+        #expect(run(countdown(), .deadlineReached(at: after(59.9))) == (snapshot(countdown()), []))
     }
 
     @Test func backendAlertingFirstMovesToAlerting() {
         let attempts = [ContactAttempt(contactID: "c1", status: .calling, updatedAt: after(59))]
-        let (state, _) = run(countdown(.confirmed), .attemptsUpdated(eventID: "e1", attempts, at: after(59)))
-        #expect(state == alerting(.confirmed, since: after(59), attempts: attempts))
+        let (result, _) = run(countdown(.confirmed), .attemptsUpdated(eventID: "e1", attempts, at: after(59)))
+        #expect(result.current == alerting(.confirmed, since: after(59), attempts: attempts))
     }
 }
 
 @Suite struct CancelRacingTheDeadline {
     @Test func imOKAtTheDeadlineMarksSafeAndTellsTheCircle() {
-        let (state, effects) = run(countdown(.confirmed), .userIsOK(at: deadline))
-        #expect(state == .resolved(event, outcome: .markedSafe, at: deadline, remote: .pending))
+        let (result, effects) = run(countdown(.confirmed), .userIsOK(at: deadline))
+        #expect(result.current == .resolved(event, outcome: .markedSafe, at: deadline, remote: .pending))
         #expect(effects.contains(.resolveRemote(eventID: "e1", .markedSafe)))
         #expect(!effects.contains(.cancelRemote(eventID: "e1")))
     }
 
     @Test func deadlineFirstThenImOKGivesTheSameOutcome() {
-        let (state, effects) = run(countdown(.confirmed), .deadlineReached(at: deadline), .userIsOK(at: after(60.2)))
-        #expect(state == .resolved(event, outcome: .markedSafe, at: after(60.2), remote: .pending))
+        let (result, effects) = run(countdown(.confirmed), .deadlineReached(at: deadline), .userIsOK(at: after(60.2)))
+        #expect(result.current == .resolved(event, outcome: .markedSafe, at: after(60.2), remote: .pending))
         #expect(effects.contains(.resolveRemote(eventID: "e1", .markedSafe)))
     }
 
     @Test func imOKFirstThenTheDeadlineIsIgnored() {
-        let (state, _) = run(countdown(.confirmed), .userIsOK(at: after(59.9)), .deadlineReached(at: deadline))
-        #expect(state == .resolved(event, outcome: .cancelled, at: after(59.9), remote: .pending))
+        let (result, _) = run(countdown(.confirmed), .userIsOK(at: after(59.9)), .deadlineReached(at: deadline))
+        #expect(result.current == .resolved(event, outcome: .cancelled, at: after(59.9), remote: .pending))
+    }
+}
+
+/// Finding 1: the cancel reaches the backend after it has started alerting.
+@Suite struct CancelRejected {
+    private func expectAllClear(_ inputs: Input..., at resolvedAt: Date) {
+        var snapshot = EmergencySnapshot(current: countdown(.confirmed))
+        var effects: [Effect] = []
+        for input in [.userIsOK(at: resolvedAt)] + inputs + [.refused(eventID: "e1", alreadyAlerting)] {
+            let result = machine.reduce(snapshot, input)
+            snapshot = result.snapshot
+            effects = result.effects
+        }
+        #expect(snapshot.current == .resolved(event, outcome: .markedSafe, at: resolvedAt, remote: .pending))
+        #expect(snapshot.outbox == [pending(.markedSafe, at: resolvedAt)])
+        #expect(effects.contains(.resolveRemote(eventID: "e1", .markedSafe)), "the all-clear goes out")
+        #expect(effects.contains(.archive(record(.markedSafe, at: resolvedAt))), "history is corrected")
+    }
+
+    @Test func rejectedBeforeTheLocalDeadline() {
+        expectAllClear(at: after(30))
+    }
+
+    @Test func rejectedAfterTheLocalDeadline() {
+        // The rejection arrives a minute later, after failures and a retry.
+        expectAllClear(.dispatchFailed(eventID: "e1", reason: "timeout"), .retryDue(eventID: "e1", at: after(90)),
+                       at: after(55))
+    }
+
+    @Test func rejectedAfterTheScreenWasDismissed() {
+        let (result, effects) = run(countdown(.confirmed), .userIsOK(at: after(30)), .dismiss,
+                                    .refused(eventID: "e1", alreadyAlerting))
+        #expect(result == snapshot(.idle, [pending(.markedSafe, at: after(30))]))
+        #expect(effects.suffix(2) == [.resolveRemote(eventID: "e1", .markedSafe), .archive(record(.markedSafe, at: after(30)))])
+    }
+
+    @Test func anAllClearRefusedAsAlreadyAlertingIsNotRewrittenAndCountsAsDelivered() {
+        let outbox = [pending(.markedSafe, at: after(90))]
+        let (result, effects) = run(.idle, outbox: outbox, .refused(eventID: "e1", alreadyAlerting))
+        #expect(result == snapshot(.idle))
+        #expect(!effects.contains { if case .archive = $0 { true } else { false } })
+    }
+}
+
+/// Finding 2: undelivered resolutions are durable.
+@Suite struct Outbox {
+    private let resolved = EmergencyState.resolved(event, outcome: .cancelled, at: after(10), remote: .pending)
+    private let cancel = [pending(.cancelled, at: after(10))]
+
+    @Test func deliveryClearsTheEntryAndConfirmsTheScreen() {
+        #expect(run(resolved, outbox: cancel, .resolutionDelivered(eventID: "e1")).0 ==
+                snapshot(.resolved(event, outcome: .cancelled, at: after(10), remote: .confirmed)))
+    }
+
+    @Test func aFailedCancelIsRetriedUntilDelivered() {
+        let (result, effects) = run(resolved, outbox: cancel, .dispatchFailed(eventID: "e1", reason: "offline"),
+                                    .retryDue(eventID: "e1", at: after(12)), .resolutionDelivered(eventID: "e1"))
+        #expect(result == snapshot(.resolved(event, outcome: .cancelled, at: after(10), remote: .confirmed)))
+        #expect(effects.contains(.retryDispatch(eventID: "e1", after: .seconds(2))))
+        #expect(effects.contains(.cancelRemote(eventID: "e1")))
+    }
+
+    @Test func survivesDismiss() {
+        let (result, effects) = run(resolved, outbox: cancel, .dismiss, .dispatchFailed(eventID: "e1", reason: "offline"),
+                                    .retryDue(eventID: "e1", at: after(20)))
+        #expect(result == snapshot(.idle, [pending(.cancelled, at: after(10), failures: 1)]))
+        #expect(effects.last == .cancelRemote(eventID: "e1"))
+    }
+
+    @Test func survivesANewEmergency() {
+        let second = EmergencyEvent(id: "e2", kind: .fallDetected, triggeredAt: after(30), location: nil)
+        let (result, effects) = run(resolved, outbox: cancel,
+                                    .trigger(.fallDetected, id: "e2", at: after(30), location: nil, hasCircle: true),
+                                    .retryDue(eventID: "e1", at: after(31)), .resolutionDelivered(eventID: "e1"))
+        #expect(result == snapshot(.countdown(second, deadline: after(90), remote: .pending)))
+        #expect(effects.contains(.cancelRemote(eventID: "e1")))
+    }
+
+    @Test func survivesARestoreAndIsSentAtLaunch() {
+        let saved = snapshot(.resolved(event, outcome: .markedSafe, at: after(90), remote: .failing(attempts: 3, reason: "x")),
+                             [pending(.markedSafe, at: after(90), failures: 3)])
+        let (result, effects) = run(.idle, .restored(saved, now: after(3600)))
+        #expect(result == snapshot(.idle, saved.outbox), "the screen is not shown again; the entry stays")
+        #expect(effects == [.persist(result), .resolveRemote(eventID: "e1", .markedSafe)])
+    }
+
+    @Test func isResentWhenTheNetworkReturns() {
+        let outbox = [pending(.cancelled, at: after(10), failures: 4), pending(.markedSafe, at: after(20))]
+        let (_, effects) = run(countdown(.failing(attempts: 2, reason: "offline")), outbox: outbox,
+                               .connectivityRestored(at: after(40)))
+        #expect(effects == [.cancelRemote(eventID: "e1"), .resolveRemote(eventID: "e1", .markedSafe),
+                            .arm(ArmRequest(event: event, deadline: deadline))])
+    }
+
+    @Test func expiresAfterTwentyFourHours() {
+        let day = PendingResolution.lifetime
+        let (kept, keptEffects) = run(.idle, outbox: cancel, .retryDue(eventID: "e1", at: after(10 + day - 1)))
+        #expect(kept.outbox == cancel)
+        #expect(keptEffects == [.cancelRemote(eventID: "e1")])
+
+        let (dropped, droppedEffects) = run(.idle, outbox: cancel, .retryDue(eventID: "e1", at: after(10 + day)))
+        #expect(dropped.outbox.isEmpty)
+        #expect(droppedEffects == [.persist(dropped)])
+
+        let (restored, restoreEffects) = run(.idle, .restored(snapshot(.idle, cancel), now: after(10 + day)))
+        #expect(restored.outbox.isEmpty)
+        #expect(restoreEffects.isEmpty)
+    }
+
+    @Test func aResolutionReplacesAnEntryForTheSameEvent() {
+        let (result, _) = run(alerting(.confirmed), outbox: cancel, .markSafe(at: after(90)))
+        #expect(result.outbox == [pending(.markedSafe, at: after(90))])
+    }
+}
+
+/// Finding 5: permanent refusals are never retried.
+@Suite struct Refusals {
+    @Test func aRefusedArmInTheCountdownStopsRetryingAndOffersTheDirectCallAtTheDeadline() {
+        for refusal in permanentRefusals {
+            let (refused, effects) = run(countdown(.failing(attempts: 2, reason: "offline")),
+                                         .refused(eventID: "e1", refusal), .retryDue(eventID: "e1", at: after(10)),
+                                         .connectivityRestored(at: after(11)), .armFailed(eventID: "e1", reason: "late"),
+                                         .deadlineReached(at: deadline))
+            #expect(refused.current == alerting(.refused(refusal)), "\(refusal.code)")
+            #expect(refused.current.canFallBackToDirectCall)
+            #expect(!refused.current.hasNobodyToAlert)
+            #expect(!effects.contains { if case .arm = $0 { true } else if case .retryDispatch = $0 { true } else { false } })
+        }
+    }
+
+    @Test func aRefusedAlertNowInAlertingStopsRetrying() {
+        for refusal in permanentRefusals {
+            let (result, effects) = run(countdown(.confirmed), .alertNow(at: after(10)), .refused(eventID: "e1", refusal),
+                                        .dispatchFailed(eventID: "e1", reason: "late"),
+                                        .retryDue(eventID: "e1", at: after(20)), .connectivityRestored(at: after(21)))
+            #expect(result.current == alerting(.refused(refusal), since: after(10)), "\(refusal.code)")
+            #expect(result.current.canFallBackToDirectCall)
+            #expect(!effects.contains { if case .arm = $0 { true } else if case .retryDispatch = $0 { true } else { false } })
+        }
+    }
+
+    @Test func aRefusedResolutionCountsAsDelivered() {
+        for refusal in permanentRefusals + [alreadyAlerting] {
+            let resolved = EmergencyState.resolved(event, outcome: .markedSafe, at: after(90), remote: .failing(attempts: 1, reason: "x"))
+            let (result, effects) = run(resolved, outbox: [pending(.markedSafe, at: after(90), failures: 1)],
+                                        .refused(eventID: "e1", refusal), .retryDue(eventID: "e1", at: after(95)))
+            #expect(result == snapshot(.resolved(event, outcome: .markedSafe, at: after(90), remote: .confirmed)),
+                    "\(refusal.code)")
+            #expect(effects == [.persist(result)])
+        }
+    }
+
+    @Test func aCancelRefusedForAnyOtherReasonIsDropped() {
+        for refusal in permanentRefusals {
+            let (result, _) = run(.idle, outbox: [pending(.cancelled, at: after(10))], .refused(eventID: "e1", refusal))
+            #expect(result == snapshot(.idle), "\(refusal.code)")
+        }
+    }
+
+    @Test func aRefusalFollowedByARestoreDoesNotRestartRetries() {
+        let refusal = permanentRefusals[0]
+        for saved in [countdown(.refused(refusal)), alerting(.refused(refusal))] {
+            let (result, effects) = run(.idle, .restored(snapshot(saved), now: after(30)))
+            #expect(result.current.canFallBackToDirectCall || result.current == saved)
+            #expect(!effects.contains { if case .arm = $0 { true } else if case .alertNowRemote = $0 { true } else { false } })
+        }
+        let (late, lateEffects) = run(.idle, .restored(snapshot(countdown(.refused(refusal))), now: after(600)))
+        #expect(late.current == alerting(.refused(refusal)))
+        #expect(!lateEffects.contains { if case .arm = $0 { true } else { false } })
+    }
+}
+
+/// Finding 3: nobody in the circle.
+@Suite struct EmptyCircle {
+    private let lonely = Input.trigger(.fallDetected, id: "e1", at: t0, location: here, hasCircle: false)
+    private let lonelyEvent = EmergencyEvent(id: "e1", kind: .fallDetected, triggeredAt: t0, location: here)
+
+    @Test func countdownRunsButNothingIsSent() {
+        let (result, effects) = run(.idle, lonely)
+        #expect(result.current == .countdown(lonelyEvent, deadline: deadline, remote: .noCircle))
+        #expect(result.current.hasNobodyToAlert)
+        #expect(effects == [.persist(result), .scheduleDeadlineNotification(at: deadline)])
+    }
+
+    @Test func alertingSendsNothingAndOffersNoDirectCall() {
+        for input in [Input.deadlineReached(at: deadline), .alertNow(at: after(5))] {
+            let (result, effects) = run(.idle, lonely, input)
+            #expect(result.current.hasNobodyToAlert)
+            #expect(!result.current.canFallBackToDirectCall)
+            #expect(!effects.contains { if case .arm = $0 { true } else if case .alertNowRemote = $0 { true } else { false } })
+            #expect(!effects.contains { if case .startLocationTracking = $0 { true } else { false } })
+        }
+    }
+
+    @Test func resolvingSendsNothingAndQueuesNothing() {
+        let (result, effects) = run(.idle, lonely, .userIsOK(at: after(10)))
+        #expect(result == snapshot(.resolved(lonelyEvent, outcome: .cancelled, at: after(10), remote: .noCircle)))
+        #expect(!effects.contains { if case .cancelRemote = $0 { true } else { false } })
+        #expect(effects.contains(.archive(EmergencyRecord(event: lonelyEvent, outcome: .cancelled, resolvedAt: after(10),
+                                                          attempts: []))))
+    }
+
+    @Test func noRetryIsEverScheduled() {
+        let (_, effects) = run(.idle, lonely, .armFailed(eventID: "e1", reason: "x"),
+                               .dispatchFailed(eventID: "e1", reason: "x"), .retryDue(eventID: "e1", at: after(5)),
+                               .connectivityRestored(at: after(6)), .deadlineReached(at: deadline),
+                               .armFailed(eventID: "e1", reason: "x"), .markSafe(at: after(70)))
+        #expect(!effects.contains { if case .retryDispatch = $0 { true } else { false } })
+        #expect(!effects.contains { if case .arm = $0 { true } else { false } })
+        #expect(!effects.contains { if case .resolveRemote = $0 { true } else { false } })
+    }
+
+    @Test func restoreAfterTheDeadlineStillSendsNothing() {
+        let saved = snapshot(.countdown(lonelyEvent, deadline: deadline, remote: .noCircle))
+        let (result, effects) = run(.idle, .restored(saved, now: after(600)))
+        #expect(result.current.hasNobodyToAlert)
+        #expect(effects == [.persist(result), .cancelNotifications])
     }
 }
 
 @Suite struct ArmFailure {
     @Test func failureRetriesWithBackoffAndStaysInCountdown() {
-        let (state, effects) = run(countdown(), .armFailed(eventID: "e1", reason: "offline"))
-        #expect(state == countdown(.failing(attempts: 1, reason: "offline")))
+        let (result, effects) = run(countdown(), .armFailed(eventID: "e1", reason: "offline"))
+        #expect(result.current == countdown(.failing(attempts: 1, reason: "offline")))
         #expect(effects.contains(.retryDispatch(eventID: "e1", after: .seconds(2))))
     }
 
     @Test func retryDueResendsArm() {
-        let (_, effects) = run(countdown(.failing(attempts: 1, reason: "offline")), .retryDue(eventID: "e1"))
+        let (_, effects) = run(countdown(.failing(attempts: 1, reason: "offline")), .retryDue(eventID: "e1", at: after(3)))
         #expect(effects == [.arm(ArmRequest(event: event, deadline: deadline))])
     }
 
     @Test func backoffGrowsAndCaps() {
         #expect((1...7).map(EmergencyMachine.retryDelay(afterFailures:)) ==
                 [.seconds(2), .seconds(4), .seconds(8), .seconds(16), .seconds(30), .seconds(30), .seconds(30)])
-        let (state, effects) = run(countdown(.failing(attempts: 4, reason: "a")), .armFailed(eventID: "e1", reason: "b"))
-        #expect(state == countdown(.failing(attempts: 5, reason: "b")))
+        let (result, effects) = run(countdown(.failing(attempts: 4, reason: "a")), .armFailed(eventID: "e1", reason: "b"))
+        #expect(result.current == countdown(.failing(attempts: 5, reason: "b")))
         #expect(effects.contains(.retryDispatch(eventID: "e1", after: .seconds(30))))
     }
 
     @Test func recoveryBeforeTheDeadline() {
-        let (state, _) = run(countdown(), .armFailed(eventID: "e1", reason: "offline"), .retryDue(eventID: "e1"),
-                             .armed(eventID: "e1"), .deadlineReached(at: deadline))
-        #expect(state == alerting(.confirmed))
-        #expect(!state.canFallBackToDirectCall)
+        let (result, _) = run(countdown(), .armFailed(eventID: "e1", reason: "offline"),
+                              .retryDue(eventID: "e1", at: after(3)), .armed(eventID: "e1"), .deadlineReached(at: deadline))
+        #expect(result.current == alerting(.confirmed))
+        #expect(!result.current.canFallBackToDirectCall)
     }
 
     @Test func stillOfflineAtTheDeadlineOffersTheDirectCallAndKeepsTrying() {
         let failing = RemoteStatus.failing(attempts: 3, reason: "offline")
-        let (state, effects) = run(countdown(failing), .deadlineReached(at: deadline))
-        #expect(state == alerting(failing))
-        #expect(state.canFallBackToDirectCall)
+        let (first, effects) = run(countdown(failing), .deadlineReached(at: deadline))
+        #expect(first.current == alerting(failing))
+        #expect(first.current.canFallBackToDirectCall)
+        #expect(!first.current.hasNobodyToAlert)
         #expect(effects.contains(.arm(ArmRequest(event: event, deadline: deadline))))
 
-        let (later, retry) = run(state, .armFailed(eventID: "e1", reason: "offline"), .retryDue(eventID: "e1"))
-        #expect(later == alerting(.failing(attempts: 4, reason: "offline")))
+        let (later, retry) = run(first.current, .armFailed(eventID: "e1", reason: "offline"),
+                                 .retryDue(eventID: "e1", at: after(80)))
+        #expect(later.current == alerting(.failing(attempts: 4, reason: "offline")))
         #expect(retry.contains(.retryDispatch(eventID: "e1", after: .seconds(16))))
         #expect(retry.last == .arm(ArmRequest(event: event, deadline: deadline)))
 
-        let (recovered, _) = run(later, .armed(eventID: "e1"))
-        #expect(!recovered.canFallBackToDirectCall)
+        #expect(!run(later.current, .armed(eventID: "e1")).0.current.canFallBackToDirectCall)
     }
 
     @Test func alertNowFailureIsRetriedAsArmWithTheEarlierDeadline() {
-        let (state, effects) = run(countdown(.confirmed), .alertNow(at: after(10)),
-                                   .dispatchFailed(eventID: "e1", reason: "timeout"), .retryDue(eventID: "e1"))
-        #expect(state == alerting(.failing(attempts: 1, reason: "timeout"), since: after(10)))
+        let (result, effects) = run(countdown(.confirmed), .alertNow(at: after(10)),
+                                    .dispatchFailed(eventID: "e1", reason: "timeout"), .retryDue(eventID: "e1", at: after(12)))
+        #expect(result.current == alerting(.failing(attempts: 1, reason: "timeout"), since: after(10)))
         #expect(effects.last == .arm(ArmRequest(event: event, deadline: after(10))))
     }
 
     @Test func retryDueWithoutAFailureDoesNothing() {
-        #expect(run(countdown(.confirmed), .retryDue(eventID: "e1")).1.isEmpty)
+        #expect(run(countdown(.confirmed), .retryDue(eventID: "e1", at: after(3))).1.isEmpty)
     }
 
     @Test func answersAboutAnotherEventAreIgnored() {
-        for input: EmergencyMachine.Input in [.armed(eventID: "old"), .armFailed(eventID: "old", reason: "x"),
-                                              .retryDue(eventID: "old"), .attemptsUpdated(eventID: "old", [], at: t0)] {
-            #expect(run(countdown(), input) == (countdown(), []))
+        for input: Input in [.armed(eventID: "old"), .armFailed(eventID: "old", reason: "x"),
+                             .retryDue(eventID: "old", at: t0), .attemptsUpdated(eventID: "old", [], at: t0),
+                             .refused(eventID: "old", alreadyAlerting), .resolutionDelivered(eventID: "old")] {
+            #expect(run(countdown(), input) == (snapshot(countdown()), []))
         }
     }
 }
@@ -201,19 +435,19 @@ private let trigger = EmergencyMachine.Input.trigger(.manualSOS, id: "e1", at: t
     @Test func attemptsUpdateAndConfirm() {
         let attempts = [ContactAttempt(contactID: "c1", status: .reached, updatedAt: after(70)),
                         ContactAttempt(contactID: "c2", status: .failed(reason: "No answer"), updatedAt: after(70))]
-        let (state, _) = run(alerting(.failing(attempts: 1, reason: "x")),
-                             .attemptsUpdated(eventID: "e1", attempts, at: after(70)))
-        #expect(state == alerting(.confirmed, attempts: attempts))
+        let (result, _) = run(alerting(.failing(attempts: 1, reason: "x")),
+                              .attemptsUpdated(eventID: "e1", attempts, at: after(70)))
+        #expect(result.current == alerting(.confirmed, attempts: attempts))
     }
 
     @Test func markSafeTellsTheCircleAndArchivesTheAttempts() {
         let attempts = [ContactAttempt(contactID: "c1", status: .reached, updatedAt: after(70))]
-        let (state, effects) = run(alerting(.confirmed, attempts: attempts), .markSafe(at: after(90)))
-        #expect(state == .resolved(event, outcome: .markedSafe, at: after(90), remote: .pending))
-        #expect(effects == [
-            .persist(state), .resolveRemote(eventID: "e1", .markedSafe), .cancelNotifications, .stopLocationTracking,
-            .archive(EmergencyRecord(event: event, outcome: .markedSafe, resolvedAt: after(90), attempts: attempts)),
-        ])
+        let (result, effects) = run(alerting(.confirmed, attempts: attempts), .markSafe(at: after(90)))
+        let saved = record(.markedSafe, at: after(90), attempts: attempts)
+        #expect(result == snapshot(.resolved(event, outcome: .markedSafe, at: after(90), remote: .pending),
+                                   [PendingResolution(record: saved)]))
+        #expect(effects == [.persist(result), .resolveRemote(eventID: "e1", .markedSafe), .cancelNotifications,
+                            .stopLocationTracking, .archive(saved)])
     }
 
     @Test func alertNowAndDeadlineDoNothingOnceAlerting() {
@@ -222,92 +456,81 @@ private let trigger = EmergencyMachine.Input.trigger(.manualSOS, id: "e1", at: t
 }
 
 @Suite struct Resolved {
-    private let resolved = EmergencyState.resolved(event, outcome: .cancelled, at: after(10), remote: .pending)
-
-    @Test func deliveryConfirms() {
-        #expect(run(resolved, .resolutionDelivered(eventID: "e1")).0 ==
-                .resolved(event, outcome: .cancelled, at: after(10), remote: .confirmed))
-    }
-
-    @Test func aFailedCancelIsRetriedUntilDelivered() {
-        let (state, effects) = run(resolved, .dispatchFailed(eventID: "e1", reason: "offline"), .retryDue(eventID: "e1"),
-                                   .resolutionDelivered(eventID: "e1"))
-        #expect(state == .resolved(event, outcome: .cancelled, at: after(10), remote: .confirmed))
-        #expect(effects.contains(.retryDispatch(eventID: "e1", after: .seconds(2))))
-        #expect(effects.contains(.cancelRemote(eventID: "e1")))
-    }
-
     @Test func dismissReturnsToIdle() {
         let confirmed = EmergencyState.resolved(event, outcome: .markedSafe, at: after(90), remote: .confirmed)
-        #expect(run(confirmed, .dismiss) == (.idle, [.persist(.idle)]))
-    }
-
-    @Test func dismissBeforeDeliverySendsOnceMore() {
-        let (state, effects) = run(.resolved(event, outcome: .markedSafe, at: after(90), remote: .failing(attempts: 2, reason: "x")),
-                                   .dismiss)
-        #expect(state == .idle)
-        #expect(effects == [.persist(.idle), .resolveRemote(eventID: "e1", .markedSafe)])
+        #expect(run(confirmed, .dismiss) == (snapshot(.idle), [.persist(snapshot(.idle))]))
     }
 
     @Test func cancellingIsOnlyPossibleInTheCountdown() {
-        #expect(run(.idle, .userIsOK(at: t0), .alertNow(at: t0), .markSafe(at: t0), .dismiss) == (.idle, []))
+        #expect(run(.idle, .userIsOK(at: t0), .alertNow(at: t0), .markSafe(at: t0), .dismiss) == (snapshot(.idle), []))
     }
 }
 
 @Suite struct Restore {
     @Test func beforeTheDeadlineResumesTheCountdown() {
-        let (state, effects) = run(.idle, .restored(countdown(.confirmed), now: after(30)))
-        #expect(state == countdown(.confirmed))
-        #expect(effects == [.persist(state), .scheduleDeadlineNotification(at: deadline), .startLocationTracking])
+        let (result, effects) = run(.idle, .restored(snapshot(countdown(.confirmed)), now: after(30)))
+        #expect(result.current == countdown(.confirmed))
+        #expect(effects == [.persist(result), .scheduleDeadlineNotification(at: deadline), .startLocationTracking])
     }
 
     @Test func beforeTheDeadlineUnarmedArmsAgain() {
-        let (_, effects) = run(.idle, .restored(countdown(.failing(attempts: 2, reason: "x")), now: after(30)))
-        #expect(effects.first(where: { if case .arm = $0 { true } else { false } }) ==
-                .arm(ArmRequest(event: event, deadline: deadline)))
+        let (_, effects) = run(.idle, .restored(snapshot(countdown(.failing(attempts: 2, reason: "x"))), now: after(30)))
+        #expect(effects.contains(.arm(ArmRequest(event: event, deadline: deadline))))
     }
 
     @Test func afterTheDeadlineGoesStraightToAlerting() {
-        let (state, effects) = run(.idle, .restored(countdown(.confirmed), now: after(600)))
-        #expect(state == alerting(.confirmed))
-        #expect(effects == [.persist(state), .cancelNotifications, .startLocationTracking])
+        let (result, effects) = run(.idle, .restored(snapshot(countdown(.confirmed)), now: after(600)))
+        #expect(result.current == alerting(.confirmed))
+        #expect(effects == [.persist(result), .cancelNotifications, .startLocationTracking])
     }
 
     @Test func afterTheDeadlineUnarmedArmsForNowAndOffersTheDirectCall() {
-        let (state, effects) = run(.idle, .restored(countdown(.pending), now: after(600)))
-        #expect(state.canFallBackToDirectCall)
+        let (result, effects) = run(.idle, .restored(snapshot(countdown(.pending)), now: after(600)))
+        #expect(result.current.canFallBackToDirectCall)
         #expect(effects.contains(.arm(ArmRequest(event: event, deadline: deadline))))
     }
 
     @Test func alertingResumesTrackingAndRetries() {
-        let (state, effects) = run(.idle, .restored(alerting(.failing(attempts: 1, reason: "x")), now: after(600)))
-        #expect(state == alerting(.failing(attempts: 1, reason: "x")))
+        let (result, effects) = run(.idle, .restored(snapshot(alerting(.failing(attempts: 1, reason: "x"))), now: after(600)))
+        #expect(result.current == alerting(.failing(attempts: 1, reason: "x")))
         #expect(effects.contains(.startLocationTracking))
         #expect(effects.contains(.arm(ArmRequest(event: event, deadline: deadline))))
     }
 
-    @Test func aDeliveredResolutionIsNotShownAgain() {
+    @Test func aResolvedScreenIsNotShownAgain() {
         let resolved = EmergencyState.resolved(event, outcome: .cancelled, at: after(10), remote: .confirmed)
-        #expect(run(.idle, .restored(resolved, now: after(600))) == (.idle, []))
+        #expect(run(.idle, .restored(snapshot(resolved), now: after(600))) == (snapshot(.idle), []))
     }
 
-    @Test func anUndeliveredResolutionIsSentAgain() {
-        let resolved = EmergencyState.resolved(event, outcome: .cancelled, at: after(10), remote: .pending)
-        let (state, effects) = run(.idle, .restored(resolved, now: after(600)))
-        #expect(state == resolved)
-        #expect(effects == [.persist(resolved), .cancelRemote(eventID: "e1")])
-    }
-
-    @Test func restoreIsOnlyAcceptedFromIdle() {
-        #expect(run(countdown(), .restored(alerting(.confirmed), now: after(600))) == (countdown(), []))
+    @Test func restoreIsOnlyAcceptedFromAnEmptyMachine() {
+        #expect(run(countdown(), .restored(snapshot(alerting(.confirmed)), now: after(600))) == (snapshot(countdown()), []))
     }
 
     @Test func snapshotSurvivesJSON() throws {
-        for state in [EmergencyState.idle, countdown(.failing(attempts: 2, reason: "offline")),
-                      alerting(.confirmed, attempts: [ContactAttempt(contactID: "c", status: .failed(reason: "busy"), updatedAt: after(61.25))]),
+        for state in [EmergencyState.idle, countdown(.failing(attempts: 2, reason: "offline")), countdown(.noCircle),
+                      alerting(.confirmed, attempts: [ContactAttempt(contactID: "c", status: .failed(reason: "busy"),
+                                                                     updatedAt: after(61.25))]),
                       .resolved(event, outcome: .markedSafe, at: after(99.5), remote: .pending)] {
-            let data = try JSONEncoder().encode(state)
-            #expect(try JSONDecoder().decode(EmergencyState.self, from: data) == state)
+            let value = snapshot(state, [pending(.cancelled, at: after(12.5), failures: 2)])
+            let data = try JSONEncoder().encode(value)
+            #expect(try JSONDecoder().decode(EmergencySnapshot.self, from: data) == value)
         }
+    }
+}
+
+/// Finding 4.
+@Suite struct LocalEmergencyNumber {
+    @Test(arguments: [
+        ("US", "911"), ("CA", "911"), ("MX", "911"), ("DE", "112"), ("FR", "112"), ("ie", "112"), ("GB", "999"),
+        ("AU", "000"), ("NZ", "111"), ("IN", "112"), ("JP", "119"), ("KR", "119"), ("CN", "120"), ("BR", "192"),
+    ])
+    func knownRegions(region: String, number: String) {
+        #expect(EmergencyNumber.forRegion(region) == number)
+    }
+
+    @Test func unknownOrMissingRegionIs112() {
+        #expect(EmergencyNumber.forRegion("ZZ") == "112")
+        #expect(EmergencyNumber.forRegion("") == "112")
+        #expect(EmergencyNumber.forRegion(nil) == "112")
     }
 }

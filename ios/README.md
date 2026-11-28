@@ -53,9 +53,9 @@ In SwiftUI previews, wrap a screen with `.previewApp(.guard)` (any `DemoScreen`)
 
 1. iOS does not run a suspended app when its countdown ends, so the phone is not the only thing that alerts.
 2. On trigger the app arms the backend with the deadline, the circle, the location and the medical summary.
-3. The backend alerts the circle at the deadline unless the app cancels first; "I'm OK" before the deadline cancels.
-4. Offline, the app keeps the countdown, retries with backoff (2, 4, 8, 16, then every 30 s) and keeps retrying after the deadline.
-5. While the backend has not acknowledged, the alerting screen offers "Call <first contact>" and a pre-filled message.
+3. The backend alerts the circle at the deadline unless the app cancels first; "I'm OK" before the deadline cancels. A cancel that arrives after alerting began becomes an all-clear to the circle.
+4. Offline, the app keeps the countdown and retries with backoff (2, 4, 8, 16, then every 30 s); a permanent refusal from the backend (rate limit, too old, invalid…) is never retried. While the backend has not acknowledged, or has refused, the alerting screen offers "Call <first contact>" and a pre-filled message.
+5. Cancels and all-clears wait in a saved outbox that survives dismissing the screen, a new emergency and a relaunch; they are re-sent at launch and when the network returns, for up to 24 hours. With nobody in the circle nothing is sent, and the screens offer the local emergency number (`EmergencyNumber`: 911, 112, 999…).
 
 The full policy is the comment at the top of `Core/Sources/RescueMateCore/EmergencyMachine.swift`.
 
