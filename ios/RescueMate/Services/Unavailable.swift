@@ -1,0 +1,119 @@
+import Foundation
+import Network
+import RescueMateCore
+
+// What the live build uses until each real service lands: every call says plainly that it is not there.
+
+private func unavailable(_ message: String) -> ServiceUnavailable { ServiceUnavailable(message: message) }
+
+private func finished<T>() -> AsyncStream<T> { AsyncStream { $0.finish() } }
+
+private func just<T: Sendable>(_ value: T) -> AsyncStream<T> {
+    AsyncStream { continuation in
+        continuation.yield(value)
+        continuation.finish()
+    }
+}
+
+struct UnavailableAuth: AuthService {
+    private var error: ServiceUnavailable { unavailable("Signing in isn't available in this version yet.") }
+    func states() -> AsyncStream<AuthState> { just(.signedOut) }
+    func signInWithApple() async throws { throw error }
+    func signInWithGoogle() async throws { throw error }
+    func signIn(email: String, password: String) async throws { throw error }
+    func signUp(email: String, password: String) async throws { throw error }
+    func signOut() async throws {}
+    func deleteAccount() async throws { throw error }
+}
+
+struct UnavailableCloudSync: CloudSync {
+    private var error: ServiceUnavailable { unavailable("Backing up to your account isn't available yet.") }
+    func download() async throws -> CloudRecord { throw error }
+    func upload(_ record: CloudRecord) async throws { throw error }
+}
+
+struct UnavailableAlertDispatcher: AlertDispatcher {
+    private var error: ServiceUnavailable {
+        unavailable("Alerts can't reach your circle from this version yet. Call them directly.")
+    }
+    func arm(_ request: ArmRequest, senderName: String, circle: [EmergencyContact], medicalSummary: String?) async throws {
+        throw error
+    }
+    func cancel(eventID: String) async throws { throw error }
+    func alertNow(eventID: String) async throws { throw error }
+    func updateLocation(eventID: String, _ location: Coordinate) async throws { throw error }
+    func resolve(eventID: String, outcome: EmergencyOutcome) async throws { throw error }
+    func status(eventID: String) -> AsyncStream<[ContactAttempt]> { finished() }
+}
+
+struct UnavailableLocation: LocationService {
+    func access() -> AsyncStream<LocationAccess> { just(.notDetermined) }
+    func requestAccess(always: Bool) async -> LocationAccess { .notDetermined }
+    func currentLocation() async throws -> Coordinate { throw unavailable("Location isn't available yet.") }
+    func locations() -> AsyncStream<Coordinate> { finished() }
+    func setEmergencyTracking(_ isOn: Bool) {}
+}
+
+struct UnavailableMotion: MotionService {
+    var isAvailable: Bool { false }
+    func accelerations() -> AsyncStream<AccelerationSample> { finished() }
+}
+
+struct UnavailableHeartRate: HeartRateService {
+    func scan() -> AsyncStream<[HeartRateSensor]> { just([]) }
+    func connect(_ sensor: HeartRateSensor) async throws {
+        throw unavailable("Heart-rate sensors can't be connected in this version yet.")
+    }
+    func forget() async {}
+    func connection() -> AsyncStream<SensorConnection> { just(.none) }
+    func heartRates() -> AsyncStream<HeartRateSample> { finished() }
+}
+
+struct UnavailableNotifications: NotificationService {
+    func access() async -> NotificationAccess { .notDetermined }
+    func requestAccess() async -> NotificationAccess { .notDetermined }
+    func scheduleDeadline(at date: Date, eventID: String) async throws {
+        throw unavailable("Notifications aren't available yet.")
+    }
+    func cancelEmergencyNotifications() async {}
+    func pushTokens() -> AsyncStream<String> { finished() }
+}
+
+struct UnavailableVoiceAssistant: VoiceAssistant {
+    func start() async throws { throw unavailable("The assistant isn't available in this version yet.") }
+    func stop() async {}
+    func send(text: String) async throws { throw unavailable("The assistant isn't available in this version yet.") }
+    func states() -> AsyncStream<VoiceState> { just(.idle) }
+    func audioLevels() -> AsyncStream<Double> { finished() }
+    func transcript() -> AsyncStream<TranscriptLine> { finished() }
+    func modes() -> AsyncStream<AssistantMode> { finished() }
+}
+
+struct UnavailableContactsImporter: ContactsImporter {
+    func pick() async throws -> PickedContact? {
+        throw unavailable("Picking from your contacts isn't available yet. Add the person by hand.")
+    }
+}
+
+struct UnavailablePermissions: PermissionsService {
+    func status(of permission: Permission) async -> PermissionStatus { .unavailable }
+    func request(_ permission: Permission) async -> PermissionStatus { .unavailable }
+}
+
+/// Real: the system's view of the network path. Nothing is sent.
+final class NetworkConnectivity: Connectivity {
+    private let monitor = NWPathMonitor()
+    private let online = Broadcast<Bool>()
+
+    init() {
+        monitor.pathUpdateHandler = { [weak self] path in
+            let isOnline = path.status == .satisfied
+            Task { @MainActor in self?.online.send(isOnline) }
+        }
+        monitor.start(queue: DispatchQueue(label: "connectivity"))
+    }
+
+    deinit { monitor.cancel() }
+
+    func isOnline() -> AsyncStream<Bool> { online.stream() }
+}

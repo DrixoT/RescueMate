@@ -1,0 +1,90 @@
+import SwiftUI
+
+/// A state the app can open straight into, for screenshots, UI tests and previews: `-screen <rawValue>`.
+enum DemoScreen: String, CaseIterable {
+    case onboarding, signin, setup
+    case `guard`, guardPaused = "guard-paused", guardAttention = "guard-attention"
+    case countdown, alerting, incoming
+    case circle, assist, you, location, gallery
+}
+
+/// Launch arguments. `-demo` runs on the preview environment with the sample persona; `-screen <name>`
+/// opens a `DemoScreen` (and implies `-demo`). Both are honoured only in Debug builds or with `-demo`,
+/// so a Release build never reaches preview data by accident.
+struct LaunchOptions {
+    var isDemo: Bool
+    var screen: DemoScreen?
+
+    init(arguments: [String]) {
+        let screen = arguments.firstIndex(of: "-screen").flatMap { index in
+            arguments.indices.contains(index + 1) ? DemoScreen(rawValue: arguments[index + 1]) : nil
+        }
+        #if DEBUG
+        isDemo = arguments.contains("-demo") || screen != nil
+        self.screen = screen
+        #else
+        isDemo = arguments.contains("-demo")
+        self.screen = isDemo ? screen : nil
+        #endif
+    }
+
+    func environment() -> AppEnvironment {
+        guard isDemo else { return .live() }
+        return .preview(signedIn: screen != .signin && screen != .onboarding, attention: screen == .guardAttention)
+    }
+}
+
+extension AppModel {
+    /// Puts the app into `screen`. Called once the saved data is loaded.
+    func open(_ screen: DemoScreen) {
+        switch screen {
+        case .onboarding: update { $0.hasSeenOnboarding = false }
+        case .signin: break // The preview environment starts signed out.
+        case .setup: update { $0.isSetupComplete = false }
+        case .guard, .guardAttention, .gallery: selectedTab = .guard
+        case .guardPaused: setProtection(false)
+        case .countdown: emergency.triggerSOS()
+        case .alerting:
+            emergency.triggerSOS()
+            emergency.alertNow()
+        case .incoming: incomingAlert = PreviewPersona.incomingAlert()
+        case .circle: selectedTab = .circle
+        case .assist: selectedTab = .assist
+        case .you: selectedTab = .you
+        case .location:
+            selectedTab = .guard
+            guardPath = [.liveLocation]
+        }
+    }
+}
+
+extension View {
+    /// Wraps a feature view in a running preview app: `#Preview { GuardView().previewApp(.guard) }`.
+    func previewApp(_ screen: DemoScreen? = nil) -> some View {
+        PreviewApp(screen: screen) { self }
+    }
+}
+
+private struct PreviewApp<Content: View>: View {
+    @State private var model: AppModel
+    @State private var eclipse = EclipseController()
+    private let content: Content
+
+    init(screen: DemoScreen?, @ViewBuilder content: () -> Content) {
+        _model = State(initialValue: AppModel(env: .preview(signedIn: screen != .signin && screen != .onboarding,
+                                                            attention: screen == .guardAttention),
+                                              screen: screen))
+        self.content = content()
+    }
+
+    var body: some View {
+        ZStack {
+            EclipseBackground().ignoresSafeArea()
+            content
+        }
+        .environment(model)
+        .environment(eclipse)
+        .preferredColorScheme(.dark)
+        .task { await model.start() }
+    }
+}
