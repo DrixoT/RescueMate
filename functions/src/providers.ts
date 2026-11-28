@@ -1,5 +1,5 @@
 import { getMessaging } from "firebase-admin/messaging";
-import { HttpsError } from "firebase-functions/v2/https";
+import { refuse } from "./validation";
 import twilio from "twilio";
 import type { AttemptStatus } from "./contract";
 import type { Push, SendResult, Telephony } from "./dispatch";
@@ -92,7 +92,7 @@ export async function elevenLabsToken(apiKey: string, agentId: string): Promise<
     token = undefined;
   }
   if (typeof token !== "string" || !token) {
-    throw new HttpsError("unavailable", "The voice assistant is unavailable right now. Try again shortly.");
+    refuse("unavailable", "unavailable", "The voice assistant is unavailable right now. Try again shortly.");
   }
   return token;
 }

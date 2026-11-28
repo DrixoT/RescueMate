@@ -2,15 +2,36 @@ import { FieldValue } from "firebase-admin/firestore";
 import { logger } from "firebase-functions/v2";
 import { HttpsError } from "firebase-functions/v2/https";
 import type {
-  DeleteMyDataResponse, EmergencyPrivateDocument, EmergencyResponse, EmergencyStatus, RegisterDeviceResponse,
+  DeleteMyDataResponse, EmergencyPrivateDocument, EmergencyResponse, EmergencyStatus, ErrorReason,
+  RegisterDeviceResponse,
 } from "./contract";
 import {
-  ARM_LIMITS, EmergencyAction, Limit, RETENTION, TOKEN_LIMITS, admit, transition,
+  ARM_LIMITS, EmergencyAction, LATE_ARM_LIMIT, Limit, RETENTION, TOKEN_LIMITS, admit, transition,
 } from "./state";
 import { Deps, StoredEmergency, emergencyRef, limitsRef, privateRef, sha256, ts } from "./store";
-import { armFrom, deviceFrom, idFrom, locationFrom, requireEmpty, resolveFrom } from "./validation";
+import { armFrom, deviceFrom, idFrom, locationFrom, refuse, requireEmpty, resolveFrom } from "./validation";
 
 // The logic behind each callable. `uid` is always the verified Auth uid.
+
+/**
+ * Auth, App Check and error hygiene around every callable: any refusal has a
+ * contract reason, and anything unexpected becomes a transient "internal".
+ */
+export async function guarded<T>(
+  request: { auth?: { uid: string }; app?: unknown; data: unknown }, enforceAppCheck: boolean,
+  handler: (uid: string, data: unknown) => Promise<T>,
+): Promise<T> {
+  if (!request.auth) refuse("unauthenticated", "unauthenticated", "Sign in to continue.");
+  if (enforceAppCheck && !request.app) refuse("unauthenticated", "app-check", "This app could not be verified.");
+  try {
+    return await handler(request.auth.uid, request.data);
+  } catch (error) {
+    if (error instanceof HttpsError && (error.details as { reason?: unknown } | undefined)?.reason) throw error;
+    // Codes only: provider and database errors can quote user data.
+    logger.error("callable failed", { code: (error as { code?: unknown }).code ?? "unknown" });
+    refuse("internal", "internal", "Something went wrong. If this is an emergency, call for help directly.");
+  }
+}
 
 function response(emergency: StoredEmergency): EmergencyResponse {
   return {
@@ -35,7 +56,7 @@ async function takeSlot(d: Deps, uid: string, field: "arms" | "tokens", limits: 
   await d.db.runTransaction(async (tx) => {
     const times = ((await tx.get(ref)).get(field) as number[] | undefined) ?? [];
     const next = admit(times, d.now(), limits);
-    if (!next) throw new HttpsError("resource-exhausted", message);
+    if (!next) refuse("resource-exhausted", "rate-limited", message);
     tx.set(ref, { [field]: next }, { merge: true });
   });
 }
@@ -47,19 +68,27 @@ export async function armEmergency(d: Deps, uid: string, data: unknown): Promise
   const limits = limitsRef(d.db, uid);
   const emergency = await d.db.runTransaction(async (tx) => {
     const [existing, limitSnap] = await tx.getAll(ref, limits);
-    if (existing!.exists) return existing!.data() as StoredEmergency;
+    if (existing!.exists) return { emergency: existing!.data() as StoredEmergency, late: false };
+    if (request.deadline < now - LATE_ARM_LIMIT) {
+      refuse("failed-precondition", "too-old", "This emergency is too old to alert. Start a new one.");
+    }
     const arms = admit((limitSnap!.get("arms") as number[] | undefined) ?? [], now, ARM_LIMITS);
     if (!arms) {
-      throw new HttpsError("resource-exhausted",
+      refuse("resource-exhausted", "rate-limited",
         "Too many emergencies in a short time. Call your contacts or local emergency services directly.");
     }
+    // The phone was offline through its countdown: it is already due, so it
+    // is created alerting and dispatched now, in this one transaction.
+    const late = request.deadline <= now;
     const linkedUids = [...new Set(request.contacts.flatMap(({ uid: linked }) => linked && linked !== uid ? [linked] : []))];
     const created: StoredEmergency = {
-      id: request.id, ownerUid: uid, trigger: request.trigger, status: "armed",
+      id: request.id, ownerUid: uid, trigger: request.trigger,
+      status: late ? transition("armed", "alert") as EmergencyStatus : "armed",
       person: { name: request.person.name }, linkedUids,
       deadline: ts(request.deadline), createdAt: ts(now), updatedAt: ts(now),
+      ...(late ? { alertingAt: ts(now) } : {}),
       ...(request.location ? { location: request.location } : {}),
-      nextCheckAt: request.deadline,
+      nextCheckAt: late ? now : request.deadline,
     };
     const dispatch: EmergencyPrivateDocument = {
       contacts: request.contacts, locale: request.locale,
@@ -68,27 +97,33 @@ export async function armEmergency(d: Deps, uid: string, data: unknown): Promise
     tx.set(limits, { arms }, { merge: true });
     tx.create(ref, created);
     tx.create(privateRef(ref), dispatch);
-    logger.info("emergency armed", { id: request.id, trigger: request.trigger, contacts: request.contacts.length });
-    return created;
+    logger.info(late ? "emergency alerting" : "emergency armed",
+      { id: request.id, trigger: request.trigger, contacts: request.contacts.length, ...(late ? { via: "lateArm" } : {}) });
+    return { emergency: created, late };
   });
-  if (emergency.status === "armed") await kick(d, uid, emergency.id, "deadline", emergency.deadline.toMillis());
-  return response(emergency);
+  // A repeat of an existing emergency schedules nothing new; nextCheckAt and
+  // the sweeper already cover a lost first schedule.
+  if (emergency.late) await kick(d, uid, request.id, "now");
+  else if (emergency.emergency.status === "armed") {
+    await kick(d, uid, request.id, "deadline", emergency.emergency.deadline.toMillis());
+  }
+  return response(emergency.emergency);
 }
 
-const refusals: Partial<Record<EmergencyAction, Partial<Record<EmergencyStatus, string>>>> = {
-  cancel: {
-    alerting: "Your contacts are already being alerted. Tell them you are safe instead.",
-    resolved: "This emergency has already ended.",
-    failed: "This emergency has already ended.",
-  },
-  alert: { cancelled: "This emergency was cancelled. Start a new one." },
-  resolve: {
-    armed: "Contacts have not been alerted. Cancel the countdown instead.",
-    cancelled: "This emergency was cancelled.",
-    failed: "No contact was reached, so there is nobody to tell.",
-  },
-  locate: { cancelled: "This emergency has ended.", resolved: "This emergency has ended.", failed: "This emergency has ended." },
-};
+/** The reason and words for every move the state machine refuses. */
+function refusal(action: EmergencyAction, status: EmergencyStatus): [ErrorReason, string] {
+  if (action === "cancel" && status === "alerting") {
+    return ["already-alerting", "Your contacts are already being alerted. Tell them you are safe instead."];
+  }
+  if (action === "resolve" && status === "armed") {
+    return ["not-alerted", "Contacts have not been alerted. Cancel the countdown instead."];
+  }
+  if (action === "resolve" && status === "failed") {
+    return ["already-ended", "No contact was reached, so there is nobody to tell."];
+  }
+  if (status === "cancelled") return ["already-ended", "This emergency was cancelled. Start a new one if you need help."];
+  return ["already-ended", "This emergency has already ended."];
+}
 
 /** One state-machine step in a transaction. Repeats are no-ops; illegal moves are refused. */
 async function step(d: Deps, uid: string, id: string, action: EmergencyAction,
@@ -96,12 +131,12 @@ async function step(d: Deps, uid: string, id: string, action: EmergencyAction,
   const ref = emergencyRef(d.db, uid, id);
   return d.db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
-    if (!snap.exists) throw new HttpsError("not-found", "No such emergency.");
+    if (!snap.exists) refuse("not-found", "not-found", "No such emergency.");
     const emergency = snap.data() as StoredEmergency;
     const next = transition(emergency.status, action);
     if (!next) {
-      throw new HttpsError("failed-precondition", refusals[action]?.[emergency.status] ?? "Not allowed now.",
-        { status: emergency.status });
+      const [reason, message] = refusal(action, emergency.status);
+      refuse("failed-precondition", reason, message, { status: emergency.status });
     }
     if (next === emergency.status && action !== "locate") return { emergency, moved: false };
     const now = d.now();

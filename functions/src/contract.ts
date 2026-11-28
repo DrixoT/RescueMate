@@ -10,19 +10,41 @@
  * Times in callable payloads are Unix milliseconds. Times in Firestore
  * documents are Firestore Timestamps (the `T` type parameter below).
  *
- * Errors are HttpsError codes; `message` is safe to show the user:
- * - unauthenticated: no Auth user, or App Check failed.
- * - invalid-argument: the payload breaks a rule documented here.
- * - not-found: no emergency with that id belongs to the caller.
- * - failed-precondition: the emergency is in a state that forbids the call
- *   (for example cancelling once contacts are being alerted).
- * - resource-exhausted: a rate limit was hit. The app should tell the user to
- *   call their contacts or local emergency services directly.
- * - unavailable / internal: a server or provider problem; retry with the same
- *   id. Every mutating call is idempotent.
+ * Errors are HttpsErrors whose `message` is safe to show the user and whose
+ * `details` is an `ErrorDetails`. Branch on `details.reason`, never on the
+ * code or message. A transport failure with no details (offline, timeout)
+ * is transient: retry with the same id. Every mutating call is idempotent.
  *
  * Documents may carry fields not listed here; clients must ignore them.
  */
+
+/**
+ * Why a call was refused. Permanent reasons mean the same request will never
+ * succeed: stop retrying and act on it. Transient ones: retry with backoff.
+ *
+ * | reason           | code                | permanent | meaning / what the client does |
+ * |------------------|---------------------|-----------|--------------------------------|
+ * | unauthenticated  | unauthenticated     | yes       | No Auth user. Sign in again. |
+ * | app-check        | unauthenticated     | yes       | App Check token missing or invalid. |
+ * | invalid          | invalid-argument    | yes       | The payload breaks a rule in this file. A client bug. |
+ * | not-found        | not-found           | yes       | No emergency with that id belongs to the caller. |
+ * | already-alerting | failed-precondition | yes       | cancelEmergency after contacts were alerted: send resolveEmergency instead. |
+ * | already-ended    | failed-precondition | yes       | The emergency is resolved, cancelled or failed; nothing more to do. |
+ * | not-alerted      | failed-precondition | yes       | resolveEmergency while still armed: send cancelEmergency instead. |
+ * | too-old          | failed-precondition | yes       | armEmergency with a deadline over 6 hours old. Start a new one. |
+ * | rate-limited     | resource-exhausted  | yes       | A limit was hit. Tell the user to call their contacts or emergency services directly. |
+ * | unavailable      | unavailable         | no        | A provider is down (voice assistant). Retry later. |
+ * | internal         | internal            | no        | A server fault. Retry with the same id. |
+ */
+export type ErrorReason =
+  | "unauthenticated" | "app-check" | "invalid" | "not-found" | "already-alerting" | "already-ended"
+  | "not-alerted" | "too-old" | "rate-limited" | "unavailable" | "internal";
+
+export interface ErrorDetails {
+  reason: ErrorReason;
+  /** The emergency's status, on failed-precondition refusals about one emergency. */
+  status?: EmergencyStatus;
+}
 
 export type EmergencyTrigger = "sos" | "fall" | "heartRate";
 export type EmergencyStatus = "armed" | "alerting" | "resolved" | "cancelled" | "failed";
@@ -89,14 +111,17 @@ export interface EmergencyIdRequest {
  * Arms the dead-man switch. The server alerts the contacts at `deadline`
  * unless `cancelEmergency` commits first, even if the phone dies.
  * Calling it again with the same id returns the existing emergency
- * unchanged; the other fields of the repeat call are ignored.
+ * unchanged; the other fields of the repeat call are ignored, so a client
+ * that could not reach the server keeps retrying the same id and deadline.
  * Limits: 3 new emergencies per rolling hour, 10 per rolling day.
  */
 export interface ArmEmergencyRequest extends EmergencyIdRequest {
   trigger: EmergencyTrigger;
   /**
-   * When contacts are alerted, in Unix ms. At most 15 minutes ahead of and
-   * 60 seconds behind server time; a past deadline alerts immediately.
+   * When contacts are alerted, in Unix ms, at most 15 minutes ahead of server
+   * time. A deadline already past (the phone was offline through its
+   * countdown) creates the emergency as alerting and alerts immediately,
+   * if it is at most 6 hours old; older is refused with reason too-old.
    */
   deadline: number;
   /**

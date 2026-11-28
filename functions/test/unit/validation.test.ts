@@ -43,7 +43,6 @@ test("arm rejects bad ids, deadlines, contact counts and duplicates", () => {
     { id: "not-a-uuid" },
     { id: "3F2B8C1E-5D4A-4B6C-9E8F-0A1B2C3D4E5F" },
     { deadline: now + 16 * MINUTE },
-    { deadline: now - 2 * MINUTE },
     { deadline: now + 0.5 },
     { contacts: [] },
     { contacts: Array.from({ length: 6 }, (_, i) => ({ name: `C${i}`, phone: `+1415555267${i}`, relationship: "x" })) },
@@ -57,6 +56,14 @@ test("arm rejects bad ids, deadlines, contact counts and duplicates", () => {
   for (const patch of cases) {
     assert.throws(() => armFrom({ ...base(), ...patch }, now), /Invalid/, JSON.stringify(patch));
   }
+});
+
+test("a past deadline passes validation; its age is judged when the emergency is created", () => {
+  assert.equal(armFrom({ ...base(), deadline: now - 7 * 60 * MINUTE }, now).deadline, now - 7 * 60 * MINUTE);
+});
+
+test("validation refusals carry the invalid reason", () => {
+  assert.throws(() => armFrom({ ...base(), id: "x" }, now), { code: "invalid-argument", details: { reason: "invalid" } });
 });
 
 test("arm drops unusable sensor locations instead of failing the alarm", () => {

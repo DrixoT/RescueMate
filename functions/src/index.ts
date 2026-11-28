@@ -5,7 +5,7 @@ import { getFunctions } from "firebase-admin/functions";
 import { getStorage } from "firebase-admin/storage";
 import { logger, setGlobalOptions } from "firebase-functions/v2";
 import { onDocumentDeleted } from "firebase-functions/v2/firestore";
-import { HttpsError, Request, onCall, onRequest } from "firebase-functions/v2/https";
+import { Request, onCall, onRequest } from "firebase-functions/v2/https";
 import { defineBoolean, defineSecret } from "firebase-functions/params";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { onTaskDispatched } from "firebase-functions/v2/tasks";
@@ -61,21 +61,9 @@ const webhookDeps = (): WebhookDeps => ({ ...deps(), authToken: TWILIO_AUTH_TOKE
 
 /** Auth, App Check and error hygiene shared by every callable. */
 function callable<T>(handler: (uid: string, data: unknown) => Promise<T>, secrets: ReturnType<typeof defineSecret>[] = []) {
-  return onCall({ secrets, enforceAppCheck: false }, async (request) => {
-    if (!request.auth) throw new HttpsError("unauthenticated", "Sign in to continue.");
-    // Checked here rather than in the options so the parameter can turn it off at runtime.
-    if (ENFORCE_APP_CHECK.value() && !request.app) {
-      throw new HttpsError("unauthenticated", "This app could not be verified.");
-    }
-    try {
-      return await handler(request.auth.uid, request.data);
-    } catch (error) {
-      if (error instanceof HttpsError) throw error;
-      // Codes only: provider and database errors can quote user data.
-      logger.error("callable failed", { code: (error as { code?: unknown }).code ?? "unknown" });
-      throw new HttpsError("internal", "Something went wrong. If this is an emergency, call for help directly.");
-    }
-  });
+  // App Check is checked in the handler rather than the options so the parameter can turn it off at runtime.
+  return onCall({ secrets, enforceAppCheck: false },
+    (request) => callables.guarded(request, ENFORCE_APP_CHECK.value(), handler));
 }
 
 export const armEmergency = callable((uid, data) => callables.armEmergency(deps(), uid, data));

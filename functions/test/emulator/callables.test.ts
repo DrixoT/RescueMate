@@ -2,8 +2,20 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as callables from "../../src/callables";
 import { advance } from "../../src/dispatch";
+import { HttpsError } from "firebase-functions/v2/https";
 import { HOUR, MINUTE } from "../../src/state";
-import { armRequest, db, emergency, uid, world } from "./helpers";
+import { armRequest, attempts, db, emergency, uid, world } from "./helpers";
+
+/** Checks a refusal's code, contract reason and, optionally, its message and status. */
+const refused = (code: string, reason: string, message?: RegExp | string, status?: string) =>
+  (error: HttpsError) => {
+    assert.equal(error.code, code);
+    assert.equal((error.details as { reason?: string }).reason, reason);
+    if (typeof message === "string") assert.equal(error.message, message);
+    else if (message) assert.match(error.message, message);
+    if (status) assert.equal((error.details as { status?: string }).status, status);
+    return true;
+  };
 
 test("arm is idempotent: same id returns the same emergency and schedules nothing new", async () => {
   const w = world();
@@ -38,14 +50,14 @@ test("rate limit: the 4th emergency in an hour and the 11th in a day are refused
   const w = world();
   const owner = uid();
   for (let i = 0; i < 3; i++) await callables.armEmergency(w.deps, owner, armRequest(w.clock));
-  await assert.rejects(callables.armEmergency(w.deps, owner, armRequest(w.clock)), { code: "resource-exhausted" });
+  await assert.rejects(callables.armEmergency(w.deps, owner, armRequest(w.clock)), refused("resource-exhausted", "rate-limited"));
   let armed = 3;
   while (armed < 10) {
     w.clock.tick(HOUR + 1);
     for (let i = 0; i < 3 && armed < 10; i++, armed++) await callables.armEmergency(w.deps, owner, armRequest(w.clock));
   }
   w.clock.tick(HOUR + 1);
-  await assert.rejects(callables.armEmergency(w.deps, owner, armRequest(w.clock)), { code: "resource-exhausted" });
+  await assert.rejects(callables.armEmergency(w.deps, owner, armRequest(w.clock)), refused("resource-exhausted", "rate-limited"));
 });
 
 test("cancel committed first: the deadline task finds it cancelled and sends nothing", async () => {
@@ -69,9 +81,8 @@ test("deadline committed first: cancel fails cleanly and contacts are alerted", 
   await callables.armEmergency(w.deps, owner, request);
   w.clock.tick(2 * MINUTE);
   await advance(w.deps, { uid: owner, id: request.id });
-  await assert.rejects(callables.cancelEmergency(w.deps, owner, { id: request.id }), {
-    code: "failed-precondition", message: /already being alerted/,
-  });
+  await assert.rejects(callables.cancelEmergency(w.deps, owner, { id: request.id }),
+    refused("failed-precondition", "already-alerting", /already being alerted/, "alerting"));
   assert.equal((await emergency(owner, request.id))?.status, "alerting");
   assert.equal(w.telephony.to(request.contacts[0]!.phone, "sms").length, 1);
 });
@@ -92,7 +103,7 @@ test("cancel racing the deadline: exactly one wins, and the outcome is consisten
       assert.equal(status, "cancelled");
       assert.equal(w.telephony.sent.length, 0, "a winning cancel means nobody is contacted");
     } else {
-      assert.equal((cancel.reason as { code?: string }).code, "failed-precondition");
+      assert.equal((cancel.reason as { details?: { reason?: string } }).details?.reason, "already-alerting");
       assert.equal(status, "alerting");
     }
   }
@@ -112,7 +123,7 @@ test("alertNow skips the countdown, is idempotent, and is refused after cancel",
   const other = armRequest(w.clock);
   await callables.armEmergency(w.deps, owner, other);
   await callables.cancelEmergency(w.deps, owner, { id: other.id });
-  await assert.rejects(callables.alertNow(w.deps, owner, { id: other.id }), { code: "failed-precondition" });
+  await assert.rejects(callables.alertNow(w.deps, owner, { id: other.id }), refused("failed-precondition", "already-ended"));
 });
 
 test("unknown or foreign emergencies are not-found", async () => {
@@ -120,7 +131,7 @@ test("unknown or foreign emergencies are not-found", async () => {
   const owner = uid();
   const request = armRequest(w.clock);
   await callables.armEmergency(w.deps, owner, request);
-  await assert.rejects(callables.cancelEmergency(w.deps, uid(), { id: request.id }), { code: "not-found" });
+  await assert.rejects(callables.cancelEmergency(w.deps, uid(), { id: request.id }), refused("not-found", "not-found"));
 });
 
 test("location updates while armed or alerting, not after", async () => {
@@ -133,10 +144,10 @@ test("location updates while armed or alerting, not after", async () => {
   assert.deepEqual((await emergency(owner, request.id))?.location, location);
   await assert.rejects(
     callables.updateEmergencyLocation(w.deps, owner, { id: request.id, location: { latitude: 0, longitude: 0 } }),
-    { code: "invalid-argument" });
+    refused("invalid-argument", "invalid"));
   await callables.cancelEmergency(w.deps, owner, { id: request.id });
   await assert.rejects(callables.updateEmergencyLocation(w.deps, owner, { id: request.id, location }),
-    { code: "failed-precondition" });
+    refused("failed-precondition", "already-ended"));
 });
 
 test("resolve needs alerting, and sends one all-clear per alerted contact", async () => {
@@ -145,7 +156,7 @@ test("resolve needs alerting, and sends one all-clear per alerted contact", asyn
   const request = armRequest(w.clock);
   await callables.armEmergency(w.deps, owner, request);
   await assert.rejects(callables.resolveEmergency(w.deps, owner, { id: request.id, outcome: "safe" }),
-    { code: "failed-precondition" });
+    refused("failed-precondition", "not-alerted"));
   await callables.alertNow(w.deps, owner, { id: request.id });
   await advance(w.deps, { uid: owner, id: request.id });
   const resolved = await callables.resolveEmergency(w.deps, owner, { id: request.id, outcome: "safe" });
@@ -178,7 +189,7 @@ test("registerDevice moves a token between accounts; deleteMyData removes everyt
   await callables.alertNow(w.deps, b, { id: request.id });
   await advance(w.deps, { uid: b, id: request.id });
   assert.ok((await db.collection("smsRoutes").where("uid", "==", b).get()).size > 0);
-  await assert.rejects(callables.deleteUserData(w.deps, b, { anything: 1 }), { code: "invalid-argument" });
+  await assert.rejects(callables.deleteUserData(w.deps, b, { anything: 1 }), refused("invalid-argument", "invalid"));
   assert.deepEqual(await callables.deleteUserData(w.deps, b, {}), { deleted: true });
   assert.equal((await db.collection(`users/${b}/emergencies`).get()).size, 0);
   assert.equal((await db.collection(`users/${b}/devices`).get()).size, 0);
@@ -189,6 +200,120 @@ test("conversation tokens are rate limited per user", async () => {
   const w = world();
   const owner = uid();
   for (let i = 0; i < 10; i++) await callables.takeConversationSlot(w.deps, owner, undefined);
-  await assert.rejects(callables.takeConversationSlot(w.deps, owner, {}), { code: "resource-exhausted" });
-  await assert.rejects(callables.takeConversationSlot(w.deps, uid(), { agentId: "x" }), { code: "invalid-argument" });
+  await assert.rejects(callables.takeConversationSlot(w.deps, owner, {}), refused("resource-exhausted", "rate-limited"));
+  await assert.rejects(callables.takeConversationSlot(w.deps, uid(), { agentId: "x" }), refused("invalid-argument", "invalid"));
+});
+
+test("a late first arm is created alerting and dispatched at once", async () => {
+  for (const age of [2 * MINUTE, 5 * HOUR + 59 * MINUTE]) {
+    const w = world();
+    const owner = uid();
+    const request = armRequest(w.clock, { deadline: w.clock.now - age });
+    const armed = await callables.armEmergency(w.deps, owner, request);
+    assert.equal(armed.status, "alerting", `deadline ${age} ms ago`);
+    assert.deepEqual(w.scheduled.map((s) => s.name), ["now"]);
+    const stored = await emergency(owner, request.id);
+    assert.equal(stored?.status, "alerting");
+    assert.ok(stored?.alertingAt);
+    assert.equal(stored?.nextCheckAt, w.clock.now, "the sweeper backs up the kick");
+    await advance(w.deps, { uid: owner, id: request.id });
+    assert.equal(w.telephony.to(request.contacts[0]!.phone, "sms").length, 1);
+    assert.equal(w.telephony.to(request.contacts[0]!.phone, "call").length, 1);
+  }
+});
+
+test("a retry of a late arm returns the same emergency without a second dispatch", async () => {
+  const w = world();
+  const owner = uid();
+  const request = armRequest(w.clock, { deadline: w.clock.now - 3 * MINUTE });
+  const first = await callables.armEmergency(w.deps, owner, request);
+  await advance(w.deps, { uid: owner, id: request.id });
+  w.clock.tick(30_000);
+  const again = await callables.armEmergency(w.deps, owner, request);
+  assert.deepEqual(again, first);
+  assert.equal(w.scheduled.filter((s) => s.name === "now" || s.name === "deadline").length, 1);
+  await advance(w.deps, { uid: owner, id: request.id });
+  assert.equal(w.telephony.to(request.contacts[0]!.phone, "sms").length, 1);
+  assert.equal(w.telephony.to(request.contacts[0]!.phone, "call").length, 1);
+  assert.equal(Object.keys(await attempts(owner, request.id)).filter((k) => k.startsWith("sms-")).length, 3);
+  const limits = (await db.doc(`users/${owner}/private/limits`).get()).data();
+  assert.equal(limits?.arms.length, 1);
+  // Even once its deadline is over 6 hours old, the existing one is returned.
+  w.clock.tick(7 * HOUR);
+  assert.deepEqual(await callables.armEmergency(w.deps, owner, request), first);
+});
+
+test("a first arm over 6 hours late is refused as too-old and stores nothing", async () => {
+  const w = world();
+  const owner = uid();
+  const request = armRequest(w.clock, { deadline: w.clock.now - 6 * HOUR - MINUTE });
+  await assert.rejects(callables.armEmergency(w.deps, owner, request),
+    refused("failed-precondition", "too-old", "This emergency is too old to alert. Start a new one."));
+  assert.equal(await emergency(owner, request.id), undefined);
+  assert.equal(w.scheduled.length, 0);
+  assert.equal((await db.doc(`users/${owner}/private/limits`).get()).exists, false);
+});
+
+test("late arms still count against the rate limit", async () => {
+  const w = world();
+  const owner = uid();
+  for (let i = 0; i < 3; i++) {
+    await callables.armEmergency(w.deps, owner, armRequest(w.clock, { deadline: w.clock.now - MINUTE }));
+  }
+  await assert.rejects(callables.armEmergency(w.deps, owner, armRequest(w.clock, { deadline: w.clock.now - MINUTE })),
+    refused("resource-exhausted", "rate-limited"));
+});
+
+test("every state-machine refusal has a stable reason", async () => {
+  const w = world();
+  const owner = uid();
+  const make = async () => {
+    const request = armRequest(w.clock);
+    await callables.armEmergency(w.deps, owner, request);
+    w.clock.tick(HOUR + 1); // stay under the arm limit
+    return request.id;
+  };
+  const alerting = await make();
+  await callables.alertNow(w.deps, owner, { id: alerting });
+  await assert.rejects(callables.cancelEmergency(w.deps, owner, { id: alerting }),
+    refused("failed-precondition", "already-alerting"));
+
+  const resolved = await make();
+  await callables.alertNow(w.deps, owner, { id: resolved });
+  await callables.resolveEmergency(w.deps, owner, { id: resolved, outcome: "safe" });
+  for (const call of [callables.cancelEmergency, callables.updateEmergencyLocation]) {
+    await assert.rejects(call(w.deps, owner, { id: resolved, location: { latitude: 1, longitude: 1 } }),
+      refused("failed-precondition", "already-ended"));
+  }
+
+  const cancelled = await make();
+  await callables.cancelEmergency(w.deps, owner, { id: cancelled });
+  await assert.rejects(callables.resolveEmergency(w.deps, owner, { id: cancelled, outcome: "safe" }),
+    refused("failed-precondition", "already-ended"));
+
+  const failed = await make();
+  await callables.alertNow(w.deps, owner, { id: failed });
+  w.telephony.script = () => ({ ok: false, kind: "rejected", code: 21211 });
+  for (let i = 0; i < 3; i++) await advance(w.deps, { uid: owner, id: failed });
+  assert.equal((await emergency(owner, failed))?.status, "failed");
+  await assert.rejects(callables.resolveEmergency(w.deps, owner, { id: failed, outcome: "safe" }),
+    refused("failed-precondition", "already-ended", /nobody to tell/, "failed"));
+  await assert.rejects(callables.cancelEmergency(w.deps, owner, { id: failed }), refused("failed-precondition", "already-ended"));
+});
+
+test("the callable guard refuses without auth or App Check and hides unexpected errors", async () => {
+  const ok = async () => "ok";
+  await assert.rejects(callables.guarded({ data: {} }, true, ok), refused("unauthenticated", "unauthenticated"));
+  await assert.rejects(callables.guarded({ auth: { uid: "u" }, data: {} }, true, ok), refused("unauthenticated", "app-check"));
+  assert.equal(await callables.guarded({ auth: { uid: "u" }, data: {} }, false, ok), "ok");
+  assert.equal(await callables.guarded({ auth: { uid: "u" }, app: {}, data: {} }, true, ok), "ok");
+  const leaky = async () => { throw Object.assign(new Error("+14155552671 is not valid"), { code: 21211 }); };
+  await assert.rejects(callables.guarded({ auth: { uid: "u" }, app: {}, data: {} }, true, leaky), (error: HttpsError) => {
+    assert.deepEqual([error.code, error.details], ["internal", { reason: "internal" }]);
+    assert.doesNotMatch(error.message, /\+1415/);
+    return true;
+  });
+  const bare = async () => { throw new HttpsError("internal", "no reason"); };
+  await assert.rejects(callables.guarded({ auth: { uid: "u" }, app: {}, data: {} }, true, bare),
+    refused("internal", "internal"));
 });

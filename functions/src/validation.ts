@@ -1,15 +1,21 @@
-import { HttpsError } from "firebase-functions/v2/https";
+import { FunctionsErrorCode, HttpsError } from "firebase-functions/v2/https";
 // The "max" metadata is the only build that can tell premium-rate and
 // shared-cost numbers from ordinary ones, country by country.
 import { parsePhoneNumberFromString } from "libphonenumber-js/max";
 import type {
-  ArmEmergencyRequest, EmergencyContact, EmergencyLocation, EmergencyMedical, EmergencyPerson,
+  ErrorDetails, ErrorReason, ArmEmergencyRequest, EmergencyContact, EmergencyLocation, EmergencyMedical, EmergencyPerson,
   RegisterDeviceRequest, ResolveEmergencyRequest,
 } from "./contract";
 import { MINUTE } from "./state";
 
+/** Every refusal carries a reason from the contract's closed set. */
+export function refuse(code: FunctionsErrorCode, reason: ErrorReason, message: string,
+  extra: Omit<ErrorDetails, "reason"> = {}): never {
+  throw new HttpsError(code, message, { reason, ...extra } satisfies ErrorDetails);
+}
+
 export function invalid(field: string): never {
-  throw new HttpsError("invalid-argument", `Invalid ${field}.`);
+  refuse("invalid-argument", "invalid", `Invalid ${field}.`);
 }
 
 export function object(value: unknown, field: string): Record<string, unknown> {
@@ -114,8 +120,11 @@ export function armFrom(value: unknown, now: number): ArmEmergencyRequest {
   const input = object(value, "request");
   const { trigger, deadline } = input;
   if (trigger !== "sos" && trigger !== "fall" && trigger !== "heartRate") invalid("trigger");
-  if (typeof deadline !== "number" || !Number.isSafeInteger(deadline) ||
-      deadline < now - MINUTE || deadline > now + 15 * MINUTE) invalid("deadline");
+  // How far in the past is judged when the emergency is created, so a retry
+  // of an existing one is never refused for its age.
+  if (typeof deadline !== "number" || !Number.isSafeInteger(deadline) || deadline > now + 15 * MINUTE) {
+    invalid("deadline");
+  }
   if (!Array.isArray(input.contacts) || input.contacts.length < 1 || input.contacts.length > 5) invalid("contacts");
   const contacts = input.contacts.map(contactFrom);
   if (new Set(contacts.map(({ phone }) => phone)).size !== contacts.length) invalid("contacts: duplicate phone");

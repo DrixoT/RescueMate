@@ -5,6 +5,9 @@ export const MINUTE = 60 * SECOND;
 export const HOUR = 60 * MINUTE;
 export const DAY = 24 * HOUR;
 
+/** The oldest deadline a first arm may carry (a phone offline through its countdown). */
+export const LATE_ARM_LIMIT = 6 * HOUR;
+
 /** How long ended emergencies are kept before Firestore TTL deletes them. */
 export const RETENTION = 30 * DAY;
 
