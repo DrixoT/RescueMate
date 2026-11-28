@@ -1,12 +1,556 @@
+import RescueMateCore
 import SwiftUI
 
-/// Placeholder. The voice assistant through `model.env.assistant`; the Eclipse follows its audio level.
+/// The Assist tab: talk to the assistant through the Eclipse, read the conversation below it, or type.
 struct AssistView: View {
-    @Environment(AppModel.self) private var model
+    @Environment(AppModel.self) private var app
 
     var body: some View {
-        Text("Assist")
+        #if DEBUG
+        if let demo = AssistDemo.launched {
+            AssistScreen(assistant: demo.assistant(), autoStart: demo.autoStarts, scriptedReason: { demo.scriptedReason })
+        } else {
+            AssistScreen(assistant: app.env.assistant, autoStart: AssistDemo.autoStartsWithScreen)
+        }
+        #else
+        AssistScreen(assistant: app.env.assistant)
+        #endif
+    }
+}
+
+struct AssistScreen: View {
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openURL) private var openURL
+
+    @State private var model: AssistModel
+    @State private var draft = ""
+    @FocusState private var isComposing: Bool
+    /// Bottom of the orb's caption, in this view's coordinates; the transcript starts below it.
+    @State private var orbClearance: CGFloat = 0
+    @State private var topBarHeight: CGFloat = 0
+    @State private var scroll = ScrollPosition(edge: .bottom)
+    @State private var isPinnedToLatest = true
+    @State private var hasUnseenLines = false
+    private let autoStart: Bool
+    private let emergencyNumber = EmergencyNumber.local
+
+    init(
+        assistant: any VoiceAssistant,
+        autoStart: Bool = false,
+        scriptedReason: @escaping () -> String? = { OnDeviceVoiceAssistant.scriptedReason }
+    ) {
+        _model = State(initialValue: AssistModel(assistant: assistant, scriptedReason: scriptedReason))
+        self.autoStart = autoStart
+    }
+
+    private var fluid: Animation { Motion.resolved(Motion.fluid, reduceMotion: reduceMotion) }
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            EclipseScrim(placement: .full)
+                .ignoresSafeArea()
+                .opacity(isComposing ? 1 : 0)
+            orbLayer
+                .opacity(isComposing ? 0 : 1)
+                .allowsHitTesting(!isComposing)
+            VStack(spacing: 0) {
+                topBar
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { topBarHeight = $0 }
+                Color.clear
+                    .frame(height: isComposing ? 0 : max(0, orbClearance - topBarHeight))
+                    .accessibilityHidden(true)
+                transcript
+                if let problem = model.problem {
+                    problemView(problem)
+                        .padding(.horizontal, Spacing.gutter)
+                        .padding(.bottom, Spacing.m)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+                composer
+                    .padding(.horizontal, Spacing.gutter)
+                    .padding(.bottom, Spacing.m)
+            }
+        }
+        .animation(fluid, value: isComposing)
+        .animation(fluid, value: model.problem)
+        .toolbar(.hidden, for: .navigationBar)
+        .background { VoiceEclipse(model: model) }
+        .task { await model.run() }
+        .task {
+            if autoStart { await model.start() }
+        }
+        .onDisappear { Task { await model.stop() } }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { Task { await model.stop() } }
+        }
+    }
+
+    // MARK: Top bar
+
+    private var topBar: some View {
+        HStack(spacing: Spacing.m) {
+            TelemetryLabel("Assistant", prefixed: true, color: Color.rm.textSecondary)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: Spacing.s)
+            switch model.mode {
+            case .online: StatusPill.online
+            // `ice` is the assistant's voice only, so the on-device pill reads as ready, not as speech.
+            case .onDevice: StatusPill("On device", tone: .signal, systemImage: "iphone", isLive: true)
+            case nil: EmptyView()
+            }
+        }
+        .padding(.horizontal, Spacing.gutter)
+        .padding(.top, Spacing.s)
+        .padding(.bottom, Spacing.m)
+        .animation(fluid, value: model.mode)
+    }
+
+    // MARK: Orb
+
+    /// The orb is the Eclipse itself; this layer puts the tap target and its caption exactly over it.
+    private var orbLayer: some View {
+        GeometryReader { proxy in
+            let orb = OrbFrame(proxy)
+            ZStack {
+                OrbControl(model: model, isThinking: isThinking) {
+                    Haptics.shared.selection()
+                    Task { await model.toggle() }
+                }
+                .frame(width: orb.diameter, height: orb.diameter)
+                .position(orb.center)
+
+                orbCaption
+                    .fixedSize()
+                    .position(x: orb.center.x, y: orb.captionY)
+            }
+        }
+        .onGeometryChange(for: CGFloat.self) { OrbFrame($0).captionY + Spacing.xxl } action: { orbClearance = $0 }
+        .ignoresSafeArea(.keyboard)
+    }
+
+    private var isThinking: Bool { model.state == .connecting && (!model.lines.isEmpty || !model.isSessionOn) }
+
+    private var stateWord: String {
+        switch model.state {
+        case .idle: "Tap to talk"
+        case .connecting: isThinking ? "Thinking" : "Starting"
+        case .listening: "Listening"
+        case .speaking: "Speaking"
+        }
+    }
+
+    private var orbCaption: some View {
+        HStack(spacing: Spacing.s) {
+            TelemetryLabel(stateWord, large: true, color: model.state == .speaking ? Color.rm.ice : Color.rm.textSecondary)
+                .id(stateWord)
+                .transition(.opacity.combined(with: .scale(scale: 0.96)))
+            if let start = model.sessionStart {
+                Text(verbatim: "·")
+                    .textStyle(.telemetryLarge)
+                    .foregroundStyle(Color.rm.textTertiary)
+                    .accessibilityHidden(true)
+                SessionClock(start: start)
+                    .transition(.opacity)
+            }
+        }
+        .padding(.horizontal, Spacing.m)
+        .eclipseScrim(.radial)
+        .animation(fluid, value: stateWord)
+        .animation(fluid, value: model.sessionStart)
+    }
+
+    // MARK: Transcript
+
+    private var transcript: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Spacing.xxl) {
+                if let reason = model.scriptedReason {
+                    scriptedNote(reason)
+                }
+                if model.lines.isEmpty {
+                    introCard
+                        .staggerReveal(index: 0)
+                }
+                ForEach(model.lines) { line in
+                    TranscriptRow(line: line, isPartial: isPartial(line))
+                        .transition(.asymmetric(
+                            insertion: .offset(y: Motion.staggerRise).combined(with: .opacity),
+                            removal: .opacity
+                        ))
+                }
+            }
+            .padding(.horizontal, Spacing.gutter)
+            .padding(.top, Spacing.xl)
+            .padding(.bottom, Spacing.l)
+            .animation(fluid, value: model.lines.count)
+        }
+        .scrollIndicators(.hidden)
+        .scrollDismissesKeyboard(.interactively)
+        .scrollPosition($scroll)
+        .defaultScrollAnchor(.bottom)
+        .onScrollGeometryChange(for: Bool.self) { geometry in
+            geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - Spacing.section
+        } action: { _, isAtBottom in
+            isPinnedToLatest = isAtBottom
+            if isAtBottom { hasUnseenLines = false }
+        }
+        .onChange(of: model.lines) {
+            if isPinnedToLatest {
+                withAnimation(fluid) { scroll.scrollTo(edge: .bottom) }
+            } else {
+                hasUnseenLines = true
+            }
+        }
+        .mask {
+            // Lines dissolve as they scroll up towards the orb instead of ending at a hard edge.
+            LinearGradient(
+                stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.14)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
+        .overlay(alignment: .bottom) {
+            if hasUnseenLines {
+                Button {
+                    withAnimation(fluid) { scroll.scrollTo(edge: .bottom) }
+                } label: {
+                    Label("Latest", systemImage: "arrow.down")
+                        .textStyle(.telemetry)
+                        .foregroundStyle(Color.rm.textPrimary)
+                        .padding(.horizontal, Spacing.l)
+                        .frame(minHeight: Metrics.minHitTarget)
+                        .liquidGlassChrome(cornerRadius: Radius.chip, interactive: true)
+                }
+                .buttonStyle(.plain)
+                .padding(.bottom, Spacing.s)
+                .transition(.scale(scale: 0.9).combined(with: .opacity))
+                .accessibilityLabel("Show the latest message")
+            }
+        }
+        .animation(fluid, value: hasUnseenLines)
+    }
+
+    /// The person's words while they are still being recognised.
+    private func isPartial(_ line: TranscriptLine) -> Bool {
+        line.speaker == .person && line.id == model.lines.last?.id && model.state == .listening
+    }
+
+    private var introCard: some View {
+        GlassCard(padding: Spacing.xl) {
+            VStack(alignment: .leading, spacing: Spacing.l) {
+                VStack(alignment: .leading, spacing: Spacing.s) {
+                    Text("Talk it through")
+                        .textStyle(.sectionTitle)
+                        .foregroundStyle(Color.rm.textPrimary)
+                        .accessibilityAddTraits(.isHeader)
+                    Text("Tap the orb and say what's happening. The assistant helps you stay calm and think through first steps, one question at a time.")
+                        .textStyle(.callout)
+                        .foregroundStyle(Color.rm.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                fact("cross.case", "It's not a substitute for emergency services. If someone may be in danger, call \(emergencyNumber) first.")
+                if model.mode == .onDevice {
+                    fact("lock.fill", "Your words stay on this iPhone.")
+                }
+                QuietButton("Call \(emergencyNumber)", systemImage: "phone.fill") {
+                    if let url = URL(string: "tel:\(emergencyNumber)") { openURL(url) }
+                }
+                .accessibilityHint("Calls emergency services")
+            }
+        }
+    }
+
+    private func fact(_ symbol: String, _ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: Spacing.m) {
+            Image(systemName: symbol)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Color.rm.textTertiary)
+                .frame(width: Metrics.iconMedium)
+                .accessibilityHidden(true)
+            Text(text)
+                .textStyle(.footnote)
+                .foregroundStyle(Color.rm.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func scriptedNote(_ reason: String) -> some View {
+        GlassCard {
+            HStack(alignment: .top, spacing: Spacing.m) {
+                Image(systemName: "text.bubble")
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(Color.rm.textSecondary)
+                    .frame(width: Metrics.iconLarge)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: Spacing.xs) {
+                    Text("Simple guidance")
+                        .textStyle(.headline)
+                        .foregroundStyle(Color.rm.textPrimary)
+                    Text(reason)
+                        .textStyle(.footnote)
+                        .foregroundStyle(Color.rm.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    // MARK: Problems
+
+    @ViewBuilder
+    private func problemView(_ problem: AssistProblem) -> some View {
+        if let fix = problem.fix {
+            ReadinessRow(
+                title: problem.title,
+                detail: problem.detail,
+                actionLabel: fix == .openSettings ? "Settings" : "Try again",
+                systemImage: problem.symbol
+            ) {
+                switch fix {
+                case .openSettings:
+                    if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                case .retry:
+                    Task { await model.start() }
+                }
+            }
+        } else {
+            GlassCard(borderColor: Color.rm.amber.opacity(Metrics.wordmarkInnerGlowOpacity)) {
+                HStack(alignment: .top, spacing: Spacing.m) {
+                    Image(systemName: problem.symbol)
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(Color.rm.amber)
+                        .frame(width: Metrics.iconLarge)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: Spacing.xs) {
+                        Text(problem.title)
+                            .textStyle(.headline)
+                            .foregroundStyle(Color.rm.textPrimary)
+                        Text(problem.detail)
+                            .textStyle(.footnote)
+                            .foregroundStyle(Color.rm.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    // MARK: Composer
+
+    private var canSend: Bool { !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    private var composer: some View {
+        HStack(spacing: Spacing.s) {
+            Image(systemName: "keyboard")
+                .font(.body)
+                .foregroundStyle(isComposing ? Color.rm.textSecondary : Color.rm.textTertiary)
+                .accessibilityHidden(true)
+            TextField("Message", text: $draft, prompt: Text("Type instead").foregroundStyle(Color.rm.textTertiary))
+                .textStyle(.body)
+                .foregroundStyle(Color.rm.textPrimary)
+                .tint(Color.rm.pink)
+                .focused($isComposing)
+                .submitLabel(.send)
+                .onSubmit(send)
+                .accessibilityLabel("Message the assistant")
+            Button(action: send) {
+                Image(systemName: "arrow.up")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(canSend ? Color.rm.textPrimary : Color.rm.textTertiary)
+                    .frame(width: Metrics.minHitTarget, height: Metrics.minHitTarget)
+                    .background {
+                        Circle().fill(canSend ? Color.rm.pink : Color.clear)
+                    }
+                    .overlay {
+                        Circle().strokeBorder(canSend ? Color.clear : Color.rm.lineStrong, lineWidth: Stroke.hairline)
+                    }
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!canSend)
+            .accessibilityLabel("Send")
+            .animation(Motion.resolved(Motion.press, reduceMotion: reduceMotion), value: canSend)
+        }
+        .padding(.leading, Spacing.l)
+        .padding(.trailing, (Metrics.fieldHeight - Metrics.minHitTarget) / 2)
+        .frame(minHeight: Metrics.fieldHeight)
+        .smokedGlass(
+            cornerRadius: Radius.chip,
+            borderColor: isComposing ? Color.rm.lineStrong : Color.rm.line,
+            elevated: isComposing
+        )
+    }
+
+    private func send() {
+        guard canSend else { return }
+        let text = draft
+        draft = ""
+        Task { await model.send(text) }
+    }
+}
+
+/// Where the Eclipse draws the voice orb, in the coordinates of a view that fills the safe area: centred at
+/// 38% of the screen's height, 44% of its width across (`EclipseState.voice`).
+nonisolated private struct OrbFrame {
+    let center: CGPoint
+    let diameter: CGFloat
+
+    init(_ proxy: GeometryProxy) {
+        let insets = proxy.safeAreaInsets
+        let screenHeight = proxy.size.height + insets.top + insets.bottom
+        diameter = proxy.size.width * 0.44
+        center = CGPoint(x: proxy.size.width / 2, y: screenHeight * 0.38 - insets.top)
+    }
+
+    var captionY: CGFloat { center.y + diameter / 2 + Spacing.xxl }
+}
+
+/// Feeds the audio level to the Eclipse. Its own view, so 50 level updates a second redraw nothing else.
+private struct VoiceEclipse: View {
+    let model: AssistModel
+
+    var body: some View {
+        Color.clear.eclipse(.voice(level: model.level))
+    }
+}
+
+/// The tap target over the orb: a microphone at rest, a spinner while starting or thinking, and level bars that
+/// move with the voice while listening (white) or speaking (`ice`).
+private struct OrbControl: View {
+    let model: AssistModel
+    let isThinking: Bool
+    let action: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private enum Glyph { case microphone, working, bars }
+
+    private var glyph: Glyph {
+        switch model.state {
+        case .idle: .microphone
+        case .connecting: .working
+        case .listening, .speaking: .bars
+        }
+    }
+
+    var body: some View {
+        Button(action: action) {
+            ZStack {
+                switch glyph {
+                case .microphone:
+                    Image(systemName: "mic.fill")
+                        .font(.title.weight(.semibold))
+                        .foregroundStyle(Color.rm.textPrimary)
+                        .transition(.scale(scale: 0.6).combined(with: .opacity))
+                case .working:
+                    ProgressView()
+                        .controlSize(.large)
+                        .tint(Color.rm.textPrimary)
+                        .transition(.scale(scale: 0.6).combined(with: .opacity))
+                case .bars:
+                    LevelBars(level: model.level, color: model.state == .speaking ? Color.rm.ice : Color.rm.textPrimary)
+                        .transition(.scale(scale: 0.6).combined(with: .opacity))
+                }
+            }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .eclipse(.voice(level: 0))
+            .contentShape(Circle())
+        }
+        .buttonStyle(OrbPressStyle())
+        .animation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion), value: glyph)
+        .accessibilityLabel("Assistant")
+        .accessibilityValue(accessibilityValue)
+        .accessibilityHint(model.isSessionOn ? "Double-tap to end the conversation" : "Double-tap to start talking")
+    }
+
+    private var accessibilityValue: String {
+        switch model.state {
+        case .idle: "Not listening"
+        case .connecting: isThinking ? "Thinking" : "Starting"
+        case .listening: "Listening"
+        case .speaking: "Speaking"
+        }
+    }
+}
+
+private struct OrbPressStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? Motion.pressScale : 1)
+            .opacity(configuration.isPressed ? Metrics.pressedOpacity : 1)
+            .animation(Motion.resolved(Motion.press, reduceMotion: reduceMotion), value: configuration.isPressed)
+    }
+}
+
+/// Five bars whose heights follow the live level; at silence they rest as dots.
+private struct LevelBars: View {
+    let level: Double
+    let color: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private static let weights: [Double] = [0.42, 0.78, 1, 0.78, 0.42]
+
+    var body: some View {
+        HStack(spacing: Spacing.xs) {
+            ForEach(Self.weights.indices, id: \.self) { index in
+                Capsule()
+                    .fill(color)
+                    .frame(width: Spacing.xs, height: height(Self.weights[index]))
+            }
+        }
+        .frame(height: Metrics.minHitTarget)
+        .animation(reduceMotion ? nil : Motion.press, value: level)
+        .accessibilityHidden(true)
+    }
+
+    private func height(_ weight: Double) -> CGFloat {
+        Spacing.xs + (Metrics.minHitTarget - Spacing.xs) * min(max(level, 0), 1) * weight
+    }
+}
+
+/// Minutes and seconds since the conversation began, ticking with a numeric transition.
+private struct SessionClock: View {
+    let start: Date
+
+    var body: some View {
+        TimelineView(.periodic(from: start, by: 1)) { context in
+            let seconds = max(0, Int(context.date.timeIntervalSince(start)))
+            Text(verbatim: String(format: "%02d:%02d", seconds / 60, seconds % 60))
+                .textStyle(.telemetryLarge)
+                .monospacedDigit()
+                .foregroundStyle(Color.rm.textTertiary)
+                .contentTransition(.numericText(countsDown: false))
+                .animation(Motion.fluid, value: seconds)
+                .accessibilityLabel("Conversation time \(seconds / 60) minutes \(seconds % 60) seconds")
+        }
+    }
+}
+
+private struct TranscriptRow: View {
+    let line: TranscriptLine
+    let isPartial: Bool
+
+    private var isAssistant: Bool { line.speaker == .assistant }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Spacing.s) {
+            TelemetryLabel(
+                isAssistant ? "Assistant" : "You",
+                color: isAssistant ? Color.rm.ice : Color.rm.textTertiary,
+                systemImage: isAssistant ? "waveform" : nil
+            )
+            Text(line.text)
+                .textStyle(isAssistant ? .body : .callout)
+                .foregroundStyle(isAssistant ? Color.rm.textPrimary : (isPartial ? Color.rm.textTertiary : Color.rm.textSecondary))
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(isAssistant ? "Assistant" : "You"): \(line.text)")
+        .accessibilityValue(isPartial ? "Still listening" : "")
     }
 }
