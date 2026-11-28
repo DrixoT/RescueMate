@@ -1,0 +1,268 @@
+import Foundation
+
+// The wire to the alert backend, as `functions/src/contract.ts` defines it: the requests the app sends, how
+// it reads a refusal, and how it reads the documents the server writes. Pure, so every rule is tested here.
+
+// MARK: - Refusals
+
+extension Refusal {
+    /// The contract's permanent reasons: the same request will never succeed. Any other reason ("unavailable",
+    /// "internal", one this build does not know) or none at all is transient: retry with the same id.
+    public static let permanentReasons: Set<String> = [
+        "unauthenticated", "app-check", "invalid", "not-found", "already-alerting", "already-ended",
+        "not-alerted", "too-old", "rate-limited",
+    ]
+
+    /// The refusal for a callable error's `details.reason`, or `nil` when the failure is transient.
+    /// `message` is the server's, which the contract makes safe to show.
+    public init?(reason: String?, message: String?) {
+        guard let reason, Self.permanentReasons.contains(reason) else { return nil }
+        let text = message?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.init(code: reason, message: text.isEmpty ? Self.fallbackMessage : text)
+    }
+
+    static let fallbackMessage = "RescueMate couldn't send this alert. Call your circle or emergency services directly."
+}
+
+// MARK: - Arm
+
+/// `ArmEmergencyRequest`. Built from what the machine persisted plus the circle and the medical details,
+/// shaped to the contract's limits so a long name or a sixth contact never turns an alarm into a refusal.
+public struct ArmPayload: Encodable, Equatable, Sendable {
+    public struct Location: Encodable, Equatable, Sendable {
+        public var latitude: Double
+        public var longitude: Double
+        public var accuracy: Double?
+    }
+
+    public struct Contact: Encodable, Equatable, Sendable {
+        public var name: String
+        public var phone: String
+        public var relationship: String
+    }
+
+    public struct Medical: Encodable, Equatable, Sendable {
+        public var bloodType: String?
+        public var conditions: [String]?
+        public var medications: [String]?
+        public var allergies: [String]?
+    }
+
+    public struct Person: Encodable, Equatable, Sendable {
+        public var name: String
+        public var medical: Medical?
+    }
+
+    public static let maxContacts = 5
+
+    public var id: String
+    public var trigger: String
+    /// Unix ms. A `Double` because the callable serializer wraps 64-bit integers in an object.
+    public var deadline: Double
+    public var location: Location?
+    public var contacts: [Contact]
+    public var person: Person
+    public var locale: String
+
+    /// `nil` for a trigger the backend does not take (an incoming alert is never armed).
+    /// `medical` is `nil` when the person does not share their medical details.
+    public init?(_ request: ArmRequest, senderName: String, circle: [EmergencyContact], medical: MedicalProfile?,
+                 locale: String) {
+        guard let trigger = Self.trigger(request.kind) else { return nil }
+        id = request.eventID.lowercased()
+        self.trigger = trigger
+        deadline = (request.deadline.timeIntervalSince1970 * 1000).rounded()
+        location = request.location.map { Location(latitude: $0.latitude, longitude: $0.longitude,
+                                                   accuracy: $0.accuracy >= 0 ? $0.accuracy : nil) }
+        var phones = Set<String>()
+        contacts = circle.compactMap { contact -> Contact? in
+            let phone = contact.phone.trimmingCharacters(in: .whitespaces)
+            guard !phone.isEmpty, phones.insert(phone).inserted else { return nil }
+            return Contact(name: Self.text(contact.name, 100) ?? "Contact", phone: phone,
+                           relationship: Self.text(contact.relationship, 80) ?? "Contact")
+        }
+        contacts = Array(contacts.prefix(Self.maxContacts))
+        person = Person(name: Self.text(senderName, 100) ?? "A RescueMate user", medical: medical.flatMap(Self.medical))
+        self.locale = locale
+    }
+
+    static func trigger(_ kind: TriggerKind) -> String? {
+        switch kind {
+        case .manualSOS: "sos"
+        case .fallDetected: "fall"
+        case .abnormalHeartRate: "heartRate"
+        case .incoming: nil
+        }
+    }
+
+    /// Up to four entries of at most 45 characters per list; `nil` when there is nothing to say.
+    static func medical(_ profile: MedicalProfile) -> Medical? {
+        func list(_ values: [String]) -> [String]? {
+            let entries = values.compactMap { text($0, 45) }.prefix(4)
+            return entries.isEmpty ? nil : Array(entries)
+        }
+        let medical = Medical(bloodType: profile.bloodType?.rawValue, conditions: list(profile.conditions),
+                              medications: list(profile.medications.map(\.name)), allergies: list(profile.allergies))
+        return medical == Medical() ? nil : medical
+    }
+
+    /// Trimmed, without control characters, at most `limit` characters; `nil` when empty.
+    static func text(_ value: String, _ limit: Int) -> String? {
+        let cleaned = String(value.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) })
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty ? nil : String(cleaned.prefix(limit))
+    }
+}
+
+// MARK: - Progress
+
+/// One `users/{uid}/emergencies/{id}/attempts/{attemptId}` document, as read.
+public struct RemoteAttempt: Equatable, Sendable {
+    public var contactIndex: Int
+    public var channel: String
+    public var purpose: String
+    public var status: String
+    public var updatedAt: Date?
+    public var failureReason: String?
+
+    public init(contactIndex: Int, channel: String, purpose: String, status: String, updatedAt: Date?,
+                failureReason: String?) {
+        self.contactIndex = contactIndex
+        self.channel = channel
+        self.purpose = purpose
+        self.status = status
+        self.updatedAt = updatedAt
+        self.failureReason = failureReason
+    }
+
+    /// Reads a document's fields; `nil` when a required one is missing or mistyped.
+    public init?(_ fields: [String: Any]) {
+        guard let index = fields["contactIndex"] as? Int, index >= 0,
+              let channel = fields["channel"] as? String, let purpose = fields["purpose"] as? String,
+              let status = fields["status"] as? String else { return nil }
+        self.init(contactIndex: index, channel: channel, purpose: purpose, status: status,
+                  updatedAt: fields["updatedAt"] as? Date, failureReason: fields["failureReason"] as? String)
+    }
+}
+
+public enum EmergencyProgress {
+    /// Each armed contact's state, in call order, or `nil` while there is nothing to report yet (the
+    /// emergency is still armed with no attempt, or it was cancelled).
+    ///
+    /// - `status`: the emergency document's status.
+    /// - `armedPhones`: the phones from the arm-time snapshot (`private/dispatch`), whose order the attempts'
+    ///   `contactIndex` refers to. Each is matched to the circle by phone to name the right contact.
+    public static func attempts(status: String, armedPhones: [String], circle: [EmergencyContact],
+                                attempts: [RemoteAttempt], failureReason: String?, at now: Date) -> [ContactAttempt]? {
+        let alerts = attempts.filter { $0.purpose == "alert" && armedPhones.indices.contains($0.contactIndex) }
+        switch status {
+        case "alerting", "resolved", "failed": break
+        case "armed" where !alerts.isEmpty: break
+        default: return nil
+        }
+        return armedPhones.enumerated().map { index, phone in
+            let mine = alerts.filter { $0.contactIndex == index }
+            let best = mine.max { rank($0) < rank($1) }
+            var state = best.map(contactStatus) ?? .queued
+            if status == "failed", state == .queued || isFailure(state) {
+                state = .failed(reason: best?.failureReason ?? failureReason ?? "Couldn't be reached.")
+            }
+            let id = circle.first { $0.phone == phone }?.id ?? "armed-\(index)"
+            let updated = mine.compactMap(\.updatedAt).max() ?? now
+            return ContactAttempt(contactID: id, status: state, updatedAt: updated)
+        }
+    }
+
+    /// Reached beats calling beats texted beats queued beats a failure: a call nobody answered does not
+    /// hide that the text went through.
+    private static func rank(_ attempt: RemoteAttempt) -> Int {
+        switch attempt.status {
+        case "reached": 6
+        case "calling": 5
+        case "texted", "delivered": 4
+        case "queued": 3
+        case "noAnswer": 2
+        default: 1
+        }
+    }
+
+    private static func contactStatus(_ attempt: RemoteAttempt) -> ContactAttempt.Status {
+        switch attempt.status {
+        case "reached": .reached
+        case "calling": .calling
+        case "texted", "delivered": .texted
+        case "queued": .queued
+        case "noAnswer": .failed(reason: "Didn't answer.")
+        default: .failed(reason: attempt.failureReason ?? "Couldn't be reached.")
+        }
+    }
+
+    private static func isFailure(_ status: ContactAttempt.Status) -> Bool {
+        if case .failed = status { true } else { false }
+    }
+}
+
+// MARK: - Incoming
+
+/// Someone else's emergency, read by path from `users/{ownerUID}/emergencies/{id}` after a push. Every field
+/// is checked; the push itself is trusted for nothing but the two ids.
+public struct IncomingEmergency: Equatable, Sendable {
+    public var ownerUID: String
+    public var id: String
+    public var senderName: String
+    public var kind: TriggerKind
+    /// "alerting", "resolved" or "failed": the only states a linked contact may read.
+    public var status: String
+    public var location: Coordinate?
+    public var alertingAt: Date?
+
+    /// The people who still need to act: alerting, or failed (nobody was reached). Resolved means safe.
+    public var needsHelp: Bool { status != "resolved" }
+
+    /// `fields` has Firestore timestamps already turned into `Date`s.
+    public init?(ownerUID: String, id: String, fields: [String: Any], viewerUID: String) {
+        guard Self.isUID(ownerUID), ownerUID != viewerUID, Self.isEmergencyID(id),
+              fields["id"] as? String == id, fields["ownerUid"] as? String == ownerUID,
+              let linked = fields["linkedUids"] as? [String], linked.contains(viewerUID),
+              let status = fields["status"] as? String, ["alerting", "resolved", "failed"].contains(status),
+              let person = fields["person"] as? [String: Any],
+              let name = (person["name"] as? String).flatMap({ ArmPayload.text($0, 100) }),
+              let kind = (fields["trigger"] as? String).flatMap(Self.kind) else { return nil }
+        self.ownerUID = ownerUID
+        self.id = id
+        senderName = name
+        self.kind = kind
+        self.status = status
+        location = (fields["location"] as? [String: Any]).flatMap {
+            Self.coordinate($0, at: fields["updatedAt"] as? Date ?? fields["alertingAt"] as? Date)
+        }
+        alertingAt = fields["alertingAt"] as? Date
+    }
+
+    public static func isEmergencyID(_ value: String) -> Bool {
+        value.wholeMatch(of: /[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/) != nil
+    }
+
+    /// A Firebase uid as the backend accepts one: 1–128 characters, no slash or control character.
+    public static func isUID(_ value: String) -> Bool {
+        (1...128).contains(value.count) && value != "." && value != ".."
+            && !value.unicodeScalars.contains { $0 == "/" || CharacterSet.controlCharacters.contains($0) }
+    }
+
+    static func kind(_ trigger: String) -> TriggerKind? {
+        switch trigger {
+        case "sos": .manualSOS
+        case "fall": .fallDetected
+        case "heartRate": .abnormalHeartRate
+        default: nil
+        }
+    }
+
+    static func coordinate(_ fields: [String: Any], at date: Date?) -> Coordinate? {
+        guard let latitude = fields["latitude"] as? Double, let longitude = fields["longitude"] as? Double,
+              latitude.isFinite, longitude.isFinite, abs(latitude) <= 90, abs(longitude) <= 180,
+              latitude != 0 || longitude != 0, let date else { return nil }
+        let accuracy = (fields["accuracy"] as? Double).flatMap { $0.isFinite && $0 >= 0 ? $0 : nil } ?? -1
+        return Coordinate(latitude: latitude, longitude: longitude, accuracy: accuracy, timestamp: date)
+    }
+}

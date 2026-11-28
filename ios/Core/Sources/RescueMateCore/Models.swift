@@ -23,6 +23,14 @@ public struct Coordinate: Codable, Sendable, Equatable {
         self.accuracy = accuracy
         self.timestamp = timestamp
     }
+
+    /// The bound the live location service applies: an older fix is not sent with an alert.
+    public static let maximumAge: TimeInterval = 30
+
+    /// Recent enough to tell someone where the person is now.
+    public func isFresh(at now: Date) -> Bool {
+        (0...Self.maximumAge).contains(now.timeIntervalSince(timestamp))
+    }
 }
 
 public enum TriggerKind: String, Codable, Sendable, CaseIterable {
@@ -398,16 +406,24 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var isProtectionOn: Bool
     public var isFallDetectionOn: Bool
     /// Seconds the user has to say they are OK. Android `PHASE_1_DURATION_MS` = 60 000 (`EmergencyConstants.kt:9`).
-    /// At most 900: the backend refuses a deadline more than 15 minutes ahead.
-    public var countdownSeconds: Int
+    /// Kept within `countdownRange`: the backend refuses a deadline more than 15 minutes ahead.
+    public var countdownSeconds: Int {
+        didSet { countdownSeconds = Self.clamped(countdownSeconds) }
+    }
     public var sharesMedicalDetails: Bool
 
     public init(isProtectionOn: Bool = true, isFallDetectionOn: Bool = true, countdownSeconds: Int = 60,
                 sharesMedicalDetails: Bool = true) {
         self.isProtectionOn = isProtectionOn
         self.isFallDetectionOn = isFallDetectionOn
-        self.countdownSeconds = countdownSeconds
+        self.countdownSeconds = Self.clamped(countdownSeconds)
         self.sharesMedicalDetails = sharesMedicalDetails
+    }
+
+    public static let countdownRange = 30...900
+
+    static func clamped(_ seconds: Int) -> Int {
+        min(max(seconds, countdownRange.lowerBound), countdownRange.upperBound)
     }
 
     public init(from decoder: any Decoder) throws {
@@ -415,7 +431,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         let defaults = AppSettings()
         isProtectionOn = c.lenient(.isProtectionOn, defaults.isProtectionOn)
         isFallDetectionOn = c.lenient(.isFallDetectionOn, defaults.isFallDetectionOn)
-        countdownSeconds = c.lenient(.countdownSeconds, defaults.countdownSeconds)
+        countdownSeconds = Self.clamped(c.lenient(.countdownSeconds, defaults.countdownSeconds))
         sharesMedicalDetails = c.lenient(.sharesMedicalDetails, defaults.sharesMedicalDetails)
     }
 }
@@ -489,11 +505,16 @@ public struct AppSnapshot: Codable, Sendable, Equatable {
     public var emergency: EmergencyState
     /// Cancels and all-clears not yet acknowledged by the backend.
     public var outbox: [PendingResolution]
+    /// The account whose profile, medical details and circle this phone holds and has synced at least once.
+    public var syncedAccount: String?
+    /// The profile, medical details or circle changed here since the server last acknowledged them.
+    public var hasUnsyncedChanges: Bool
 
     public init(hasSeenOnboarding: Bool = false, isSetupComplete: Bool = false, user: UserProfile? = nil,
                 medical: MedicalProfile = MedicalProfile(), contacts: [EmergencyContact] = [],
                 settings: AppSettings = AppSettings(), history: [EmergencyRecord] = [],
-                emergency: EmergencyState = .idle, outbox: [PendingResolution] = []) {
+                emergency: EmergencyState = .idle, outbox: [PendingResolution] = [], syncedAccount: String? = nil,
+                hasUnsyncedChanges: Bool = false) {
         self.hasSeenOnboarding = hasSeenOnboarding
         self.isSetupComplete = isSetupComplete
         self.user = user
@@ -503,6 +524,8 @@ public struct AppSnapshot: Codable, Sendable, Equatable {
         self.history = history
         self.emergency = emergency
         self.outbox = outbox
+        self.syncedAccount = syncedAccount
+        self.hasUnsyncedChanges = hasUnsyncedChanges
     }
 
     /// What `EmergencyMachine` works on.
@@ -527,6 +550,8 @@ public struct AppSnapshot: Codable, Sendable, Equatable {
         history = try c.decodeIfPresent([EmergencyRecord].self, forKey: .history) ?? []
         emergency = try c.decodeIfPresent(EmergencyState.self, forKey: .emergency) ?? .idle
         outbox = try c.decodeIfPresent([PendingResolution].self, forKey: .outbox) ?? []
+        syncedAccount = try c.decodeIfPresent(String.self, forKey: .syncedAccount)
+        hasUnsyncedChanges = try c.decodeIfPresent(Bool.self, forKey: .hasUnsyncedChanges) ?? false
     }
 }
 
