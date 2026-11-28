@@ -1,8 +1,8 @@
 import RescueMateCore
 import SwiftUI
 
-/// Four-step guided setup over the ambient Eclipse, ending on a brief "You're protected" moment
-/// as the Eclipse morphs into `guard` and hands off to the main tabs (DESIGN.md §7.3).
+/// Four-step guided setup over the ambient Eclipse, ending on a "You're protected" moment as the
+/// Eclipse morphs into `guard`; "Start using RescueMate" hands off to the main tabs (DESIGN.md §7.3).
 struct SetupView: View {
     enum Step: Int, CaseIterable, Equatable {
         case you = 0
@@ -58,13 +58,9 @@ struct SetupView: View {
 
     // Completion moment
     @State private var hasRevealedComplete = false
-    private let holdCompletionForCapture: Bool
 
     init(initialStep: Step? = nil) {
-        let launchStep = Self.launchStep()
-        let resolved = initialStep ?? launchStep ?? .you
-        _step = State(initialValue: resolved)
-        self.holdCompletionForCapture = (resolved == .complete)
+        _step = State(initialValue: initialStep ?? Self.launchStep() ?? .you)
     }
 
     private var eclipseState: EclipseState {
@@ -236,116 +232,129 @@ struct SetupView: View {
         }
     }
 
-    // MARK: - Floating Liquid Glass Bottom Bar
+    // MARK: - Pinned Bottom Action
 
+    /// The action sits on a fade to black, not in a glass tray (DESIGN.md §6): content scrolling beneath
+    /// it fades out instead of showing through, and the `safeAreaInset` lets the last row scroll clear.
     private var bottomBar: some View {
-        GlassEffectContainer(spacing: Spacing.m) {
-            VStack(spacing: Spacing.s) {
-                switch step {
-                case .you:
-                    PrimaryButton("Continue") {
-                        advanceFromYou()
-                    }
-
-                case .medical:
-                    PrimaryButton("Continue") {
-                        persistMedical()
-                        goForward(to: .circle)
-                    }
-
-                case .circle:
-                    if model.data.contacts.isEmpty {
-                        PrimaryButton("Add a contact", systemImage: "person.badge.plus") {
-                            requestAddContactSheet = true
-                        }
-                        QuietButton("Skip for now") {
-                            goForward(to: .permissions)
-                        }
-                    } else {
-                        PrimaryButton("Continue") {
-                            goForward(to: .permissions)
-                        }
-                    }
-
-                case .permissions:
-                    PrimaryButton("Finish setup") {
-                        enterProtectedMoment()
-                    }
-
-                case .complete:
-                    EmptyView()
+        VStack(spacing: Spacing.s) {
+            switch step {
+            case .you:
+                PrimaryButton("Continue") {
+                    advanceFromYou()
                 }
+
+            case .medical:
+                PrimaryButton("Continue") {
+                    persistMedical()
+                    goForward(to: .circle)
+                }
+
+            case .circle:
+                if model.data.contacts.isEmpty {
+                    PrimaryButton("Add a contact", systemImage: "person.badge.plus") {
+                        requestAddContactSheet = true
+                    }
+                    QuietButton("Skip for now") {
+                        goForward(to: .permissions)
+                    }
+                } else {
+                    PrimaryButton("Continue") {
+                        goForward(to: .permissions)
+                    }
+                }
+
+            case .permissions:
+                PrimaryButton("Finish setup") {
+                    enterProtectedMoment()
+                }
+
+            case .complete:
+                EmptyView()
             }
-            .padding(Spacing.l)
-            .frame(maxWidth: .infinity)
-            .liquidGlassChrome(cornerRadius: Radius.card)
         }
         .padding(.horizontal, Spacing.gutter)
-        .padding(.top, Spacing.s)
+        .padding(.top, Spacing.xl)
         .padding(.bottom, Spacing.s)
+        .frame(maxWidth: .infinity)
         .background(alignment: .bottom) {
-            EclipseScrim(placement: .bottom)
+            BottomFade()
                 .ignoresSafeArea(edges: .bottom)
         }
     }
 
     // MARK: - "You're protected" Moment
 
+    /// Laid out from the guard orb in full-screen coordinates: the pill sits inside the dark disc, the
+    /// words start clearly below the orb's lower rim, and the action is pinned at the bottom.
     private var protectedMomentView: some View {
         let hasContacts = !model.data.contacts.isEmpty
         let firstName = model.data.contacts.first.flatMap { contact in
             contact.name.split(whereSeparator: \.isWhitespace).first.map(String.init) ?? contact.name
         }
+        let isRevealed = hasRevealedComplete || reduceMotion
 
-        return VStack(spacing: 0) {
-            Spacer(minLength: Spacing.hero)
+        return GeometryReader { screen in
+            let originY = screen.frame(in: .global).minY
+            let fullSize = CGSize(width: screen.size.width, height: screen.size.height + originY)
+            let orbCenter = EclipseGeometry.guardOrbCenter(in: fullSize)
+            let orbDiameter = EclipseGeometry.guardOrbDiameter(in: fullSize)
+            let orbCenterY = orbCenter.y - originY
+            let wordsTop = orbCenterY + orbDiameter / 2 + Spacing.hero
 
-            VStack(spacing: Spacing.l) {
-                if hasContacts {
-                    StatusPill.protected
-                } else {
-                    StatusPill("Add a contact", tone: .amber, systemImage: "person.badge.plus", isLive: false)
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(spacing: 0) {
+                    VStack(spacing: Spacing.m) {
+                        Text(hasContacts ? "You're protected" : "Setup is done")
+                            .textStyle(.screenTitle)
+                            .foregroundStyle(Color.rm.textPrimary)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityAddTraits(.isHeader)
+
+                        Text(
+                            firstName.map { "We'll call \($0) first if you need help." }
+                                ?? "Add someone to your circle so RescueMate can alert them."
+                        )
+                        .textStyle(.body)
+                        .foregroundStyle(Color.rm.textSecondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, wordsTop)
+                    .opacity(isRevealed ? 1 : 0)
+                    .offset(y: isRevealed ? 0 : Motion.staggerRise)
+
+                    Spacer(minLength: Spacing.section)
+
+                    PrimaryButton("Start using RescueMate") {
+                        Haptics.shared.selection()
+                        model.completeSetup()
+                    }
+                    .padding(.bottom, screen.safeAreaInsets.bottom + Spacing.l)
                 }
-
-                Text("You're protected")
-                    .textStyle(.screenTitle)
-                    .foregroundStyle(Color.rm.textPrimary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isHeader)
-
-                Text(
-                    firstName.map { "We'll call \($0) first if you need help." }
-                        ?? "Add someone to your circle on the Circle tab so RescueMate can alert them."
-                )
-                .textStyle(.body)
-                .foregroundStyle(Color.rm.textSecondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, Spacing.gutter)
+                .frame(minHeight: screen.size.height)
             }
-            .padding(.horizontal, Spacing.gutter)
-            .eclipseScrim(.radial)
-            .opacity(hasRevealedComplete || reduceMotion ? 1 : 0)
-            .offset(y: hasRevealedComplete || reduceMotion ? 0 : Motion.staggerRise)
-
-            Spacer(minLength: Spacing.hero)
-
-            QuietButton("Go to Guard") {
-                Haptics.shared.selection()
-                model.completeSetup()
+            .scrollBounceBehavior(.basedOnSize)
+            .overlay(alignment: .topLeading) {
+                Group {
+                    if hasContacts {
+                        StatusPill.protected
+                    } else {
+                        StatusPill.needsAttention
+                    }
+                }
+                .opacity(isRevealed ? 1 : 0)
+                .position(x: orbCenter.x, y: orbCenterY)
             }
-            .padding(.horizontal, Spacing.gutter)
-            .padding(.bottom, Spacing.xl)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .ignoresSafeArea()
         .task {
             withAnimation(Motion.resolved(Motion.settle, reduceMotion: reduceMotion)) {
                 hasRevealedComplete = true
             }
-            guard !holdCompletionForCapture else { return }
-            try? await Task.sleep(for: .seconds(Motion.shockwaveDuration + Motion.countdownPulseInterval))
-            guard !Task.isCancelled else { return }
-            model.completeSetup()
         }
     }
 
