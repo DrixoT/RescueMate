@@ -59,12 +59,51 @@ In SwiftUI previews, wrap a screen with `.previewApp(.guard)` (any `DemoScreen`)
 
 The full policy is the comment at the top of `Core/Sources/RescueMateCore/EmergencyMachine.swift`.
 
+## Connecting the cloud
+
+The app builds and runs without any of this: sign-in, backup, alerts to the backend and the online assistant
+then say plainly that they are not set up, and everything on the phone still works. Debug builds log once
+that cloud is not configured. Two files make it real; both are git-ignored and stay on your Mac.
+
+1. **Register the app in Firebase.** Firebase console › the RescueMate project › Project settings › General ›
+   Add app › iOS. Bundle ID `com.drixot.rescuemate.ios`. Download `GoogleService-Info.plist` and put it at
+   `ios/RescueMate/GoogleService-Info.plist` (git-ignored; `xcodegen` adds it to the app only when it is there).
+2. **Google Sign-In URL scheme.** `cp ios/Config/Local.example.xcconfig ios/Config/Local.xcconfig` and set
+   `GOOGLE_REVERSED_CLIENT_ID` to the `REVERSED_CLIENT_ID` value from that plist. Without it the Google
+   button says it isn't set up rather than opening.
+3. Run `xcodegen generate` again so the plist is added to the app.
+4. **Sign-in providers.** Firebase console › Authentication › Sign-in method: enable Apple, Google and
+   Email/Password.
+5. **Push.** Apple Developer › Certificates, IDs & Profiles › Keys › create a key with Apple Push
+   Notifications service. Firebase console › Project settings › Cloud Messaging › Apple app configuration ›
+   upload that APNs key (key ID and team ID).
+6. **App ID capabilities.** Apple Developer › Identifiers › `com.drixot.rescuemate.ios`: Sign in with Apple,
+   Push Notifications, App Attest. Time Sensitive Notifications is enabled in Xcode › Signing & Capabilities
+   (the entitlement is in `project.yml`).
+7. **App Check.** Firebase console › App Check › Apps › the iOS app › register App Attest. Release builds use
+   App Attest (DeviceCheck on devices without it). Debug builds use the debug provider: run once, copy the
+   debug token Xcode's console prints (`Firebase App Check debug token: …`), and add it under App Check ›
+   Apps › the iOS app › Manage debug tokens. The simulator needs this to call the backend.
+8. **Backend.** The callables in `functions/` must be deployed to the same project (region `us-central1`)
+   with the ElevenLabs agent configured there; the app never holds the agent id or any key.
+
+What the app talks to:
+
+| Path | What |
+|---|---|
+| `Services/Firebase/` | Auth (Apple with a nonce, Google, email, password reset, delete), Firestore sync of `users/{uid}`, `medical_info/default` and `contacts/{id}`, the alert dispatcher (callables plus a live read of `emergencies/{id}` and its attempts), push registration and incoming alerts, App Check. |
+| `Services/Online/` | The ElevenLabs conversational assistant (token from `getConversationToken`) and the switch that falls back to the on-device assistant when offline. |
+| `Config/` | `App.xcconfig` (committed defaults), `Local.example.xcconfig`, and your git-ignored `Local.xcconfig`. |
+
+Sync never sits in front of an alert: alerts use the phone's copy of the circle, and a failed backup shows as
+a quiet "Not backed up yet" readiness item. Signing out needs a connection, so the device's push registration
+is removed from the server before the session ends; then this person's details are cleared from the phone.
+
 ## Not wired yet
 
-- Every real service: sign-in, cloud sync, alert dispatch to the backend, location, motion, heart-rate
-  sensors, notifications, the assistant, the contacts picker and permission prompts. `.live()` uses
-  `Unavailable…` implementations that say so; only `LocalStore` and network reachability are real.
-- The backend endpoints the dispatcher will call (arm, cancel, alert now, location, resolve, status).
-- Feature screens: every view under `Features/` is a placeholder.
-- Incoming alerts arrive only through `-screen incoming`; push handling comes with notifications.
+- HealthKit: heart rate comes only from a Bluetooth sensor. The HealthKit entitlement and usage string are
+  not in this build.
+- Revoking the Sign in with Apple token on account deletion (App Review asks for it): deleting the account
+  removes the Firebase user and data, but does not yet call Apple's revoke endpoint.
+- The assistant's "thinking" state: the on-device and online assistants report it as `connecting`.
 - Fall detection only runs while the app is in the foreground or kept alive by an active emergency.
