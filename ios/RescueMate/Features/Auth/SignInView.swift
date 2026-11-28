@@ -157,77 +157,77 @@ struct SignInView: View {
 
     // MARK: - Step 1: Providers
 
+    /// Where the horizon's bright rim rises highest, as a fraction of the screen height. Mirrors the
+    /// `.horizon` target in `EclipseBackground`; the sign-in choices end above it, never across it.
+    private static let horizonCrestY: CGFloat = 0.74
+
     private var providersView: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            GeometryReader { proxy in
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        Spacer(minLength: dynamicTypeSize.isAccessibilitySize ? Spacing.l : Spacing.hero)
+        GeometryReader { screen in
+            let originY = screen.frame(in: .global).minY
+            let crestY = (screen.size.height + originY) * Self.horizonCrestY - originY
+            // Everything from just above the rim to the bottom edge: the choices end where it begins.
+            let belowChoices = max(screen.size.height - crestY + Spacing.section, 0)
 
-                        VStack(alignment: .leading, spacing: Spacing.l) {
-                            Text("Sign in")
-                                .textStyle(.screenTitle)
-                                .foregroundStyle(Color.rm.textPrimary)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .accessibilityAddTraits(.isHeader)
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 0) {
+                    VStack(alignment: .leading, spacing: Spacing.l) {
+                        Text("Sign in")
+                            .textStyle(.screenTitle)
+                            .foregroundStyle(Color.rm.textPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityAddTraits(.isHeader)
 
-                            Text("Your medical details and circle stay backed up if you switch phones.")
-                                .textStyle(.body)
-                                .foregroundStyle(Color.rm.textSecondary)
-                                .fixedSize(horizontal: false, vertical: true)
+                        Text("Your medical details and circle stay backed up if you switch phones.")
+                            .textStyle(.body)
+                            .foregroundStyle(Color.rm.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
 
-                            if !model.isOnline {
-                                offlineNotice
-                            }
-
-                            if let bannerError {
-                                errorNotice(bannerError)
-                            }
+                        if !model.isOnline {
+                            offlineNotice
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .eclipseScrim(.radial)
+
+                        if let bannerError {
+                            errorNotice(bannerError)
+                        }
                     }
-                    .padding(.horizontal, Spacing.gutter)
-                    .padding(.bottom, Spacing.xxl)
-                    .frame(minHeight: proxy.size.height, alignment: .bottomLeading)
+                    .padding(.top, dynamicTypeSize.isAccessibilitySize ? Spacing.l : Spacing.hero)
+
+                    Spacer(minLength: Spacing.section)
+
+                    VStack(spacing: Spacing.m) {
+                        AppleSignInButton(
+                            isLoading: loadingProvider == .apple,
+                            isDisabled: (isBusy && loadingProvider != .apple) || !model.isOnline
+                        ) {
+                            Task { await signIn(provider: .apple) { try await model.env.auth.signInWithApple() } }
+                        }
+
+                        SecondaryButton(
+                            "Continue with Google",
+                            isLoading: loadingProvider == .google,
+                            isDisabled: (isBusy && loadingProvider != .google) || !model.isOnline
+                        ) {
+                            Task { await signIn(provider: .google) { try await model.env.auth.signInWithGoogle() } }
+                        }
+
+                        QuietButton("Continue with email", isDisabled: isBusy) {
+                            bannerError = nil
+                            emailError = nil
+                            navigate(to: .email, advancing: true)
+                        }
+                    }
+
+                    legalFooter
+                        .padding(.bottom, screen.safeAreaInsets.bottom + Spacing.s)
+                        .frame(maxWidth: .infinity, minHeight: belowChoices, alignment: .bottom)
                 }
-                .scrollBounceBehavior(.basedOnSize)
-                .scrollContentBackground(.hidden)
+                .padding(.horizontal, Spacing.gutter)
+                .frame(minHeight: screen.size.height)
             }
-
-            VStack(spacing: Spacing.m) {
-                AppleSignInButton(
-                    isLoading: loadingProvider == .apple,
-                    isDisabled: (isBusy && loadingProvider != .apple) || !model.isOnline
-                ) {
-                    Task { await signIn(provider: .apple) { try await model.env.auth.signInWithApple() } }
-                }
-
-                SecondaryButton(
-                    "Continue with Google",
-                    isLoading: loadingProvider == .google,
-                    isDisabled: (isBusy && loadingProvider != .google) || !model.isOnline
-                ) {
-                    Task { await signIn(provider: .google) { try await model.env.auth.signInWithGoogle() } }
-                }
-
-                QuietButton("Continue with email", isDisabled: isBusy) {
-                    bannerError = nil
-                    emailError = nil
-                    navigate(to: .email, advancing: true)
-                }
-
-                legalFooter
-                    .padding(.top, Spacing.xs)
-            }
-            .padding(.horizontal, Spacing.gutter)
-            .padding(.top, Spacing.xl)
-            .padding(.bottom, Spacing.l)
-            .background(alignment: .bottom) {
-                EclipseScrim(placement: .bottom)
-                    .ignoresSafeArea(edges: .bottom)
-            }
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollContentBackground(.hidden)
         }
+        .ignoresSafeArea(edges: .bottom)
     }
 
     // MARK: - Step 2A: Email Entry
