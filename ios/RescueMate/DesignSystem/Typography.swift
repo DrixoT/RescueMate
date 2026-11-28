@@ -6,7 +6,7 @@ import SwiftUI
 enum RMTextStyle: Sendable {
     /// Orbitron 700, 17 pt, tracking +3, fixed.
     case wordmark
-    /// Orbitron 800, 112 pt, monospaced digits, fixed.
+    /// SF Pro Expanded heavy, 112 pt, monospaced digits, fixed size.
     case countdown
     /// SF Pro Expanded bold, 44 pt, monospaced digits, scales with `.largeTitle`.
     case heroNumber
@@ -126,8 +126,9 @@ struct RMTextStyleModifier: ViewModifier {
                 .weight(isBoldText ? .heavy : .bold)
 
         case .countdown:
-            return Font.custom(RMTextStyle.orbitronFamilyName, fixedSize: style.baseSize)
-                .weight(isBoldText ? .black : .heavy)
+            // SF Pro, like every other number: the countdown is the one value that must never misread.
+            return Font.system(size: style.baseSize, weight: isBoldText ? .black : .heavy)
+                .width(.expanded)
                 .monospacedDigit()
 
         case .heroNumber:

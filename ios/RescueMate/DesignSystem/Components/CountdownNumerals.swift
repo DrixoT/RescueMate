@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// Large Orbitron countdown display centred inside the countdown Eclipse orb (DESIGN.md §3, §5, §9).
+/// Large countdown display centred inside the countdown Eclipse orb (DESIGN.md §3, §5, §9).
 /// Uses a numeric content transition so digits roll individually without fading the whole label,
 /// turns `ember` in the last 10 seconds, and announces VoiceOver milestones automatically.
 struct CountdownNumerals: View {
