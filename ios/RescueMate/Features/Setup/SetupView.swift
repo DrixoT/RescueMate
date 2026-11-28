@@ -1,12 +1,560 @@
+import RescueMateCore
 import SwiftUI
 
-/// Placeholder. You, medical details, your circle, permissions; ends with `AppModel.completeSetup()`.
+/// Four-step guided setup over the ambient Eclipse, ending on a brief "You're protected" moment
+/// as the Eclipse morphs into `guard` and hands off to the main tabs (DESIGN.md §7.3).
 struct SetupView: View {
+    enum Step: Int, CaseIterable, Equatable {
+        case you = 0
+        case medical = 1
+        case circle = 2
+        case permissions = 3
+        case complete = 4
+
+        var number: Int { rawValue + 1 }
+
+        var title: String {
+            switch self {
+            case .you: "About you"
+            case .medical: "Medical details"
+            case .circle: "Your circle"
+            case .permissions: "Permissions"
+            case .complete: "You're protected"
+            }
+        }
+
+        static let totalFormSteps = 4
+    }
+
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+
+    @State private var step: Step
+    @State private var isAdvancing = true
+    @State private var hasHydrated = false
+
+    // Step 1: You
+    @State private var fullName = ""
+    @State private var birthDate: BirthDate?
+    @State private var bloodType: BloodType?
+    @State private var nameError: String?
+    @State private var birthDateError: String?
+
+    // Step 2: Medical details
+    @State private var conditionOptions: [String] = MedicalOptions.conditions
+    @State private var selectedConditions: Set<String> = []
+    @State private var allergyOptions: [String] = MedicalOptions.allergies
+    @State private var selectedAllergies: Set<String> = []
+    @State private var medicationOptions: [String] = MedicalOptions.medications
+    @State private var selectedMedications: Set<String> = []
+    @State private var sharesMedicalDetails = true
+
+    // Step 3: Your circle
+    @State private var requestAddContactSheet = false
+
+    // Step 4: Permissions
+    @State private var permissionStatuses: [Permission: PermissionStatus] = [:]
+
+    // Completion moment
+    @State private var hasRevealedComplete = false
+    private let holdCompletionForCapture: Bool
+
+    init(initialStep: Step? = nil) {
+        let launchStep = Self.launchStep()
+        let resolved = initialStep ?? launchStep ?? .you
+        _step = State(initialValue: resolved)
+        self.holdCompletionForCapture = (resolved == .complete)
+    }
+
+    private var eclipseState: EclipseState {
+        step == .complete ? .guarding(heartRate: nil) : .ambient
+    }
+
+    private var stepTransition: AnyTransition {
+        if reduceMotion {
+            return .opacity
+        }
+        let insertionEdge: Edge = isAdvancing ? .trailing : .leading
+        let removalEdge: Edge = isAdvancing ? .leading : .trailing
+        return .asymmetric(
+            insertion: .move(edge: insertionEdge).combined(with: .opacity),
+            removal: .move(edge: removalEdge).combined(with: .opacity)
+        )
+    }
 
     var body: some View {
-        Text("Setup")
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .eclipse(.ambient)
+        ZStack {
+            if step == .complete {
+                protectedMomentView
+                    .transition(.opacity)
+            } else {
+                wizardView
+                    .transition(.opacity)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .eclipse(eclipseState)
+        .animation(Motion.resolved(Motion.morph, reduceMotion: reduceMotion), value: step == .complete)
+        .onAppear {
+            hydrateFromModelIfNeeded()
+        }
+        .task {
+            await refreshPermissionStatuses()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                Task { await refreshPermissionStatuses() }
+            } else if phase == .background || phase == .inactive {
+                persistInProgressDraft()
+            }
+        }
     }
+
+    // MARK: - Wizard Layout (Steps 1–4)
+
+    private var wizardView: some View {
+        VStack(spacing: 0) {
+            progressHeader
+
+            ScrollView(.vertical, showsIndicators: false) {
+                ZStack(alignment: .topLeading) {
+                    switch step {
+                    case .you:
+                        SetupYouStep(
+                            fullName: $fullName,
+                            birthDate: $birthDate,
+                            bloodType: $bloodType,
+                            nameError: $nameError,
+                            birthDateError: $birthDateError
+                        )
+                        .transition(stepTransition)
+
+                    case .medical:
+                        SetupMedicalStep(
+                            conditionOptions: $conditionOptions,
+                            selectedConditions: $selectedConditions,
+                            allergyOptions: $allergyOptions,
+                            selectedAllergies: $selectedAllergies,
+                            medicationOptions: $medicationOptions,
+                            selectedMedications: $selectedMedications,
+                            sharesMedicalDetails: $sharesMedicalDetails
+                        )
+                        .onChange(of: selectedConditions) { _, _ in persistMedical() }
+                        .onChange(of: selectedAllergies) { _, _ in persistMedical() }
+                        .onChange(of: selectedMedications) { _, _ in persistMedical() }
+                        .onChange(of: sharesMedicalDetails) { _, _ in persistMedical() }
+                        .transition(stepTransition)
+
+                    case .circle:
+                        SetupCircleStep(isShowingAddSheet: $requestAddContactSheet)
+                            .transition(stepTransition)
+
+                    case .permissions:
+                        SetupPermissionsStep(statuses: $permissionStatuses)
+                            .transition(stepTransition)
+
+                    case .complete:
+                        EmptyView()
+                    }
+                }
+                .padding(.horizontal, Spacing.gutter)
+                .padding(.top, Spacing.l)
+                .padding(.bottom, Spacing.section)
+                .animation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion), value: step)
+            }
+            .scrollContentBackground(.hidden)
+            .scrollDismissesKeyboard(.interactively)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                bottomBar
+            }
+        }
+    }
+
+    // MARK: - Top Progress Header
+
+    private var progressHeader: some View {
+        VStack(alignment: .leading, spacing: Spacing.m) {
+            HStack(spacing: Spacing.m) {
+                if step != .you {
+                    Button {
+                        goBack()
+                    } label: {
+                        HStack(spacing: Spacing.xs) {
+                            Image(systemName: "chevron.left")
+                                .font(.body.weight(.semibold))
+                                .accessibilityHidden(true)
+                            Text("Back")
+                                .textStyle(.headline)
+                        }
+                        .foregroundStyle(Color.rm.textSecondary)
+                        .frame(minHeight: Metrics.minHitTarget)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Back")
+                    .accessibilityHint("Returns to the previous setup step")
+                } else {
+                    Wordmark()
+                        .frame(minHeight: Metrics.minHitTarget)
+                }
+
+                Spacer(minLength: Spacing.s)
+
+                HStack(spacing: Spacing.xs) {
+                    Text("Step")
+                    Text("\(step.number)")
+                        .contentTransition(.numericText())
+                    Text("/ \(Step.totalFormSteps)")
+                }
+                .textStyle(.telemetry)
+                .foregroundStyle(Color.rm.textTertiary)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Step \(step.number) of \(Step.totalFormSteps)")
+            }
+
+            HStack(spacing: Spacing.s) {
+                ForEach(0..<Step.totalFormSteps, id: \.self) { index in
+                    let isFilled = index <= step.rawValue
+                    Capsule(style: .continuous)
+                        .fill(isFilled ? Color.rm.textPrimary : Color.rm.line)
+                        .frame(height: Spacing.xs)
+                }
+            }
+            .animation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion), value: step)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Setup progress")
+            .accessibilityValue("Step \(step.number) of \(Step.totalFormSteps), \(step.title)")
+        }
+        .padding(.horizontal, Spacing.gutter)
+        .padding(.top, Spacing.m)
+        .padding(.bottom, Spacing.m)
+        .background(alignment: .top) {
+            EclipseScrim(placement: .top)
+                .frame(height: Metrics.scrimEdgeHeight)
+                .ignoresSafeArea(edges: .top)
+        }
+    }
+
+    // MARK: - Floating Liquid Glass Bottom Bar
+
+    private var bottomBar: some View {
+        GlassEffectContainer(spacing: Spacing.m) {
+            VStack(spacing: Spacing.s) {
+                switch step {
+                case .you:
+                    PrimaryButton("Continue") {
+                        advanceFromYou()
+                    }
+
+                case .medical:
+                    PrimaryButton("Continue") {
+                        persistMedical()
+                        goForward(to: .circle)
+                    }
+
+                case .circle:
+                    if model.data.contacts.isEmpty {
+                        PrimaryButton("Add a contact", systemImage: "person.badge.plus") {
+                            requestAddContactSheet = true
+                        }
+                        QuietButton("Skip for now") {
+                            goForward(to: .permissions)
+                        }
+                    } else {
+                        PrimaryButton("Continue") {
+                            goForward(to: .permissions)
+                        }
+                    }
+
+                case .permissions:
+                    PrimaryButton("Finish setup") {
+                        enterProtectedMoment()
+                    }
+
+                case .complete:
+                    EmptyView()
+                }
+            }
+            .padding(Spacing.l)
+            .frame(maxWidth: .infinity)
+            .liquidGlassChrome(cornerRadius: Radius.card)
+        }
+        .padding(.horizontal, Spacing.gutter)
+        .padding(.top, Spacing.s)
+        .padding(.bottom, Spacing.s)
+        .background(alignment: .bottom) {
+            EclipseScrim(placement: .bottom)
+                .ignoresSafeArea(edges: .bottom)
+        }
+    }
+
+    // MARK: - "You're protected" Moment
+
+    private var protectedMomentView: some View {
+        let hasContacts = !model.data.contacts.isEmpty
+        let firstName = model.data.contacts.first.flatMap { contact in
+            contact.name.split(whereSeparator: \.isWhitespace).first.map(String.init) ?? contact.name
+        }
+
+        return VStack(spacing: 0) {
+            Spacer(minLength: Spacing.hero)
+
+            VStack(spacing: Spacing.l) {
+                if hasContacts {
+                    StatusPill.protected
+                } else {
+                    StatusPill("Add a contact", tone: .amber, systemImage: "person.badge.plus", isLive: false)
+                }
+
+                Text("You're protected")
+                    .textStyle(.screenTitle)
+                    .foregroundStyle(Color.rm.textPrimary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+
+                Text(
+                    firstName.map { "We'll call \($0) first if you need help." }
+                        ?? "Add someone to your circle on the Circle tab so RescueMate can alert them."
+                )
+                .textStyle(.body)
+                .foregroundStyle(Color.rm.textSecondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, Spacing.gutter)
+            .eclipseScrim(.radial)
+            .opacity(hasRevealedComplete || reduceMotion ? 1 : 0)
+            .offset(y: hasRevealedComplete || reduceMotion ? 0 : Motion.staggerRise)
+
+            Spacer(minLength: Spacing.hero)
+
+            QuietButton("Go to Guard") {
+                Haptics.shared.selection()
+                model.completeSetup()
+            }
+            .padding(.horizontal, Spacing.gutter)
+            .padding(.bottom, Spacing.xl)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task {
+            withAnimation(Motion.resolved(Motion.settle, reduceMotion: reduceMotion)) {
+                hasRevealedComplete = true
+            }
+            guard !holdCompletionForCapture else { return }
+            try? await Task.sleep(for: .seconds(Motion.shockwaveDuration + Motion.countdownPulseInterval))
+            guard !Task.isCancelled else { return }
+            model.completeSetup()
+        }
+    }
+
+    // MARK: - Step Transitions & Persistence
+
+    private func advanceFromYou() {
+        let validatedName: String
+        do {
+            validatedName = try Validation.name(fullName)
+            nameError = nil
+        } catch {
+            nameError = error.message
+            Haptics.shared.error()
+            return
+        }
+
+        var validatedBirthDate: BirthDate?
+        if let birthDate {
+            do {
+                let today = SetupYouStep.birthDate(from: model.env.clock.now())
+                validatedBirthDate = try Validation.dateOfBirth(birthDate, today: today)
+                birthDateError = nil
+            } catch {
+                birthDateError = error.message
+                Haptics.shared.error()
+                return
+            }
+        } else {
+            birthDateError = nil
+        }
+
+        fullName = validatedName
+        persistYou(name: validatedName, birthDate: validatedBirthDate, bloodType: bloodType)
+        goForward(to: .medical)
+    }
+
+    private func goForward(to destination: Step) {
+        Haptics.shared.selection()
+        isAdvancing = true
+        withAnimation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion)) {
+            step = destination
+        }
+    }
+
+    private func goBack() {
+        persistInProgressDraft()
+        Haptics.shared.selection()
+        isAdvancing = false
+        withAnimation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion)) {
+            switch step {
+            case .you, .complete: break
+            case .medical: step = .you
+            case .circle: step = .medical
+            case .permissions: step = .circle
+            }
+        }
+    }
+
+    private func enterProtectedMoment() {
+        persistInProgressDraft()
+        Haptics.shared.cancelled()
+        hasRevealedComplete = false
+        withAnimation(Motion.resolved(Motion.morph, reduceMotion: reduceMotion)) {
+            step = .complete
+        }
+    }
+
+    private func hydrateFromModelIfNeeded() {
+        guard !hasHydrated else { return }
+        hasHydrated = true
+
+        let snapshot = model.data
+        if let savedName = snapshot.user?.name, !savedName.isEmpty {
+            fullName = savedName
+        } else if case .signedIn(let authUser) = model.session, let authName = authUser.name {
+            fullName = authName
+        }
+
+        birthDate = snapshot.user?.dateOfBirth ?? snapshot.medical.dateOfBirth
+        bloodType = snapshot.medical.bloodType
+
+        selectedConditions = Set(snapshot.medical.conditions)
+        conditionOptions = Self.prioritizedOptions(base: MedicalOptions.conditions, selected: selectedConditions)
+
+        selectedAllergies = Set(snapshot.medical.allergies)
+        allergyOptions = Self.prioritizedOptions(base: MedicalOptions.allergies, selected: selectedAllergies)
+
+        selectedMedications = Set(snapshot.medical.medications.map(\.name))
+        medicationOptions = Self.prioritizedOptions(base: MedicalOptions.medications, selected: selectedMedications)
+
+        sharesMedicalDetails = snapshot.settings.sharesMedicalDetails
+        permissionStatuses = model.permissions
+    }
+
+    private func persistInProgressDraft() {
+        let trimmedName = fullName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedName.isEmpty {
+            persistYou(name: trimmedName, birthDate: birthDate, bloodType: bloodType)
+        }
+        persistMedical()
+    }
+
+    private func persistYou(name: String, birthDate: BirthDate?, bloodType: BloodType?) {
+        model.update { snapshot in
+            var profile = snapshot.user ?? UserProfile(name: name)
+            profile.name = name
+            profile.dateOfBirth = birthDate
+            profile.updatedAt = model.env.clock.now()
+            snapshot.user = profile
+
+            if case .signedIn(let authUser) = model.session, snapshot.medical.userID.isEmpty {
+                snapshot.medical.userID = authUser.id
+            }
+            snapshot.medical.dateOfBirth = birthDate
+            snapshot.medical.bloodType = bloodType
+        }
+    }
+
+    private func persistMedical() {
+        model.update { snapshot in
+            if case .signedIn(let authUser) = model.session, snapshot.medical.userID.isEmpty {
+                snapshot.medical.userID = authUser.id
+            }
+            snapshot.medical.conditions = selectedConditions.sorted()
+            snapshot.medical.allergies = selectedAllergies.sorted()
+
+            let existingByName = Dictionary(
+                snapshot.medical.medications.map { ($0.name, $0) },
+                uniquingKeysWith: { first, _ in first }
+            )
+            snapshot.medical.medications = selectedMedications.sorted().map { name in
+                existingByName[name] ?? Medication(name: name)
+            }
+            snapshot.settings.sharesMedicalDetails = sharesMedicalDetails
+        }
+    }
+
+    private func refreshPermissionStatuses() async {
+        var latest = permissionStatuses
+        for item in SetupPermissionItem.all {
+            latest[item.permission] = await model.env.permissions.status(of: item.permission)
+        }
+        permissionStatuses = latest
+    }
+
+    /// Surfaces already-selected items at the top of a large catalog so they remain immediately visible.
+    private static func prioritizedOptions(base: [String], selected: Set<String>) -> [String] {
+        let selectedSorted = selected.sorted()
+        let selectedLower = Set(selectedSorted.map { $0.lowercased() })
+        let rest = base.filter { !selectedLower.contains($0.lowercased()) }
+        return selectedSorted + rest
+    }
+
+    // MARK: - Launch Arguments
+
+    private static func launchStep() -> Step? {
+        let arguments = ProcessInfo.processInfo.arguments
+        #if !DEBUG
+        guard arguments.contains("-demo") else { return nil }
+        #endif
+        guard let index = arguments.firstIndex(of: "-setup-step"),
+              arguments.indices.contains(index + 1) else {
+            return nil
+        }
+        switch arguments[index + 1].lowercased() {
+        case "1", "you": return .you
+        case "2", "medical": return .medical
+        case "3", "circle": return .circle
+        case "4", "permissions": return .permissions
+        case "5", "done", "protected": return .complete
+        default: return nil
+        }
+    }
+}
+
+// MARK: - Previews
+
+#Preview("Setup · 1 You") {
+    SetupView(initialStep: .you)
+        .previewApp(.setup)
+}
+
+#Preview("Setup · 2 Medical") {
+    SetupView(initialStep: .medical)
+        .previewApp(.setup)
+}
+
+#Preview("Setup · 3 Circle") {
+    SetupView(initialStep: .circle)
+        .previewApp(.setup)
+}
+
+#Preview("Setup · 4 Permissions") {
+    SetupView(initialStep: .permissions)
+        .previewApp(.setup)
+}
+
+#Preview("Setup · 4 Permissions (Denied)") {
+    SetupView(initialStep: .permissions)
+        .previewApp(.guardAttention)
+}
+
+#Preview("Setup · Protected") {
+    SetupView(initialStep: .complete)
+        .previewApp(.setup)
+}
+
+#Preview("Setup · AX3") {
+    SetupView(initialStep: .you)
+        .previewApp(.setup)
+        .environment(\.dynamicTypeSize, .accessibility3)
 }
