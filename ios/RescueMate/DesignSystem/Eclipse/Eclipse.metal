@@ -121,7 +121,9 @@ inline float rmStarLayer(
         float stars = rmStarLayer(position, 90.0, 0.10, 1.4, time, twinkleAmount)
                     + rmStarLayer(position + 31.0, 140.0, 0.16, 1.9, time, twinkleAmount)
                     + rmStarLayer(position + 77.0, 220.0, 0.22, 2.4, time, twinkleAmount);
-        col += RM_STAR * stars;
+        // No stars in the text gutters: a star beside the first letter of a line reads as a stray dot.
+        float gutter = min(position.x, size.x - position.x);
+        col += RM_STAR * stars * smoothstep(26.0, 40.0, gutter);
 
         if (showNebula > 0.5) {
             float2 nebP = position * 0.0016 + float2(time * 0.012, time * 0.005);
@@ -169,7 +171,9 @@ inline float rmStarLayer(
         float inset = exp(min(d, 0.0) / 22.0) * inside * 0.45 * innerFade;
 
         float3 glowTint = mix(RM_PINK, RM_EMBER, emberMix * 0.48);
-        float3 rimTint = mix(RM_EMBER, RM_WHITE, emberMix);
+        // White-hot stays warm: the rim goes toward ember-white, never neutral white, so it cannot
+        // read grey or green under a scrim.
+        float3 rimTint = mix(RM_EMBER, mix(RM_EMBER, RM_WHITE, 0.45), emberMix);
 
         coronaCol = RM_PINK * (halo + halo2 + inset)
                   + glowTint * rimGlow

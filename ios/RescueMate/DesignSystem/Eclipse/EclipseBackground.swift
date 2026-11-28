@@ -443,12 +443,12 @@ nonisolated struct EclipseMorphParameters: Equatable, Sendable, VectorArithmetic
             let ryInWidth = ryInHeight * aspect
             return EclipseMorphParameters(
                 centerX: 0.50,
-                centerY: 1.03 + ryInHeight,
+                centerY: 1.06 + ryInHeight,
                 radiusXInWidth: 1.15,
                 radiusYInWidth: ryInWidth,
                 baseEnergy: 0.02,
                 baseFill: 0.0,
-                baseCorona: 0.45,
+                baseCorona: 0.40,
                 emberMix: 0.0
             )
         }
