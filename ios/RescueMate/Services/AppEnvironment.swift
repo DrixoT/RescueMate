@@ -10,6 +10,7 @@ struct AppEnvironment {
     var auth: any AuthService
     var cloud: any CloudSync
     var alerts: any AlertDispatcher
+    var push: any CloudPush
     var location: any LocationService
     var motion: any MotionService
     var heartRate: any HeartRateService
@@ -20,21 +21,28 @@ struct AppEnvironment {
     var connectivity: any Connectivity
     var clock: AppClock
 
+    /// The device services always; the cloud ones only when this build carries a Firebase configuration,
+    /// otherwise their `Unavailable…` stand-ins say so in a plain sentence.
     static func live() -> AppEnvironment {
-        AppEnvironment(
+        let device = LiveServices()
+        let connectivity = NetworkConnectivity()
+        let cloud = FirebaseCloud.isConfigured
+        return AppEnvironment(
             store: LocalStore(directory: .applicationSupportDirectory),
             initialSnapshot: AppSnapshot(),
-            auth: UnavailableAuth(),
-            cloud: UnavailableCloudSync(),
-            alerts: UnavailableAlertDispatcher(),
-            location: UnavailableLocation(),
-            motion: UnavailableMotion(),
-            heartRate: UnavailableHeartRate(),
-            notifications: UnavailableNotifications(),
-            assistant: UnavailableVoiceAssistant(),
-            contactsImporter: UnavailableContactsImporter(),
-            permissions: UnavailablePermissions(),
-            connectivity: NetworkConnectivity(),
+            auth: cloud ? FirebaseAuthService() : UnavailableAuth(),
+            cloud: cloud ? FirebaseCloudSync() : UnavailableCloudSync(),
+            alerts: cloud ? FirebaseAlertDispatcher() : UnavailableAlertDispatcher(),
+            push: cloud ? FirebasePush() : UnavailablePush(),
+            location: device.location,
+            motion: device.motion,
+            heartRate: device.heartRate,
+            notifications: device.notifications,
+            assistant: SwitchingVoiceAssistant(online: cloud ? OnlineVoiceAssistant() : nil,
+                                               onDevice: OnDeviceVoiceAssistant(), connectivity: connectivity),
+            contactsImporter: device.contactsImporter,
+            permissions: device.permissions,
+            connectivity: connectivity,
             clock: .live
         )
     }

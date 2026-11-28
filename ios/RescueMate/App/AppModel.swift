@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import os
 import RescueMateCore
 
 /// An alert from someone else in the circle, shown over everything until it is closed.
@@ -13,7 +14,7 @@ struct IncomingAlert: Identifiable, Equatable {
 
 /// One thing that stops RescueMate from working fully, with what fixes it.
 struct ReadinessItem: Identifiable, Equatable {
-    enum Kind: Hashable { case noContacts, offline, location, notifications, motion, sensor }
+    enum Kind: Hashable { case noContacts, offline, location, preciseLocation, notifications, motion, sensor, backup }
     enum Fix: Equatable {
         case addContact
         case allow(Permission)
@@ -45,6 +46,10 @@ final class AppModel {
     private(set) var permissions: [Permission: PermissionStatus] = [:]
     private(set) var isOnline = true
     private(set) var sensor: SensorConnection = .none
+    private(set) var bluetooth: BluetoothRadio = .ready
+    private(set) var isLocationPrecise = true
+    /// `false` after the last cloud sync failed. The phone's copy is still what alerts use.
+    private(set) var isBackedUp = true
     private(set) var location: Coordinate?
     var incomingAlert: IncomingAlert?
 
@@ -56,7 +61,9 @@ final class AppModel {
     private var isLoaded = false
     @ObservationIgnored private var saving: Task<Void, Never>?
     @ObservationIgnored private var subscriptions: [Task<Void, Never>] = []
+    @ObservationIgnored private var syncing: Task<Void, Never>?
     @ObservationIgnored private let screen: DemoScreen?
+    @ObservationIgnored private let log = Logger(subsystem: "com.drixot.rescuemate.ios", category: "account")
 
     init(env: AppEnvironment, screen: DemoScreen? = nil) {
         self.env = env
@@ -66,7 +73,7 @@ final class AppModel {
         emergency.context = { [unowned self] in
             AlertContext(senderName: data.user?.name ?? "",
                          circle: data.contacts,
-                         medicalSummary: data.settings.sharesMedicalDetails ? data.medical.summary : nil,
+                         medical: data.settings.sharesMedicalDetails ? data.medical : nil,
                          countdownSeconds: data.settings.countdownSeconds)
         }
         emergency.persist = { [unowned self] snapshot in
@@ -82,7 +89,10 @@ final class AppModel {
                 }
             }
         }
-        emergency.lastKnownLocation = { [unowned self] in location }
+        // A cached fix older than the live service's bound would show the circle a place the person has left.
+        emergency.lastKnownLocation = { [unowned self] in
+            location.flatMap { $0.isFresh(at: env.clock.now()) ? $0 : nil }
+        }
     }
 
     /// The local number for an ambulance, from the region in Settings ("911", "112", "999"…).
@@ -111,6 +121,11 @@ final class AppModel {
                                      detail: "Your circle won't see where you are.") {
             items.append(item)
         }
+        if permissions[.location] == .granted, !isLocationPrecise {
+            items.append(ReadinessItem(id: .preciseLocation, title: "Precise location is off",
+                                       detail: "Your circle would only see a rough area, not where you are.",
+                                       fix: .openSettings))
+        }
         if let item = permissionItem(.notifications, id: .notifications, title: "Notifications are off",
                                      detail: "You won't be warned before your circle is alerted.") {
             items.append(item)
@@ -124,15 +139,30 @@ final class AppModel {
                 items.append(item)
             }
         }
-        switch sensor {
-        case .none:
+        switch (sensor, bluetooth) {
+        case (.none, _):
             items.append(ReadinessItem(id: .sensor, title: "No heart-rate sensor",
                                        detail: "Connect one to watch for an unusual heart rate.", fix: .connectSensor))
-        case .lost(let lost):
+        case (_, .off):
+            items.append(ReadinessItem(id: .sensor, title: "Bluetooth is off",
+                                       detail: "Turn it on in Control Center so your heart-rate sensor can connect.",
+                                       fix: nil))
+        case (_, .unauthorized):
+            items.append(ReadinessItem(id: .sensor, title: "Bluetooth is off for RescueMate",
+                                       detail: "Allow Bluetooth so your heart-rate sensor can connect.", fix: .openSettings))
+        case (_, .unsupported):
+            items.append(ReadinessItem(id: .sensor, title: "Bluetooth isn't available",
+                                       detail: "This iPhone can't connect to a heart-rate sensor.", fix: nil))
+        case (.lost(let lost), .ready):
             items.append(ReadinessItem(id: .sensor, title: "\(lost.name) disconnected",
                                        detail: "Heart rate isn't being watched until it reconnects.", fix: .connectSensor))
-        case .connecting, .connected:
+        case (.connecting, .ready), (.connected, .ready):
             break
+        }
+        if case .signedIn = session, !isBackedUp {
+            items.append(ReadinessItem(id: .backup, title: "Not backed up yet",
+                                       detail: "Your details are safe on this iPhone and back up when your account can be reached.",
+                                       fix: nil))
         }
         return items
     }
@@ -167,6 +197,7 @@ final class AppModel {
             permissions[permission] = await env.permissions.status(of: permission)
         }
         if let current = try? await env.location.currentLocation() { location = current }
+        if !isBackedUp || data.hasUnsyncedChanges { scheduleSync(after: .zero) }
     }
 
     private func load() async {
@@ -193,25 +224,106 @@ final class AppModel {
         let auth = env.auth.states()
         let online = env.connectivity.isOnline()
         let connection = env.heartRate.connection()
+        let radio = env.heartRate.radio()
+        let precise = env.location.isPrecise()
         subscriptions = [
-            Task { [weak self] in for await state in auth { self?.session = state } },
+            Task { [weak self] in for await state in auth { self?.sessionChanged(state) } },
             Task { [weak self] in
                 for await value in online {
                     guard let self else { return }
-                    if value && !isOnline { emergency.connectivityRestored() }
+                    if value && !isOnline {
+                        emergency.connectivityRestored()
+                        if !isBackedUp || data.hasUnsyncedChanges { scheduleSync(after: .seconds(1)) }
+                    }
                     isOnline = value
                 }
             },
             Task { [weak self] in for await value in connection { self?.sensor = value } },
+            Task { [weak self] in for await value in radio { self?.bluetooth = value } },
+            Task { [weak self] in for await value in precise { self?.isLocationPrecise = value } },
         ]
+    }
+
+    /// A newly signed-in account registers this device and syncs. A different account than the one whose
+    /// details this phone holds never sees them: they are cleared first.
+    private func sessionChanged(_ state: AuthState) {
+        let previous = session
+        session = state
+        guard case .signedIn(let user) = state, previous != state else { return }
+        if let holder = data.syncedAccount, holder != user.id {
+            // Never merge one person's circle into another's account; that waits until the emergency is over.
+            guard activeEmergencyProblem == nil else { return }
+            clearAccountData()
+        }
+        env.push.register()
+        scheduleSync(after: .zero)
+    }
+
+    // MARK: - Notifications
+
+    /// Acts on a notification only after checking its ids against what this phone knows.
+    func handle(_ action: NotificationAction) {
+        switch action {
+        case .imOK(let eventID):
+            emergency.imOK(eventID: eventID)
+        case .openEmergency:
+            break // The emergency layer covers the app whenever an emergency is active.
+        case .incoming(let ownerUID, let emergencyID):
+            Task { [weak self] in
+                guard let self, let alert = await env.push.incomingAlert(ownerUID: ownerUID, emergencyID: emergencyID)
+                else { return }
+                incomingAlert = alert
+            }
+        }
+    }
+
+    // MARK: - Cloud sync
+
+    /// Sync runs beside the app, never in front of it: the emergency flow reads only the phone's copy.
+    private func scheduleSync(after delay: Duration) {
+        guard case .signedIn = session else { return }
+        syncing?.cancel()
+        syncing = Task { [weak self] in
+            do { try await Task.sleep(for: delay) } catch { return }
+            await self?.sync()
+        }
+    }
+
+    /// Downloads, reconciles (`CloudMerge`), uploads what the server lacks and keeps the result. A local
+    /// edit meanwhile cancels this run and starts another, so it is never overwritten.
+    private func sync() async {
+        guard case .signedIn(let user) = session else { return }
+        let local = data.cloudRecord
+        do {
+            let remote = try await env.cloud.download()
+            guard !Task.isCancelled, session == .signedIn(user) else { return }
+            let (record, upload) = CloudMerge.reconcile(local: local, remote: remote,
+                                                        isFirstSync: data.syncedAccount != user.id,
+                                                        hasLocalChanges: data.hasUnsyncedChanges)
+            if upload { try await env.cloud.upload(record) }
+            guard !Task.isCancelled, session == .signedIn(user), data.cloudRecord == local else { return }
+            data.cloudRecord = record
+            data.syncedAccount = user.id
+            data.hasUnsyncedChanges = false
+            isBackedUp = true
+            await save()
+        } catch {
+            log.error("Sync failed: \((error as NSError).code, privacy: .public)")
+            isBackedUp = false
+        }
     }
 
     // MARK: - Changing data
 
     /// Changes saved data and saves it. Contacts are renumbered from their order.
     func update(_ change: (inout AppSnapshot) -> Void) {
+        let synced = data.cloudRecord
         change(&data)
         data.contacts = data.contacts.renumbered()
+        if data.cloudRecord != synced {
+            data.hasUnsyncedChanges = true
+            scheduleSync(after: .seconds(2))
+        }
         data.emergencySnapshot = EmergencySnapshot(current: emergency.state, outbox: emergency.outbox)
         applySettings()
         Task { await save() }
@@ -221,15 +333,47 @@ final class AppModel {
     func completeSetup() { update { $0.isSetupComplete = true } }
     func setProtection(_ isOn: Bool) { update { $0.settings.isProtectionOn = isOn } }
 
-    /// Signs out and removes this person's details from the device.
+    /// Removes this device's push registration, ends the session and clears this person's details from the
+    /// phone, so the next person to use it sees nothing of theirs.
     func signOut() async throws {
+        try requireNoActiveEmergency()
+        try await env.push.unregister()
         try await env.auth.signOut()
-        update { $0 = AppSnapshot(hasSeenOnboarding: true) }
+        clearAccountData()
     }
 
+    /// The server deletes the account and everything stored with it (and the device's registration), then
+    /// the phone forgets it too.
     func deleteAccount() async throws {
+        try requireNoActiveEmergency()
         try await env.auth.deleteAccount()
-        update { $0 = AppSnapshot(hasSeenOnboarding: true) }
+        clearAccountData()
+    }
+
+    /// An active emergency or an undelivered "I'm OK" belongs to this account; ending the session would strand it.
+    private func requireNoActiveEmergency() throws {
+        if let message = activeEmergencyProblem { throw ServiceUnavailable(message: message) }
+    }
+
+    private var activeEmergencyProblem: String? {
+        switch emergency.state {
+        case .countdown, .alerting: "End the emergency first. Your circle is relying on this account."
+        case .idle, .resolved:
+            emergency.outbox.isEmpty
+                ? nil : "RescueMate is still telling your circle you're safe. Try again once you're online."
+        }
+    }
+
+    /// Not through `update`: nothing of this must reach the server as an edit.
+    private func clearAccountData() {
+        syncing?.cancel()
+        syncing = nil
+        incomingAlert = nil
+        isBackedUp = true
+        data = AppSnapshot(hasSeenOnboarding: true)
+        data.emergencySnapshot = EmergencySnapshot(current: emergency.state, outbox: emergency.outbox)
+        applySettings()
+        Task { await save() }
     }
 
     private func applySettings() {

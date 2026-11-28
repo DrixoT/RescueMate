@@ -1,14 +1,18 @@
+import GoogleSignIn
 import SwiftUI
 
 @main
 struct RescueMateApp: App {
+    @UIApplicationDelegateAdaptor private var delegate: AppDelegate
     @State private var eclipse = EclipseController()
     @State private var model: AppModel
     private let showsGallery: Bool
 
     init() {
         let launch = LaunchOptions(arguments: ProcessInfo.processInfo.arguments)
-        _model = State(initialValue: AppModel(env: launch.environment(), screen: launch.screen))
+        let model = AppModel(env: launch.environment(), screen: launch.screen)
+        _model = State(initialValue: model)
+        AppDelegate.model = model
         showsGallery = launch.screen == .gallery
     }
 
@@ -18,6 +22,7 @@ struct RescueMateApp: App {
                 .environment(model)
                 .environment(eclipse)
                 .preferredColorScheme(.dark)
+                .onOpenURL { _ = GIDSignIn.sharedInstance.handle($0) }
         }
     }
 }
