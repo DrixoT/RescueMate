@@ -5,6 +5,9 @@ options:
     iOS: "26.0"
   createIntermediateGroups: true
   generateEmptyDirectories: true
+packages:
+  RescueMateCore:
+    path: Core
 settings:
   base:
     SWIFT_VERSION: "6.0"
@@ -35,12 +38,37 @@ targets:
         UIAppFonts:
           - Orbitron.ttf
         ITSAppUsesNonExemptEncryption: false
+        UIBackgroundModes:
+          - location
+          - bluetooth-central
+          - audio
+          - remote-notification
+        NSLocationWhenInUseUsageDescription: Your location is sent to the people in your circle only when you need help, so they can find you.
+        NSLocationAlwaysAndWhenInUseUsageDescription: If you fall or need help while RescueMate is in the background, your circle can still see where you are.
+        NSMotionUsageDescription: RescueMate uses motion to notice a hard fall, so it can check on you and alert your circle if you don't answer.
+        NSMicrophoneUsageDescription: The assistant listens when you talk to it, so you can ask for help hands-free.
+        NSSpeechRecognitionUsageDescription: Your words are turned into text on this iPhone so the assistant can understand you.
+        NSBluetoothAlwaysUsageDescription: RescueMate connects to your heart-rate sensor to watch for an unusual heart rate.
+        NSContactsUsageDescription: Choose people from your contacts to add to your circle. Only the people you pick are saved.
+        NSFaceIDUsageDescription: Face ID keeps your medical details private on this iPhone.
+        NSHealthShareUsageDescription: RescueMate reads your heart rate from Health to notice when it is unusually high or low.
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.drixot.rescuemate.ios
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+    dependencies:
+      - package: RescueMateCore
+    entitlements:
+      path: RescueMate/App/RescueMate.entitlements
+      properties:
+        com.apple.developer.applesignin:
+          - Default
+        aps-environment: development
+        com.apple.developer.healthkit: true
+        com.apple.developer.healthkit.access: []
+        com.apple.developer.usernotifications.time-sensitive: true
   RescueMateTests:
     type: bundle.unit-test
     platform: iOS
