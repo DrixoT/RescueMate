@@ -8,7 +8,7 @@ import type {
 import {
   ARM_LIMITS, EmergencyAction, LATE_ARM_LIMIT, Limit, RETENTION, TOKEN_LIMITS, admit, transition,
 } from "./state";
-import { Deps, StoredEmergency, emergencyRef, limitsRef, privateRef, sha256, ts } from "./store";
+import { Deps, StoredEmergency, emergencyRef, endedEarlyRef, limitsRef, privateRef, sha256, ts } from "./store";
 import { armFrom, deviceFrom, idFrom, locationFrom, refuse, requireEmpty, resolveFrom } from "./validation";
 
 // The logic behind each callable. `uid` is always the verified Auth uid.
@@ -67,8 +67,20 @@ export async function armEmergency(d: Deps, uid: string, data: unknown): Promise
   const ref = emergencyRef(d.db, uid, request.id);
   const limits = limitsRef(d.db, uid);
   const emergency = await d.db.runTransaction(async (tx) => {
-    const [existing, limitSnap] = await tx.getAll(ref, limits);
-    if (existing!.exists) return { emergency: existing!.data() as StoredEmergency, late: false };
+    const [existing, limitSnap, endedEarly] = await tx.getAll(ref, limits, endedEarlyRef(d.db, uid, request.id));
+    if (existing!.exists) {
+      const stored = existing!.data() as StoredEmergency;
+      // A repeat whose deadline has passed is the phone saying "alert now" after the first arm's reply was
+      // lost. Without this the phone shows alerting while the server waits for the original deadline.
+      if (stored.status !== "armed" || request.deadline > now) return { emergency: stored, late: false };
+      tx.update(ref, { status: transition("armed", "alert"), alertingAt: ts(now), nextCheckAt: now, updatedAt: ts(now) });
+      logger.info("emergency alerting", { id: request.id, via: "repeatArm" });
+      return { emergency: { ...stored, status: "alerting" as EmergencyStatus }, late: true };
+    }
+    // The person already said they were OK and that call overtook this one on a slow network.
+    if (endedEarly!.exists) {
+      refuse("failed-precondition", "already-ended", "This emergency was cancelled. Start a new one if you need help.");
+    }
     if (request.deadline < now - LATE_ARM_LIMIT) {
       refuse("failed-precondition", "too-old", "This emergency is too old to alert. Start a new one.");
     }
@@ -129,9 +141,17 @@ function refusal(action: EmergencyAction, status: EmergencyStatus): [ErrorReason
 async function step(d: Deps, uid: string, id: string, action: EmergencyAction,
   patch: (now: number) => Record<string, unknown>): Promise<{ emergency: StoredEmergency; moved: boolean }> {
   const ref = emergencyRef(d.db, uid, id);
-  return d.db.runTransaction(async (tx) => {
+  const found = await d.db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
-    if (!snap.exists) refuse("not-found", "not-found", "No such emergency.");
+    if (!snap.exists) {
+      // A cancel or an all-clear can overtake its own arm. Record that the person ended it, so the arm
+      // alerts nobody when it lands; the refusal below is thrown after this commits.
+      if (action === "cancel" || action === "resolve") {
+        const now = d.now();
+        tx.set(endedEarlyRef(d.db, uid, id), { at: ts(now), expiresAt: ts(now + RETENTION) });
+      }
+      return undefined;
+    }
     const emergency = snap.data() as StoredEmergency;
     const next = transition(emergency.status, action);
     if (!next) {
@@ -144,6 +164,8 @@ async function step(d: Deps, uid: string, id: string, action: EmergencyAction,
     tx.update(ref, fields);
     return { emergency: { ...emergency, status: next }, moved: true };
   });
+  if (!found) refuse("not-found", "not-found", "No such emergency.");
+  return found!;
 }
 
 export async function cancelEmergency(d: Deps, uid: string, data: unknown): Promise<EmergencyResponse> {

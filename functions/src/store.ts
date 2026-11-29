@@ -53,6 +53,9 @@ export const privateRef = (emergency: DocumentReference) => emergency.collection
 export const attemptRef = (emergency: DocumentReference, attemptId: string) =>
   emergency.collection("attempts").doc(attemptId);
 export const limitsRef = (db: Firestore, uid: string) => db.doc(`users/${uid}/private/limits`);
+
+/** Left when a cancel or an all-clear arrives before its own arm, so that arm alerts nobody when it lands. */
+export const endedEarlyRef = (db: Firestore, uid: string, id: string) => db.doc(`users/${uid}/private/ended-${id}`);
 export const smsRouteRef = (db: Firestore, phone: string) => db.collection("smsRoutes").doc(sha256(phone));
 
 /** Cloud Tasks ids are global per queue, so they are derived from owner and id together. */

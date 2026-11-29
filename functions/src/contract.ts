@@ -28,6 +28,7 @@
  * | app-check        | unauthenticated     | yes       | App Check token missing or invalid. |
  * | invalid          | invalid-argument    | yes       | The payload breaks a rule in this file. A client bug. |
  * | not-found        | not-found           | yes       | No emergency with that id belongs to the caller. |
+ * |                  |                     |           | For a cancel or an all-clear the server remembers the id: a later arm for it alerts nobody. |
  * | already-alerting | failed-precondition | yes       | cancelEmergency after contacts were alerted: send resolveEmergency instead. |
  * | already-ended    | failed-precondition | yes       | The emergency is resolved, cancelled or failed; nothing more to do. |
  * | not-alerted      | failed-precondition | yes       | resolveEmergency while still armed: send cancelEmergency instead. |
@@ -110,9 +111,12 @@ export interface EmergencyIdRequest {
 /**
  * Arms the dead-man switch. The server alerts the contacts at `deadline`
  * unless `cancelEmergency` commits first, even if the phone dies.
- * Calling it again with the same id returns the existing emergency
- * unchanged; the other fields of the repeat call are ignored, so a client
- * that could not reach the server keeps retrying the same id and deadline.
+ * Calling it again with the same id returns the existing emergency; the
+ * other fields of the repeat call are ignored, with one exception: a repeat
+ * whose `deadline` has passed moves an emergency that is still armed to
+ * alerting at once (the person chose "alert now" while the first reply was
+ * lost). If a cancel or an all-clear for this id arrived first, the arm is
+ * refused as `already-ended` and nothing is stored.
  * Limits: 3 new emergencies per rolling hour, 10 per rolling day.
  */
 export interface ArmEmergencyRequest extends EmergencyIdRequest {

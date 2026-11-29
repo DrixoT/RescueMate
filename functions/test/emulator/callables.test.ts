@@ -317,3 +317,50 @@ test("the callable guard refuses without auth or App Check and hides unexpected 
   await assert.rejects(callables.guarded({ auth: { uid: "u" }, app: {}, data: {} }, true, bare),
     refused("internal", "internal"));
 });
+
+test("a cancel that overtakes its own arm stops that arm from ever alerting", async () => {
+  const w = world();
+  const owner = uid();
+  const request = armRequest(w.clock);
+  await assert.rejects(callables.cancelEmergency(w.deps, owner, { id: request.id }), refused("not-found", "not-found"));
+  await assert.rejects(callables.armEmergency(w.deps, owner, request), refused("failed-precondition", "already-ended"));
+  assert.equal(await emergency(owner, request.id), undefined, "the late arm stores nothing");
+  assert.equal(w.scheduled.length, 0, "and schedules nothing");
+  assert.equal(w.telephony.sent.length, 0);
+});
+
+test("an all-clear that overtakes a late arm stops that arm too, even past its deadline", async () => {
+  const w = world();
+  const owner = uid();
+  const request = armRequest(w.clock);
+  await assert.rejects(callables.resolveEmergency(w.deps, owner, { id: request.id, outcome: "safe" }), refused("not-found", "not-found"));
+  w.clock.now = request.deadline + MINUTE;
+  await assert.rejects(callables.armEmergency(w.deps, owner, request), refused("failed-precondition", "already-ended"));
+  assert.equal(w.telephony.sent.length, 0);
+});
+
+test("an unknown id does not block another user's or another emergency's arm", async () => {
+  const w = world();
+  const owner = uid();
+  const request = armRequest(w.clock);
+  await assert.rejects(callables.cancelEmergency(w.deps, uid(), { id: request.id }), refused("not-found", "not-found"));
+  await assert.rejects(callables.alertNow(w.deps, owner, { id: request.id }), refused("not-found", "not-found"));
+  assert.equal((await callables.armEmergency(w.deps, owner, request)).status, "armed");
+});
+
+test("a repeat arm whose deadline has passed alerts now instead of waiting for the first deadline", async () => {
+  const w = world();
+  const owner = uid();
+  const request = armRequest(w.clock);
+  await callables.armEmergency(w.deps, owner, request);
+  // The phone never saw that reply; the person taps Alert now and the phone re-sends the arm, due now.
+  const again = await callables.armEmergency(w.deps, owner, { ...request, deadline: w.clock.now });
+  assert.equal(again.status, "alerting");
+  const stored = await emergency(owner, request.id);
+  assert.equal(stored?.status, "alerting");
+  assert.equal(stored?.nextCheckAt, w.clock.now);
+  assert.equal(w.scheduled.filter((s) => s.name === "now").length, 1);
+  const third = await callables.armEmergency(w.deps, owner, { ...request, deadline: w.clock.now });
+  assert.equal(third.status, "alerting");
+  assert.equal(w.scheduled.filter((s) => s.name === "now").length, 1, "a further repeat dispatches nothing new");
+});
