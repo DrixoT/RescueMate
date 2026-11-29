@@ -275,7 +275,8 @@ struct SetupView: View {
         .padding(.bottom, Spacing.s)
         .frame(maxWidth: .infinity)
         .background(alignment: .bottom) {
-            BottomFade()
+            // Opaque from just above the button, so a card scrolling behind is black before it reaches it.
+            BottomFade(feather: Spacing.xl)
                 .ignoresSafeArea(edges: .bottom)
         }
     }
