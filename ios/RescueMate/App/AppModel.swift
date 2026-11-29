@@ -3,23 +3,6 @@ import Observation
 import os
 import RescueMateCore
 
-/// An alert from someone else in the circle, shown over everything until it is closed.
-struct IncomingAlert: Identifiable, Equatable {
-    var id: String
-    /// The sender's account, verified by the server read. The call-back number comes from the contact linked
-    /// to it, never from a name.
-    var ownerUID: String
-    var senderName: String
-    var kind: TriggerKind
-    var location: Coordinate?
-    var receivedAt: Date
-    /// What they chose to share for this alert; loaded after the alert is on screen, so it may arrive late.
-    /// Cleared when they mark themselves safe: it is shared for as long as they need help.
-    var medical: IncomingMedical?
-    /// They marked themselves safe while this alert was open.
-    var isResolved = false
-}
-
 /// One thing that stops RescueMate from working fully, with what fixes it.
 struct ReadinessItem: Identifiable, Equatable {
     /// Approximate location is a `.location` item (it applies only once location is allowed), and a failed
@@ -302,33 +285,35 @@ final class AppModel {
         case .openEmergency:
             break // The emergency layer covers the app whenever an emergency is active.
         case .incoming(let ownerUID, let emergencyID):
+            // A second push for the alert already on screen changes nothing: its watch is following it.
+            guard incomingAlert?.id != emergencyID || incomingAlert?.ownerUID != ownerUID else { return }
             Task { [weak self] in
-                guard let self, var alert = await env.push.incomingAlert(ownerUID: ownerUID, emergencyID: emergencyID)
-                else { return }
-                // A second push for the same alert keeps what is already on screen.
-                if incomingAlert?.id == alert.id { alert.medical = incomingAlert?.medical }
-                let isNew = incomingAlert?.id != alert.id
+                guard let self, let alert = await env.push.incomingAlert(ownerUID: ownerUID, emergencyID: emergencyID),
+                      incomingAlert?.id != alert.id else { return }
                 incomingAlert = alert
-                if isNew { watchIncoming(alert, ownerUID: ownerUID, emergencyID: emergencyID) }
-                // Never in front of the alert: shown only if that alert is still the one on screen.
-                guard alert.medical == nil,
-                      let medical = await env.push.incomingMedical(ownerUID: ownerUID, emergencyID: emergencyID),
-                      incomingAlert?.id == alert.id, incomingAlert?.isResolved == false else { return }
+                watchIncoming(alert)
+                // Never in front of the alert, and kept only while that alert is still the one on screen. The
+                // alert itself decides whether it may be shown (`IncomingAlert.medical`).
+                guard let medical = await env.push.incomingMedical(ownerUID: ownerUID, emergencyID: emergencyID),
+                      incomingAlert?.id == alert.id else { return }
                 incomingAlert?.medical = medical
             }
         }
     }
 
-    /// While an incoming alert is open: once its sender is safe the screen says so and their medical details
-    /// go, since they were shared for as long as they needed help. Stops when the alert is closed or replaced.
-    private func watchIncoming(_ alert: IncomingAlert, ownerUID: String, emergencyID: String) {
-        let resolved = env.push.incomingResolved(ownerUID: ownerUID, emergencyID: emergencyID)
+    /// While an incoming alert is open it follows the server: the sender's status and location, and whether
+    /// what is shown is still confirmed. Once they are safe, or the alert can no longer be read, their medical
+    /// details go. Stops when the alert is closed or replaced.
+    private func watchIncoming(_ alert: IncomingAlert) {
+        let updates = env.push.incomingUpdates(ownerUID: alert.ownerUID, emergencyID: alert.id)
         incomingWatch = Task { [weak self] in
-            for await _ in resolved {
+            for await event in updates {
                 guard let self, !Task.isCancelled, incomingAlert?.id == alert.id else { return }
-                incomingAlert?.medical = nil
-                incomingAlert?.isResolved = true
+                incomingAlert?.apply(event)
             }
+            // Ended without being cancelled: nothing follows the alert any more, so nothing on it is live.
+            guard let self, !Task.isCancelled, incomingAlert?.id == alert.id else { return }
+            incomingAlert?.apply(.lost)
         }
     }
 

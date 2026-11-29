@@ -58,15 +58,17 @@ protocol CloudPush: Sendable {
     /// Removes this device's registration, so the account's alerts stop reaching this phone. Before sign-out;
     /// throws when the server could not be told, so the caller does not sign out with the device still listed.
     func unregister() async throws
-    /// Someone else's emergency, read by path from the server and checked, after their push arrived or was
-    /// tapped. `nil` when it cannot be read, fails a check, or no longer needs help.
+    /// Someone else's emergency, read by path and checked, after their push arrived or was tapped. `nil` when
+    /// it cannot be read, fails a check, or no longer needs help. Not live when served from this phone's cache.
     func incomingAlert(ownerUID: String, emergencyID: String) async -> IncomingAlert?
-    /// The medical details that person shared with this alert. `nil` when they shared none, or once the
-    /// emergency is no longer alerting (the server refuses the read then); never worth waiting for.
+    /// The medical details that person shared with this alert, read from the server (never a cache). `nil`
+    /// when they shared none, or once the emergency is no longer alerting (the server refuses the read then);
+    /// never worth waiting for.
     func incomingMedical(ownerUID: String, emergencyID: String) async -> IncomingMedical?
-    /// Yields once and ends when that person's emergency is resolved (they marked themselves safe). Ends
-    /// without yielding when it can no longer be read or the consumer stops.
-    func incomingResolved(ownerUID: String, emergencyID: String) -> AsyncStream<Void>
+    /// Follows that emergency while its alert is open (`IncomingWatchEvent`): each checked server read, its
+    /// location included; `.unverified` while only a cached read is available or it is reconnecting; `.lost`
+    /// once it can no longer be read. Ends after `.lost`, once they are safe, or when the consumer stops.
+    func incomingUpdates(ownerUID: String, emergencyID: String) -> AsyncStream<IncomingWatchEvent>
 }
 
 // MARK: - Alerting

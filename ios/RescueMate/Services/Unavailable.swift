@@ -67,7 +67,9 @@ struct UnavailablePush: CloudPush {
     func unregister() async throws {}
     func incomingAlert(ownerUID: String, emergencyID: String) async -> IncomingAlert? { nil }
     func incomingMedical(ownerUID: String, emergencyID: String) async -> IncomingMedical? { nil }
-    func incomingResolved(ownerUID: String, emergencyID: String) -> AsyncStream<Void> { finished() }
+    func incomingUpdates(ownerUID: String, emergencyID: String) -> AsyncStream<IncomingWatchEvent> {
+        just(.lost)
+    }
 }
 
 struct UnavailableLocation: LocationService {

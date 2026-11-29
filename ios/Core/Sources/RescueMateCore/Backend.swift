@@ -294,8 +294,14 @@ public struct IncomingEmergency: Equatable, Sendable {
     public var kind: TriggerKind
     /// "alerting", "resolved" or "failed": the only states a linked contact may read.
     public var status: String
+    /// Its timestamp is the earliest the server can have stored it: the document's `createdAt`. The server
+    /// keeps no time per fix and its `updatedAt` also moves for a contact's response, so a later fix's time is
+    /// known only from watching the location change (`IncomingAlert.apply`).
     public var location: Coordinate?
+    /// When the circle started being alerted; set for every alerting or failed emergency.
     public var alertingAt: Date?
+    /// The document's last write of any kind.
+    public var updatedAt: Date?
 
     /// The people who still need to act: alerting, or failed (nobody was reached). Resolved means safe.
     public var needsHelp: Bool { status != "resolved" }
@@ -315,9 +321,10 @@ public struct IncomingEmergency: Equatable, Sendable {
         self.kind = kind
         self.status = status
         location = (fields["location"] as? [String: Any]).flatMap {
-            Self.coordinate($0, at: fields["updatedAt"] as? Date ?? fields["alertingAt"] as? Date)
+            Self.coordinate($0, at: fields["createdAt"] as? Date)
         }
         alertingAt = fields["alertingAt"] as? Date
+        updatedAt = fields["updatedAt"] as? Date
     }
 
     public static func isEmergencyID(_ value: String) -> Bool {
