@@ -251,10 +251,12 @@ export async function registerDevice(d: Deps, uid: string, data: unknown): Promi
   const mine = d.db.doc(`users/${uid}/devices/${deviceId}`);
   // A token belongs to one install; drop it from any account it was on before.
   const elsewhere = await d.db.collectionGroup("devices").where("token", "==", token).get();
-  const batch = d.db.batch();
-  for (const doc of elsewhere.docs) if (doc.ref.path !== mine.path) batch.delete(doc.ref);
-  batch.set(mine, { platform, token, updatedAt: ts(d.now()) });
-  await batch.commit();
+  await d.db.runTransaction(async (tx) => {
+    // Read in this transaction, so a registration racing deleteMyData is either erased by it or refused here.
+    if ((await tx.get(deletedUserRef(d.db, uid))).exists) refuse("unauthenticated", "unauthenticated", SIGNED_OUT);
+    for (const doc of elsewhere.docs) if (doc.ref.path !== mine.path) tx.delete(doc.ref);
+    tx.set(mine, { platform, token, updatedAt: ts(d.now()) });
+  });
   return { deviceId };
 }
 

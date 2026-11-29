@@ -524,3 +524,22 @@ test("oneUnsupportedSavedContactDoesNotSilenceTheValidCircle", async () => {
   await assert.rejects(callables.armEmergency(w.deps, uid(), armRequest(w.clock, { contacts: contacts.slice(1, 3) })),
     refused("invalid-argument", "invalid", "Invalid contact phone."));
 });
+
+test("lateRegisterCommitCannotResurrectSignedOutDevice: not after the account is deleted", async () => {
+  const w = world();
+  const token = `fcm-${"y".repeat(40)}`;
+  const gone = uid();
+  await callables.deleteUserData(w.deps, gone, {});
+  await assert.rejects(callables.registerDevice(w.deps, gone, { platform: "ios", token }),
+    refused("unauthenticated", "unauthenticated"));
+  assert.equal((await db.collection(`users/${gone}/devices`).get()).size, 0);
+  // A registration racing the deletion either lands first and is erased, or is refused.
+  for (let round = 0; round < 3; round++) {
+    const racer = uid();
+    await Promise.allSettled([
+      callables.registerDevice(w.deps, racer, { platform: "ios", token: `${token}${round}` }),
+      callables.deleteUserData(w.deps, racer, {}),
+    ]);
+    assert.equal((await db.collection(`users/${racer}/devices`).get()).size, 0, "no device outlives the account");
+  }
+});
