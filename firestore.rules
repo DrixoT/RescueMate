@@ -1,8 +1,9 @@
 rules_version = '2';
 
 // Clients read and write only their own profile data. Emergencies, attempts,
-// rate limits and reply routes are written only by Cloud Functions (the
-// Admin SDK bypasses these rules). Anything not matched here is denied.
+// rate limits (limits/), deletion barriers (deletedUsers/) and reply routes
+// are written only by Cloud Functions (the Admin SDK bypasses these rules).
+// Anything not matched here is denied.
 service cloud.firestore {
   match /databases/{database}/documents {
     function isOwner(uid) {

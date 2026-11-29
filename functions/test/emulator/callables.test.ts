@@ -25,7 +25,7 @@ test("arm is idempotent: same id returns the same emergency and schedules nothin
   assert.deepEqual(first, { id: request.id, status: "armed", deadline: request.deadline });
   const again = await callables.armEmergency(w.deps, owner, { ...request, deadline: request.deadline + MINUTE });
   assert.deepEqual(again, first);
-  const limits = (await db.doc(`users/${owner}/private/limits`).get()).data();
+  const limits = (await db.doc(`limits/${owner}`).get()).data();
   assert.equal(limits?.arms.length, 1, "a repeat does not count against the limit");
   assert.equal(w.scheduled.filter((s) => s.name === "deadline").length, 2, "repeat re-enqueues; Cloud Tasks dedupes by id");
   const stored = await emergency(owner, request.id);
@@ -253,7 +253,7 @@ test("a retry of a late arm returns the same emergency without a second dispatch
   assert.equal(w.telephony.to(request.contacts[0]!.phone, "sms").length, 1);
   assert.equal(w.telephony.to(request.contacts[0]!.phone, "call").length, 1);
   assert.equal(Object.keys(await attempts(owner, request.id)).filter((k) => k.startsWith("sms-")).length, 3);
-  const limits = (await db.doc(`users/${owner}/private/limits`).get()).data();
+  const limits = (await db.doc(`limits/${owner}`).get()).data();
   assert.equal(limits?.arms.length, 1);
   // Even once its deadline is over 6 hours old, the existing one is returned.
   w.clock.tick(7 * HOUR);
@@ -268,7 +268,7 @@ test("a first arm over 6 hours late is refused as too-old and stores nothing", a
     refused("failed-precondition", "too-old", "This emergency is too old to alert. Start a new one."));
   assert.equal(await emergency(owner, request.id), undefined);
   assert.equal(w.scheduled.length, 0);
-  assert.equal((await db.doc(`users/${owner}/private/limits`).get()).exists, false);
+  assert.equal((await db.doc(`limits/${owner}`).get()).exists, false);
 });
 
 test("late arms still count against the rate limit", async () => {
@@ -380,4 +380,37 @@ test("a repeat arm whose deadline has passed alerts now instead of waiting for t
   const third = await callables.armEmergency(w.deps, owner, { ...request, deadline: w.clock.now });
   assert.equal(third.status, "alerting");
   assert.equal(w.scheduled.filter((s) => s.name === "now").length, 1, "a further repeat dispatches nothing new");
+});
+
+test("deletedOrDisabledUserCannotSpendWithAnUnexpiredJWT", async () => {
+  // The callable runtime verifies the JWT without checking revocation; the guard asks about the account.
+  const auth = { uid: "u", token: { auth_time: 1_700_000_000 } };
+  let ran = 0;
+  const spend = async () => { ran++; return "sent"; };
+  await assert.rejects(callables.guarded({ auth, app: {}, data: {} }, true, spend, async () => false),
+    refused("unauthenticated", "unauthenticated"));
+  assert.equal(ran, 0, "nothing runs for a deleted, disabled or revoked account");
+  assert.equal(await callables.guarded({ auth, app: {}, data: {} }, true, spend, async () => true), "sent");
+  const down = async () => { throw new Error("auth backend unavailable"); };
+  assert.equal(await callables.guarded({ auth, app: {}, data: {} }, true, spend, down), "sent",
+    "an Auth outage never blocks an alarm; the JWT itself was verified");
+
+  // Deleting the data neither resets the budget nor lets a still-valid token arm again.
+  const w = world();
+  const owner = uid();
+  for (let i = 0; i < 3; i++) await callables.armEmergency(w.deps, owner, armRequest(w.clock));
+  await callables.deleteUserData(w.deps, owner, {});
+  await assert.rejects(callables.armEmergency(w.deps, owner, armRequest(w.clock)), refused("unauthenticated", "unauthenticated"));
+  assert.equal((await db.doc(`limits/${owner}`).get()).data()?.arms.length, 3, "the budget outlives the account data");
+  assert.equal((await db.collection(`users/${owner}/emergencies`).get()).size, 0);
+
+  // An arm racing the deletion either lands first and is erased, or is refused.
+  for (let round = 0; round < 3; round++) {
+    const racer = uid();
+    await Promise.allSettled([
+      callables.armEmergency(w.deps, racer, armRequest(w.clock)),
+      callables.deleteUserData(w.deps, racer, {}),
+    ]);
+    assert.equal((await db.collection(`users/${racer}/emergencies`).get()).size, 0, "nothing survives the deletion");
+  }
 });

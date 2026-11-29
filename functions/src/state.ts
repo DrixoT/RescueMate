@@ -30,6 +30,17 @@ export function isFinal(status: EmergencyStatus): boolean {
   return status === "resolved" || status === "cancelled" || status === "failed";
 }
 
+/**
+ * Whether the account behind a verified ID token may still act: not disabled,
+ * and the token not issued before a revocation. The same rule as Admin's
+ * verifyIdToken(token, true), which the callable runtime does not apply.
+ */
+export function accountIsLive(user: { disabled: boolean; tokensValidAfterTime?: string }, authTime?: number): boolean {
+  if (user.disabled) return false;
+  if (!user.tokensValidAfterTime || authTime === undefined) return true;
+  return authTime * 1000 >= new Date(user.tokensValidAfterTime).getTime();
+}
+
 export interface Limit { windowMs: number; max: number }
 
 export const ARM_LIMITS: Limit[] = [{ windowMs: HOUR, max: 3 }, { windowMs: DAY, max: 10 }];

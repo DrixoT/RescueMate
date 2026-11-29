@@ -62,7 +62,10 @@ export const privateRef = (emergency: DocumentReference) => emergency.collection
 export const sharedMedicalRef = (emergency: DocumentReference) => emergency.collection("shared").doc("medical");
 export const attemptRef = (emergency: DocumentReference, attemptId: string) =>
   emergency.collection("attempts").doc(attemptId);
-export const limitsRef = (db: Firestore, uid: string) => db.doc(`users/${uid}/private/limits`);
+/** Outside users/{uid}, so deleting the account data never resets its budget. TTL removes it once idle. */
+export const limitsRef = (db: Firestore, uid: string) => db.doc(`limits/${uid}`);
+/** Written before an account's data is erased; arming checks it in the same transaction. */
+export const deletedUserRef = (db: Firestore, uid: string) => db.doc(`deletedUsers/${uid}`);
 
 /** Left when a cancel or an all-clear arrives before its own arm, so that arm alerts nobody when it lands. */
 export const endedEarlyRef = (db: Firestore, uid: string, id: string) => db.doc(`users/${uid}/private/ended-${id}`);

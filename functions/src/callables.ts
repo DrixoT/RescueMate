@@ -6,25 +6,45 @@ import type {
   RegisterDeviceResponse,
 } from "./contract";
 import {
-  ARM_LIMITS, EmergencyAction, LATE_ARM_LIMIT, Limit, RETENTION, TOKEN_LIMITS, admit, transition,
+  ARM_LIMITS, DAY, EmergencyAction, LATE_ARM_LIMIT, Limit, RETENTION, TOKEN_LIMITS, admit, transition,
 } from "./state";
-import { Deps, StoredEmergency, emergencyRef, endedEarlyRef, limitsRef, privateRef, sha256, sharedMedicalRef, ts } from "./store";
+import {
+  Deps, StoredEmergency, deletedUserRef, emergencyRef, endedEarlyRef, limitsRef, privateRef, sha256, sharedMedicalRef, ts,
+} from "./store";
 import { armFrom, deviceFrom, idFrom, locationFrom, refuse, requireEmpty, resolveFrom } from "./validation";
 
 // The logic behind each callable. `uid` is always the verified Auth uid.
 
+/** Whether the account still exists, is enabled and has not revoked the token signed in at `authTime`. */
+export type AccountCheck = (uid: string, authTime: number | undefined) => Promise<boolean>;
+
+const SIGNED_OUT = "Your session has ended. Sign in again to continue.";
+
 /**
  * Auth, App Check and error hygiene around every callable: any refusal has a
  * contract reason, and anything unexpected becomes a transient "internal".
+ * With `live`, a deleted, disabled or revoked account is refused even though
+ * its unexpired JWT still verifies. An Auth outage lets the call through: the
+ * JWT itself was verified, and an alarm must not wait on Auth.
  */
 export async function guarded<T>(
-  request: { auth?: { uid: string }; app?: unknown; data: unknown }, enforceAppCheck: boolean,
-  handler: (uid: string, data: unknown) => Promise<T>,
+  request: { auth?: { uid: string; token?: { auth_time?: number } }; app?: unknown; data: unknown },
+  enforceAppCheck: boolean, handler: (uid: string, data: unknown) => Promise<T>, live?: AccountCheck,
 ): Promise<T> {
   if (!request.auth) refuse("unauthenticated", "unauthenticated", "Sign in to continue.");
   if (enforceAppCheck && !request.app) refuse("unauthenticated", "app-check", "This app could not be verified.");
+  const { uid } = request.auth;
+  if (live) {
+    let ok = true;
+    try {
+      ok = await live(uid, request.auth.token?.auth_time);
+    } catch (error) {
+      logger.warn("account check unavailable", { code: (error as { code?: unknown }).code ?? "unknown" });
+    }
+    if (!ok) refuse("unauthenticated", "unauthenticated", SIGNED_OUT);
+  }
   try {
-    return await handler(request.auth.uid, request.data);
+    return await handler(uid, request.data);
   } catch (error) {
     if (error instanceof HttpsError && (error.details as { reason?: unknown } | undefined)?.reason) throw error;
     // Codes only: provider and database errors can quote user data.
@@ -57,7 +77,7 @@ async function takeSlot(d: Deps, uid: string, field: "arms" | "tokens", limits: 
     const times = ((await tx.get(ref)).get(field) as number[] | undefined) ?? [];
     const next = admit(times, d.now(), limits);
     if (!next) refuse("resource-exhausted", "rate-limited", message);
-    tx.set(ref, { [field]: next }, { merge: true });
+    tx.set(ref, { [field]: next, expiresAt: ts(d.now() + DAY) }, { merge: true });
   });
 }
 
@@ -67,7 +87,10 @@ export async function armEmergency(d: Deps, uid: string, data: unknown): Promise
   const ref = emergencyRef(d.db, uid, request.id);
   const limits = limitsRef(d.db, uid);
   const emergency = await d.db.runTransaction(async (tx) => {
-    const [existing, limitSnap, endedEarly] = await tx.getAll(ref, limits, endedEarlyRef(d.db, uid, request.id));
+    const [existing, limitSnap, endedEarly, deleted] =
+      await tx.getAll(ref, limits, endedEarlyRef(d.db, uid, request.id), deletedUserRef(d.db, uid));
+    // Read in this transaction, so an arm racing deleteMyData is either erased by it or refused here.
+    if (deleted!.exists) refuse("unauthenticated", "unauthenticated", SIGNED_OUT);
     if (existing!.exists) {
       const stored = existing!.data() as StoredEmergency;
       // A repeat whose deadline has passed is the phone saying "alert now" after the first arm's reply was
@@ -106,7 +129,7 @@ export async function armEmergency(d: Deps, uid: string, data: unknown): Promise
       contacts: request.contacts, locale: request.locale,
       ...(request.person.medical ? { medical: request.person.medical } : {}),
     };
-    tx.set(limits, { arms }, { merge: true });
+    tx.set(limits, { arms, expiresAt: ts(now + DAY) }, { merge: true });
     tx.create(ref, created);
     tx.create(privateRef(ref), dispatch);
     if (request.person.medical && linkedUids.length) tx.create(sharedMedicalRef(ref), request.person.medical);
@@ -222,6 +245,9 @@ export async function registerDevice(d: Deps, uid: string, data: unknown): Promi
 /** Firestore part of account deletion; index.ts also removes the photo and the Auth user. */
 export async function deleteUserData(d: Deps, uid: string, data: unknown): Promise<DeleteMyDataResponse> {
   requireEmpty(data);
+  // The barrier first, so nothing can recreate the data while it is erased. The rate limits are kept.
+  const now = d.now();
+  await deletedUserRef(d.db, uid).set({ at: ts(now), expiresAt: ts(now + RETENTION) });
   await d.db.recursiveDelete(d.db.doc(`users/${uid}`));
   const routes = await d.db.collection("smsRoutes").where("uid", "==", uid).get();
   await Promise.all(routes.docs.map((doc) => doc.ref.delete()));

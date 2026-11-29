@@ -24,7 +24,9 @@
  *
  * | reason           | code                | permanent | meaning / what the client does |
  * |------------------|---------------------|-----------|--------------------------------|
- * | unauthenticated  | unauthenticated     | yes       | No Auth user. Sign in again. |
+ * | unauthenticated  | unauthenticated     | yes       | No Auth user, or (for arm, alertNow, registerDevice, |
+ * |                  |                     |           | getConversationToken, deleteMyData) the account was deleted, |
+ * |                  |                     |           | disabled or signed out everywhere. Sign in again. |
  * | app-check        | unauthenticated     | yes       | App Check token missing or invalid. |
  * | invalid          | invalid-argument    | yes       | The payload breaks a rule in this file. A client bug. |
  * | not-found        | not-found           | yes       | No emergency with that id belongs to the caller. |
@@ -220,7 +222,9 @@ export interface GetConversationTokenResponse {
 /**
  * Deletes everything under users/{uid}, the profile photo, the reply routes
  * of the caller's emergencies, and finally the Firebase Auth account itself.
- * Any armed or alerting emergency stops. Sign out locally afterwards.
+ * Any armed or alerting emergency stops. Sign out locally afterwards. The
+ * rate-limit log is kept until it ages out (a day), and a token of the deleted
+ * account cannot arm again.
  */
 export type DeleteMyDataRequest = EmptyRequest;
 

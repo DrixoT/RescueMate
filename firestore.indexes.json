@@ -31,6 +31,18 @@
       "indexes": []
     },
     {
+      "collectionGroup": "limits",
+      "fieldPath": "expiresAt",
+      "ttl": true,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "deletedUsers",
+      "fieldPath": "expiresAt",
+      "ttl": true,
+      "indexes": []
+    },
+    {
       "collectionGroup": "private",
       "fieldPath": "expiresAt",
       "ttl": true,
