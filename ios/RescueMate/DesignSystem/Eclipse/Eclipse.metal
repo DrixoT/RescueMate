@@ -89,7 +89,7 @@ inline float rmBump(float x, float s) {
 // One heartbeat (P, Q, R, S, T) as a vertical offset in pt, upward negative. `u` is the distance from the
 // R spike along the line; the beat travels outward, so the earliest wave (P) leads at positive `u`.
 inline float rmBeat(float u) {
-    return -14.0 * (0.12 * rmBump(u - 28.0, 6.0)
+    return -17.0 * (0.12 * rmBump(u - 28.0, 6.0)
                   - 0.18 * rmBump(u - 7.0, 2.5)
                   + 1.00 * rmBump(u, 2.4)
                   - 0.30 * rmBump(u + 6.0, 2.8)
@@ -174,7 +174,13 @@ inline float rmBeat(float u) {
     col *= outsideMask;
 
     // --- Corona ---
-    float t = time * (0.07 + 0.14 * energy + 0.25 * audio);
+    // At high energy (the hold, the countdown) the plasma gets calmer and broader, not faster and finer:
+    // fast fine noise reads as static, not light.
+    float calm = smoothstep(0.5, 1.6, energy);
+    float t = time * (0.07 + 0.14 * min(energy, 0.6) + 0.25 * audio);
+    // Angle from 12 o'clock, clockwise, 0...1: the lit arc (the charge, or the time left) starts there.
+    float angle = fract(atan2(q.x, -q.y) / 6.2831853);
+    float arcLit = ticks.x > 0.001 ? smoothstep(ticks.x + 0.004, ticks.x - 0.004, angle) : 0.0;
     float outside = max(d, 0.0);
     float scaleW = mix(22.0, 72.0, clamp(rad / 420.0, 0.0, 1.0));
     float energyFactor = 1.0 + energy * 0.45 + audio * 1.4;
@@ -189,7 +195,7 @@ inline float rmBeat(float u) {
 
         float n2Blend = smoothstep(w * 6.5, w * 4.0, outside);
         float n2 = (outsideMask > 0.001 && n2Blend > 0.001)
-            ? mix(0.5, rmFbm3(s * 4.3 - float2(t * 0.5, 0.0)), n2Blend)
+            ? mix(0.5, rmFbm3(s * mix(4.3, 2.4, calm) - float2(t * 0.5, 0.0)), n2Blend)
             : 0.5;
 
         // Gentle orbital directional lean so the corona carries physical depth; the tilt of the phone
@@ -202,7 +208,7 @@ inline float rmBeat(float u) {
         float outerFade = smoothstep(maxCoronaReach, maxCoronaReach * 0.42, outside);
         float innerFade = smoothstep(-110.0, -70.0, d);
 
-        float halo = exp(-outside / w) * (0.45 + 0.65 * n2) * outsideMask * outerFade;
+        float halo = exp(-outside / w) * mix(0.45 + 0.65 * n2, 0.72 + 0.28 * n2, calm) * outsideMask * outerFade;
         float halo2 = exp(-outside / (w * 2.4)) * 0.15 * outsideMask * outerFade;
         float rim = exp(-abs(d) / 1.7);
         float rimGlow = exp(-abs(d) / 9.0) * (0.8 + emberMix * 0.35);
@@ -215,7 +221,9 @@ inline float rmBeat(float u) {
 
         coronaCol = basePink * (halo + halo2 + inset)
                   + glowTint * rimGlow
-                  + rimTint * rim * (1.1 + emberMix * 0.95);
+                  + rimTint * rim * (1.1 + emberMix * 0.95)
+                  // The lit arc burns white along the rim, from 12 o'clock clockwise.
+                  + RM_WHITE * (rim * 1.4 + rimGlow * 0.35) * arcLit;
         coronaCol *= bright * corona;
     }
 
@@ -239,21 +247,23 @@ inline float rmBeat(float u) {
         coronaCol += stateLine * ringA * 0.85 * outsideMask;
     }
 
-    // --- Heartbeat line: only while a sensor delivers readings. One beat travels outward per beat ---
+    // --- Heartbeat line: only while a sensor delivers readings. An ECG trace on each side of the orb that
+    // moves outward one complex per measured beat, so any still frame shows a pulse ---
     if (ring.w > 0.001 && ring.z >= 0.0) {
         float py = position.y - center.y;
         float ax = abs(position.x - center.x) - rad;
-        if (abs(py) < 26.0 && ax > 2.0) {
-            float reach = size.x * 0.5 - rad + 40.0;
-            float u = ax - ring.z * reach;
+        if (abs(py) < 30.0 && ax > 2.0) {
+            float spacing = max(size.x * 0.5 - rad, 72.0);
+            float u = ax - ring.z * spacing;
+            u -= spacing * floor(u / spacing + 0.5);
             float y = rmBeat(u);
             float dy = rmBeat(u + 0.5) - rmBeat(u - 0.5);
             float dist = abs(py - y) / sqrt(1.0 + dy * dy);
-            float core = exp(-(dist * dist) / 0.8);
+            float core = exp(-(dist * dist) / 1.1) + 0.28 * exp(-(dist * dist) / 18.0);
             float edge = min(position.x, size.x - position.x);
-            float fade = smoothstep(2.0, 22.0, ax) * smoothstep(0.0, 36.0, edge);
-            float bright = (0.32 + 0.68 * rmBump(u, 22.0)) * (1.0 - 0.45 * ring.z);
-            coronaCol += mix(basePink, baseEmber, 0.25) * core * fade * bright * ring.w * outsideMask;
+            float fade = smoothstep(2.0, 18.0, ax) * smoothstep(0.0, 30.0, edge);
+            float bright = 0.75 + 0.5 * rmBump(u, 14.0);
+            coronaCol += mix(mix(basePink, baseEmber, 0.45), RM_WHITE, 0.15) * core * fade * bright * ring.w * outsideMask;
         }
     }
 
@@ -272,7 +282,7 @@ inline float rmBeat(float u) {
     if (ticks.y > 0.001 || ticks.x > 0.001) {
         float radial = -d;
         if (radial > 4.0 && radial < 20.0) {
-            float f = fract(atan2(q.x, -q.y) / 6.2831853);
+            float f = angle;
             float idx = floor(f * 60.0 + 0.5);
             float df = f - idx / 60.0;
             float across = df * 6.2831853 * rad;
@@ -282,12 +292,13 @@ inline float rmBeat(float u) {
             float len = isLit ? 11.0 : 6.0;
             float inner = 6.0;
             float rMask = smoothstep(inner - 0.8, inner, radial) * smoothstep(inner + len + 0.8, inner + len, radial);
-            float aMask = smoothstep(0.95, 0.35, abs(across));
+            float aMask = isLit ? smoothstep(1.25, 0.45, abs(across)) : smoothstep(0.95, 0.35, abs(across));
             float3 idleCol = mix(float3(1.0), tint.rgb, ticks.z);
-            float3 litCol = mix(mix(basePink, RM_EMBER, 0.15), RM_EMBER, ticks.w);
-            bool leading = isLit && (litTicks - idx) < 3.0;
-            float3 c = isLit ? (leading ? mix(RM_EMBER, RM_WHITE, 0.35) : litCol) : idleCol;
-            float a = isLit ? 0.96 : ticks.y;
+            // Lit marks are white-hot so they read against the pink corona; the countdown's run warmer.
+            float3 litCol = mix(RM_WHITE, RM_EMBER, 0.2 + 0.5 * ticks.w);
+            bool leading = isLit && (litTicks - idx) < 2.0;
+            float3 c = isLit ? (leading ? RM_WHITE * 1.3 : litCol) : idleCol;
+            float a = isLit ? 1.0 : ticks.y;
             col += c * rMask * aMask * a;
         }
     }

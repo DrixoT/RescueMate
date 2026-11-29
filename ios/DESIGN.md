@@ -36,9 +36,10 @@ between states instead of cutting. It is never a picture of something; it is the
 
 Anatomy of an orb, inside out: the dark disc; a ring of 60 fine **rim ticks** just inside the rim (a watch
 bezel); the bright **rim**; the **corona** of plasma; a thin **pulse ring** that leaves the rim and fades
-(once per heartbeat when a sensor is delivering readings, else one slow breath every 5 s); and, only while a
-heart-rate sensor is delivering readings on Guard, a **heartbeat line**: a hairline running from each side of
-the rim to the screen edge with one beat travelling outward per measured beat. No sensor, no line.
+(once per heartbeat when a sensor is delivering readings, else one slow breath every 5 s; always quieter than
+the ticks); and, only while a heart-rate sensor is delivering readings on Guard, a **heartbeat line**: an ECG
+trace on each side of the orb, from the rim to the screen edge, moving outward one complex per measured beat,
+so any still frame shows a pulse. No sensor, no line.
 
 | State | Where | Shape | Hue and behaviour |
 |---|---|---|---|
@@ -47,10 +48,10 @@ the rim to the screen edge with one beat travelling outward per measured beat. N
 | `guarding` | Home, protection on, nothing open | Orb, diameter 52% of width, centre at 40% of height | Pink. Bright corona; pulse ring at the measured heart rate, else every 5 s; heartbeat line only with live readings |
 | `attention` | Home, protection on, a readiness item open | Same orb | Amber corona, ticks and pulse ring at 70% energy; same heart-rate rules |
 | `paused` | Home, protection off | Same orb | Corona at 30%, no pulse ring, no heartbeat line, ticks dim |
-| `charging` | SOS being held | Same orb | The rim ticks light one by one with the finger (60 ticks over 1.5 s), the corona heats toward ember; let go early and the charge falls back on the `fluid` spring, never cuts |
-| `countdown` | Phase 1 | Orb grows to 86% of width | Hot pink, interior plasma at 60%, one shockwave per second; the lit ticks are the time left and go out one second at a time |
+| `charging` | SOS being held | Same orb | A white-hot arc grows clockwise from 12 o'clock on the rim, its ticks lit and staying lit (60 over 1.5 s, complete exactly when the hold completes); the corona brightens and calms rather than flickering; let go early and the arc drains back on the `fluid` spring, never cuts. The disc stays dark |
+| `countdown` | Phase 1 | Orb grows to 86% of width | Hot pink, a clean dark disc under the numerals, one shockwave per second; the lit arc and ticks are the time left and go out one second at a time |
 | `alerting` | Phase 2 | A white-hot cap cropped by the top edge; content starts below its rim | White-hot, steady high energy, no pulses |
-| `safe` | Cancelled and marked-safe screens | The Home orb | Calm, low corona; ticks and pulse ring in `signal` green only when the cancel or all-clear is confirmed (delivered or not needed), otherwise neutral |
+| `safe` | Cancelled and marked-safe screens | The Home orb | Calm, low corona. Confirmed (the cancel or all-clear was delivered, or nothing needed sending): the whole Eclipse turns `signal` green, its ticks green, one slow breath. Not yet confirmed: a quieter pink ring, neutral ticks, no pulse |
 | `voice` | Assist | Orb, diameter 44% of width | Pink. Corona, plasma and the pulse ring follow the audio level |
 | `ambient` | Every other screen | Low arc just under the bottom edge, 45% brightness; only its haze shows | Barely moving; content owns the screen, and the tab bar's glass is never flooded |
 
@@ -183,8 +184,9 @@ explains a state change or follows a finger.
   its resting place from its first frame (no jump on arrival). The `handOff` transition in `Motion.swift`
   is the only screen-to-screen transition in the emergency flow.
 - Lists reveal with a 30 ms stagger, 12 pt rise, once. Never on scroll. Reordering a list moves rows on `fluid`.
-- Numbers change with a numeric content transition, never a cross-fade of the whole label. The countdown
-  counts down with `numericText(countsDown: true)`; under Reduce Motion its digits change at once.
+- Numbers in tiles change with a numeric content transition, never a cross-fade of the whole label. The
+  countdown is the exception: its digits change at once, with no roll or blur (two numerals overlapping at
+  112 pt misread); the rim ticks going out carry its motion.
 - Tab changes cross-fade the content on `fluid` while the Eclipse morphs; sheets use the system presentation.
 - Pressed things go to scale 0.97 on `press` and come back on the same spring; interactive glass adds the
   system's glass response.

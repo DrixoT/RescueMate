@@ -321,13 +321,13 @@ private struct EclipseShaderCanvas: View {
             // Charging and voice inputs bypass the morph springs for instant tactile response.
             let charge = signals.charge(at: now)
             let chargeEnergy = charge * 1.45
-            let chargeFill = charge * 0.85
-            let chargeCorona = charge * 0.55
+                        let chargeCorona = charge * 0.55
             let chargeEmber = max(0, (charge - 0.7) / 0.3) * 0.35
 
             let voice = signals.voiceLevel
             let totalEnergy = max(0, morph.baseEnergy + chargeEnergy + voice * 0.45)
-            let totalFill = min(1.0, max(0, morph.baseFill + chargeFill + voice * 0.5))
+            // The disc stays a clean dark field; only the voice lights its interior, a little.
+            let totalFill = min(1.0, max(0, morph.baseFill + voice * 0.3))
             let totalCorona = max(0, (morph.baseCorona + chargeCorona + voice * 0.2) * (1.0 + breathWave * 0.12))
             let totalEmber = min(1.0, max(0, morph.emberMix + chargeEmber))
 
@@ -480,17 +480,17 @@ nonisolated struct EclipseMorphParameters: Equatable, Sendable, VectorArithmetic
                 centerY: introSettled ? EclipseGeometry.heroCenterY : EclipseGeometry.heroCenterY + 0.12,
                 radiusXInWidth: r, radiusYInWidth: r,
                 baseEnergy: 0.2, baseFill: 0.0, baseCorona: 1.15, emberMix: 0.0,
-                tickAlpha: 0.24, ringStrength: 0.5
+                tickAlpha: 0.24, ringStrength: 0.35
             )
 
         case .guarding(let heartRate):
             // Bright corona; the pulse ring beats; the heartbeat line only with live readings.
-            return orb(energy: 0.28, corona: 1.15, ticks: 0.24, ring: 0.7, trace: heartRate == nil ? 0 : 1)
+            return orb(energy: 0.28, corona: 1.15, ticks: 0.24, ring: 0.4, trace: heartRate == nil ? 0 : 1)
 
         case .attention(let heartRate):
             return orb(
                 energy: 0.2, corona: 1.0, hue: EclipseHue.amber, tintMix: 1,
-                ticks: 0.24, tickTint: 0.6, ring: 0.6, trace: heartRate == nil ? 0 : 1
+                ticks: 0.24, tickTint: 0.6, ring: 0.35, trace: heartRate == nil ? 0 : 1
             )
 
         case .paused:
@@ -506,7 +506,7 @@ nonisolated struct EclipseMorphParameters: Equatable, Sendable, VectorArithmetic
             return EclipseMorphParameters(
                 centerX: EclipseGeometry.countdownCenterX, centerY: EclipseGeometry.countdownCenterY,
                 radiusXInWidth: r, radiusYInWidth: r,
-                baseEnergy: 0.95, baseFill: 0.60, baseCorona: 1.3, emberMix: 0.2,
+                baseEnergy: 0.95, baseFill: 0.0, baseCorona: 1.3, emberMix: 0.2,
                 tickAlpha: 0.14
             )
 
@@ -518,15 +518,16 @@ nonisolated struct EclipseMorphParameters: Equatable, Sendable, VectorArithmetic
                 centerX: EclipseGeometry.alertingCenterX,
                 centerY: EclipseGeometry.alertingRimBottomY - r / aspect,
                 radiusXInWidth: r, radiusYInWidth: r,
-                baseEnergy: 1.2, baseFill: 0.5, baseCorona: 1.25, emberMix: 1.0
+                baseEnergy: 1.2, baseFill: 0.0, baseCorona: 1.25, emberMix: 1.0
             )
 
         case .safe(let confirmed):
-            // Calm: low corona; green ticks and ring only once the cancel or all-clear is confirmed.
-            return orb(
-                energy: 0.04, corona: 0.62, hue: EclipseHue.signal, tintMix: 0,
-                ticks: confirmed ? 0.42 : 0.2, tickTint: confirmed ? 1 : 0, ring: confirmed ? 0.45 : 0.2
-            )
+            // Calm and low. Confirmed: the whole Eclipse goes green and breathes. Not yet: a quiet pink ring
+            // with neutral ticks and no pulse, so the two can never be mistaken for each other.
+            return confirmed
+                ? orb(energy: 0, corona: 0.55, hue: EclipseHue.signal, tintMix: 0.9,
+                      ticks: 0.5, tickTint: 1, ring: 0.3)
+                : orb(energy: 0, corona: 0.45, ticks: 0.18)
 
         case .voice:
             // Orb, diameter 44% of width; corona and plasma follow live audio level.
@@ -534,7 +535,7 @@ nonisolated struct EclipseMorphParameters: Equatable, Sendable, VectorArithmetic
             return EclipseMorphParameters(
                 centerX: EclipseGeometry.voiceCenterX, centerY: EclipseGeometry.voiceCenterY,
                 radiusXInWidth: r, radiusYInWidth: r,
-                baseEnergy: 0.22, baseFill: 0.16, baseCorona: 0.95, emberMix: 0.0,
+                baseEnergy: 0.22, baseFill: 0.0, baseCorona: 0.95, emberMix: 0.0,
                 tickAlpha: 0.14
             )
 
