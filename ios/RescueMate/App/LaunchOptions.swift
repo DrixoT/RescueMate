@@ -14,11 +14,14 @@ enum DemoScreen: String, CaseIterable {
 struct LaunchOptions {
     var isDemo: Bool
     var screen: DemoScreen?
+    /// `-attention`: the preview persona has open readiness items on any screen (for example setup's finish).
+    var wantsAttention = false
 
     init(arguments: [String]) {
         let screen = arguments.firstIndex(of: "-screen").flatMap { index in
             arguments.indices.contains(index + 1) ? DemoScreen(rawValue: arguments[index + 1]) : nil
         }
+        wantsAttention = arguments.contains("-attention")
         #if DEBUG
         isDemo = arguments.contains("-demo") || screen != nil
         self.screen = screen
@@ -30,7 +33,8 @@ struct LaunchOptions {
 
     func environment() -> AppEnvironment {
         guard isDemo else { return .live() }
-        return .preview(signedIn: screen != .signin && screen != .onboarding, attention: screen == .guardAttention)
+        return .preview(signedIn: screen != .signin && screen != .onboarding,
+                        attention: screen == .guardAttention || wantsAttention)
     }
 }
 
