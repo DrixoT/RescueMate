@@ -61,6 +61,9 @@ protocol CloudPush: Sendable {
     /// Someone else's emergency, read by path from the server and checked, after their push arrived or was
     /// tapped. `nil` when it cannot be read, fails a check, or no longer needs help.
     func incomingAlert(ownerUID: String, emergencyID: String) async -> IncomingAlert?
+    /// The medical details that person shared with this alert. `nil` when they shared none, or once the
+    /// emergency is no longer alerting (the server refuses the read then); never worth waiting for.
+    func incomingMedical(ownerUID: String, emergencyID: String) async -> IncomingMedical?
 }
 
 // MARK: - Alerting
