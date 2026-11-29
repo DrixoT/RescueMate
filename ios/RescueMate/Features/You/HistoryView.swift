@@ -11,9 +11,15 @@ struct HistoryView: View {
                 if model.data.history.isEmpty {
                     EmptyState(message: "Past emergencies will appear here, with how each one ended and who was reached.")
                 } else {
-                    ForEach(Array(model.data.history.enumerated()), id: \.element.id) { index, record in
-                        HistoryCard(record: record, contacts: model.data.contacts)
-                            .staggerReveal(index: index)
+                    // One record per row of one glass group, newest first.
+                    GlassCard(padding: 0) {
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(Array(model.data.history.enumerated()), id: \.element.id) { index, record in
+                                if index > 0 { Hairline() }
+                                HistoryRow(record: record, contacts: model.data.contacts)
+                                    .staggerReveal(index: index)
+                            }
+                        }
                     }
                 }
             }
@@ -22,51 +28,51 @@ struct HistoryView: View {
     }
 }
 
-private struct HistoryCard: View {
+private struct HistoryRow: View {
     let record: EmergencyRecord
     let contacts: [EmergencyContact]
 
     var body: some View {
-        GlassCard {
-            VStack(alignment: .leading, spacing: Spacing.m) {
-                HStack(alignment: .top, spacing: Spacing.m) {
-                    Image(systemName: record.event.kind.historySymbol)
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(Color.rm.textSecondary)
-                        .frame(width: Metrics.avatarSize, height: Metrics.avatarSize)
-                        .background(Circle().fill(Color.rm.neutralSoft))
-                        .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: Spacing.xs) {
-                        Text(record.event.kind.historyTitle)
-                            .textStyle(.headline)
-                            .foregroundStyle(Color.rm.textPrimary)
-                        Text(record.event.triggeredAt.formatted(date: .abbreviated, time: .shortened))
-                            .textStyle(.footnote)
-                            .foregroundStyle(Color.rm.textSecondary)
-                    }
-                    .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
-                }
-
-                outcome
-
-                if let reached {
-                    Text(reached)
+        VStack(alignment: .leading, spacing: Spacing.m) {
+            HStack(alignment: .top, spacing: Spacing.m) {
+                Image(systemName: record.event.kind.historySymbol)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(Color.rm.textSecondary)
+                    .frame(width: Metrics.avatarSize, height: Metrics.avatarSize)
+                    .background(Circle().fill(Color.rm.neutralSoft))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: Spacing.xs) {
+                    Text(record.event.kind.historyTitle)
+                        .textStyle(.headline)
+                        .foregroundStyle(Color.rm.textPrimary)
+                    Text(record.event.triggeredAt.formatted(date: .abbreviated, time: .shortened))
                         .textStyle(.footnote)
                         .foregroundStyle(Color.rm.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
+                .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+
+            outcome
+
+            if let reached {
+                Text(reached)
+                    .textStyle(.footnote)
+                    .foregroundStyle(Color.rm.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(Spacing.xl)
         .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder private var outcome: some View {
         switch record.outcome {
         case .cancelled:
-            StatusPill("You were OK", tone: .neutral, systemImage: "checkmark.circle")
+            InlineStatus("You were OK", tone: .neutral, systemImage: "checkmark.circle")
         case .markedSafe:
-            StatusPill("Marked safe", tone: .signal, systemImage: "checkmark.shield.fill")
+            InlineStatus("Marked safe", tone: .signal, systemImage: "checkmark.shield.fill")
         }
     }
 

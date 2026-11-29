@@ -67,6 +67,11 @@ struct AssistScreen: View {
                         .padding(.bottom, Spacing.m)
                         .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                 }
+                // Where the words go, said just above where they are typed.
+                if model.mode != nil {
+                    modePill
+                        .padding(.bottom, Spacing.m)
+                }
                 composer
                     .padding(.horizontal, Spacing.gutter)
                     .padding(.bottom, Spacing.m)
@@ -74,6 +79,7 @@ struct AssistScreen: View {
         }
         .animation(fluid, value: isComposing)
         .animation(fluid, value: model.problem)
+        .animation(fluid, value: model.mode)
         .toolbar(.hidden, for: .navigationBar)
         .background { VoiceEclipse(model: model) }
         .task { await model.run() }
@@ -88,31 +94,33 @@ struct AssistScreen: View {
 
     // MARK: Top bar
 
-    /// The title sits where Circle's and You's do (`ScreenScaffold`), and the local emergency number stays one tap
-    /// away in every state: first use, conversation and typing.
+    /// The title sits where Circle's and You's do (`ScreenScaffold`), with the local emergency number beside it,
+    /// one tap away in every state: first use, conversation and typing. When the two don't fit on one line (large
+    /// text), the call goes under the title.
     private var topBar: some View {
-        VStack(alignment: .leading, spacing: Spacing.s) {
-            Text("Assistant")
-                .textStyle(.screenTitle)
-                .foregroundStyle(Color.rm.textPrimary)
-                .accessibilityAddTraits(.isHeader)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: Spacing.m) {
-                    modePill
-                    Spacer(minLength: Spacing.s)
-                    callButton
-                }
-                VStack(alignment: .leading, spacing: Spacing.s) {
-                    modePill
-                    callButton
-                }
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: Spacing.m) {
+                title
+                Spacer(minLength: Spacing.s)
+                callButton
+            }
+            VStack(alignment: .leading, spacing: Spacing.s) {
+                title
+                    .fixedSize(horizontal: false, vertical: true)
+                callButton
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, Spacing.gutter)
         .padding(.top, Spacing.l)
         .padding(.bottom, Spacing.m)
-        .animation(fluid, value: model.mode)
+    }
+
+    private var title: some View {
+        Text("Assistant")
+            .textStyle(.screenTitle)
+            .foregroundStyle(Color.rm.textPrimary)
+            .accessibilityAddTraits(.isHeader)
     }
 
     @ViewBuilder private var modePill: some View {
@@ -135,12 +143,9 @@ struct AssistScreen: View {
         GeometryReader { proxy in
             let orb = OrbFrame(proxy)
             ZStack {
-                OrbControl(model: model, isThinking: isThinking) {
-                    Haptics.shared.selection()
-                    Task { await model.toggle() }
-                }
-                .frame(width: orb.diameter, height: orb.diameter)
-                .position(orb.center)
+                OrbControl(model: model, isThinking: isThinking, action: talk)
+                    .frame(width: orb.diameter, height: orb.diameter)
+                    .position(orb.center)
 
                 orbCaption
                     .fixedSize()
@@ -186,7 +191,7 @@ struct AssistScreen: View {
 
     private var transcript: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: Spacing.xxl) {
+            VStack(alignment: .leading, spacing: Spacing.l) {
                 if let reason = model.scriptedReason {
                     scriptedNote(reason)
                 }
@@ -370,12 +375,10 @@ struct AssistScreen: View {
 
     private var canSend: Bool { !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
+    /// A glass capsule: the text fallback, and one button that talks while the field is empty and sends once
+    /// there is something to send. Only the send is pink.
     private var composer: some View {
         HStack(spacing: Spacing.s) {
-            Image(systemName: "keyboard")
-                .font(.body)
-                .foregroundStyle(isComposing ? Color.rm.textSecondary : Color.rm.textTertiary)
-                .accessibilityHidden(true)
             TextField("Message", text: $draft, prompt: Text("Type instead").foregroundStyle(Color.rm.textTertiary))
                 .textStyle(.body)
                 .foregroundStyle(Color.rm.textPrimary)
@@ -384,28 +387,38 @@ struct AssistScreen: View {
                 .submitLabel(.send)
                 .onSubmit(send)
                 .accessibilityLabel("Message the assistant")
-            Button(action: send) {
-                Image(systemName: "arrow.up")
+            Button {
+                if canSend { send() } else { talk() }
+            } label: {
+                Image(systemName: canSend ? "arrow.up" : (model.isSessionOn ? "stop.fill" : "mic.fill"))
                     .font(.body.weight(.semibold))
-                    .foregroundStyle(canSend ? Color.rm.textPrimary : Color.rm.textTertiary)
+                    .foregroundStyle(Color.rm.textPrimary)
+                    .contentTransition(.symbolEffect(.replace))
                     .frame(width: Metrics.minHitTarget, height: Metrics.minHitTarget)
                     .background {
-                        Circle().fill(canSend ? Color.rm.pink : Color.clear)
+                        Circle().fill(canSend ? Color.rm.pinkAction : Color.rm.neutralSoft)
                     }
                     .overlay {
-                        Circle().strokeBorder(canSend ? Color.clear : Color.rm.lineStrong, lineWidth: Stroke.hairline)
+                        Circle().strokeBorder(canSend ? Color.clear : Color.rm.line, lineWidth: Stroke.hairline)
                     }
                     .contentShape(Circle())
             }
-            .buttonStyle(.plain)
-            .disabled(!canSend)
-            .accessibilityLabel("Send")
+            .buttonStyle(PressableCardStyle())
+            .accessibilityLabel(canSend ? "Send" : (model.isSessionOn ? "End the conversation" : "Talk"))
             .animation(Motion.resolved(Motion.press, reduceMotion: reduceMotion), value: canSend)
+            .animation(Motion.resolved(Motion.press, reduceMotion: reduceMotion), value: model.isSessionOn)
         }
-        .padding(.leading, Spacing.l)
+        .padding(.leading, Spacing.xl)
         .padding(.trailing, (Metrics.fieldHeight - Metrics.minHitTarget) / 2)
         .frame(minHeight: Metrics.fieldHeight)
         .glassCapsule(edgeTint: isComposing ? Color.rm.textPrimary : nil)
+    }
+
+    /// Starts or ends the spoken conversation, from the orb or the composer. Typing gives way to talking.
+    private func talk() {
+        isComposing = false
+        Haptics.shared.selection()
+        Task { await model.toggle() }
     }
 
     private func send() {
@@ -416,8 +429,8 @@ struct AssistScreen: View {
     }
 }
 
-/// Where the Eclipse draws the voice orb, in the coordinates of a view that fills the safe area: centred at
-/// 38% of the screen's height, 44% of its width across (`EclipseState.voice`).
+/// Where the Eclipse draws the voice orb (`EclipseState.voice`, `EclipseGeometry.voice*`), in the coordinates of a
+/// view that fills the safe area, measured against the full screen.
 nonisolated private struct OrbFrame {
     let center: CGPoint
     let diameter: CGFloat
@@ -425,8 +438,11 @@ nonisolated private struct OrbFrame {
     init(_ proxy: GeometryProxy) {
         let insets = proxy.safeAreaInsets
         let screenHeight = proxy.size.height + insets.top + insets.bottom
-        diameter = proxy.size.width * 0.44
-        center = CGPoint(x: proxy.size.width / 2, y: screenHeight * 0.38 - insets.top)
+        diameter = proxy.size.width * EclipseGeometry.voiceDiameterInWidth
+        center = CGPoint(
+            x: proxy.size.width * EclipseGeometry.voiceCenterX,
+            y: screenHeight * EclipseGeometry.voiceCenterY - insets.top
+        )
     }
 
     var captionY: CGFloat { center.y + diameter / 2 + Spacing.xxl }
@@ -553,27 +569,56 @@ private struct SessionClock: View {
     }
 }
 
+/// One line of the conversation as a bubble: the person's on the right, flat; the assistant's on the left in glass,
+/// under its label in `ice`. The far side keeps a margin so the two read apart; at accessibility sizes it narrows
+/// so long words still fit.
 private struct TranscriptRow: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     let line: TranscriptLine
     let isPartial: Bool
 
     private var isAssistant: Bool { line.speaker == .assistant }
+    private var margin: CGFloat { dynamicTypeSize.isAccessibilitySize ? Spacing.xl : Spacing.hero }
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: Radius.card, style: .continuous) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.s) {
-            TelemetryLabel(
-                isAssistant ? "Assistant" : "You",
-                color: isAssistant ? Color.rm.ice : Color.rm.textTertiary,
-                systemImage: isAssistant ? "waveform" : nil
-            )
-            Text(line.text)
-                .textStyle(isAssistant ? .body : .callout)
-                .foregroundStyle(isAssistant ? Color.rm.textPrimary : (isPartial ? Color.rm.textTertiary : Color.rm.textSecondary))
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
+        HStack(spacing: 0) {
+            if isAssistant {
+                assistantBubble
+                Spacer(minLength: margin)
+            } else {
+                Spacer(minLength: margin)
+                personBubble
+            }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(isAssistant ? "Assistant" : "You"): \(line.text)")
         .accessibilityValue(isPartial ? "Still listening" : "")
+    }
+
+    private var words: some View {
+        Text(line.text)
+            .textStyle(.body)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var assistantBubble: some View {
+        VStack(alignment: .leading, spacing: Spacing.s) {
+            TelemetryLabel("Assistant", color: Color.rm.ice, systemImage: "waveform")
+            words.foregroundStyle(Color.rm.textPrimary)
+        }
+        .padding(Spacing.l)
+        .glassSurface(cornerRadius: Radius.card)
+    }
+
+    /// Words still being recognised stay tertiary until they settle.
+    private var personBubble: some View {
+        words
+            .foregroundStyle(isPartial ? Color.rm.textTertiary : Color.rm.textPrimary)
+            .padding(.horizontal, Spacing.l)
+            .padding(.vertical, Spacing.m)
+            .background(Color.rm.neutralSoft, in: shape)
+            .overlay(shape.strokeBorder(Color.rm.line, lineWidth: Stroke.hairline))
     }
 }

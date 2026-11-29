@@ -32,9 +32,16 @@ struct MedicalDetailsView: View {
                       systemImage: "person", textContentType: .name)
                 birthDateRow
                 bloodTypePicker
-                tagSection(.condition, title: "Conditions", items: conditions)
-                tagSection(.allergy, title: "Allergies", items: allergies)
-                tagSection(.medication, title: "Medications", items: medications)
+                // Conditions, allergies and medications belong together: one glass group, hairlines between.
+                GlassCard(padding: 0) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        tagRow(.condition, title: "Conditions", items: conditions)
+                        Hairline()
+                        tagRow(.allergy, title: "Allergies", items: allergies)
+                        Hairline()
+                        tagRow(.medication, title: "Medications", items: medications)
+                    }
+                }
                 Field(label: "Notes for responders", text: $notes, placeholder: "Where your inhaler is, for example",
                       systemImage: "text.alignleft")
                 shareToggle
@@ -115,36 +122,39 @@ struct MedicalDetailsView: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
-    private func tagSection(_ kind: MedicalKind, title: String, items: [String]) -> some View {
+    private func tagRow(_ kind: MedicalKind, title: String, items: [String]) -> some View {
         Button {
             editingKind = kind
         } label: {
-            GlassCard {
-                VStack(alignment: .leading, spacing: Spacing.m) {
-                    HStack {
-                        Label(title, systemImage: kind.systemImage)
-                            .textStyle(.headline)
-                            .foregroundStyle(Color.rm.textPrimary)
-                        Spacer(minLength: Spacing.s)
-                        Text(items.isEmpty ? "Add" : "Change")
-                            .textStyle(.headline)
-                            .foregroundStyle(Color.rm.textSecondary)
-                        Image(systemName: "chevron.right")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(Color.rm.textTertiary)
-                            .accessibilityHidden(true)
-                    }
-                    if items.isEmpty {
-                        Text("None added")
-                            .textStyle(.footnote)
-                            .foregroundStyle(Color.rm.textTertiary)
-                    } else {
-                        RMFlowLayout {
-                            ForEach(items, id: \.self) { MedicalChip(text: $0, systemImage: kind.systemImage) }
-                        }
+            VStack(alignment: .leading, spacing: Spacing.m) {
+                HStack {
+                    Label(title, systemImage: kind.systemImage)
+                        .textStyle(.headline)
+                        .foregroundStyle(Color.rm.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: Spacing.s)
+                    Text(items.isEmpty ? "Add" : "Change")
+                        .textStyle(.headline)
+                        .foregroundStyle(Color.rm.textSecondary)
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Color.rm.textTertiary)
+                        .accessibilityHidden(true)
+                }
+                if items.isEmpty {
+                    Text("None added")
+                        .textStyle(.footnote)
+                        .foregroundStyle(Color.rm.textTertiary)
+                } else {
+                    RMFlowLayout {
+                        ForEach(items, id: \.self) { MedicalChip(text: $0, systemImage: kind.systemImage) }
                     }
                 }
             }
+            .padding(.horizontal, Spacing.xl)
+            .padding(.vertical, Spacing.l)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
         }
         .buttonStyle(PressableCardStyle())
         .accessibilityElement(children: .ignore)
@@ -154,7 +164,7 @@ struct MedicalDetailsView: View {
     }
 
     private var shareToggle: some View {
-        GlassCard {
+        GlassCard(padding: Spacing.xl) {
             Toggle(isOn: $shares) {
                 VStack(alignment: .leading, spacing: Spacing.xs) {
                     Text("Share with my circle during an emergency")

@@ -6,6 +6,7 @@ struct DetectionView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Namespace private var countdownSelection
 
     /// Every option stays within 30…900 s: the backend refuses a deadline more than 15 minutes ahead.
@@ -15,51 +16,63 @@ struct DetectionView: View {
 
     var body: some View {
         ScreenScaffold(title: "Detection") {
-            VStack(alignment: .leading, spacing: Spacing.l) {
-                switchCard(
-                    "Protection",
-                    detail: "Watches for a fall or an unusual heart rate and starts a countdown before alerting your circle.",
-                    isOn: Binding(get: { settings.isProtectionOn }, set: { model.setProtection($0) }))
-                    .staggerReveal(index: 0)
-
-                VStack(alignment: .leading, spacing: Spacing.m) {
-                    switchCard(
-                        "Fall detection",
-                        detail: settings.isProtectionOn
-                            ? "Notices a hard fall while RescueMate is open."
-                            : "Works while protection is on.",
-                        isOn: Binding(get: { settings.isFallDetectionOn },
-                                      set: { on in model.update { $0.settings.isFallDetectionOn = on } }))
-                        .disabled(!settings.isProtectionOn)
-                    if let motionProblem, settings.isProtectionOn, settings.isFallDetectionOn {
-                        motionNote(motionProblem)
+            VStack(alignment: .leading, spacing: Spacing.xxl) {
+                // The two switches belong together: one glass group, divided by a hairline.
+                GlassCard(padding: 0) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        switchRow(
+                            "Protection",
+                            detail: "Watches for a fall or an unusual heart rate and starts a countdown before alerting your circle.",
+                            isOn: Binding(get: { settings.isProtectionOn }, set: { model.setProtection($0) }))
+                        Hairline()
+                        VStack(alignment: .leading, spacing: 0) {
+                            switchRow(
+                                "Fall detection",
+                                detail: fallDetail,
+                                isOn: Binding(get: { settings.isFallDetectionOn },
+                                              set: { on in model.update { $0.settings.isFallDetectionOn = on } }))
+                                .disabled(!settings.isProtectionOn)
+                            if let motionProblem, settings.isProtectionOn, settings.isFallDetectionOn {
+                                motionNote(motionProblem)
+                            }
+                        }
                     }
                 }
-                .staggerReveal(index: 1)
+                .staggerReveal(index: 0)
 
                 countdownCard
-                    .staggerReveal(index: 2)
+                    .staggerReveal(index: 1)
             }
             .animation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion), value: settings)
         }
         .eclipse(.ambient)
     }
 
-    private func switchCard(_ title: String, detail: String, isOn: Binding<Bool>) -> some View {
-        GlassCard {
-            Toggle(isOn: isOn) {
-                VStack(alignment: .leading, spacing: Spacing.xs) {
-                    Text(title)
-                        .textStyle(.headline)
-                        .foregroundStyle(Color.rm.textPrimary)
-                    Text(detail)
-                        .textStyle(.footnote)
-                        .foregroundStyle(Color.rm.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+    /// What fall detection does, said truthfully: it reads motion only while the app is open, and it claims to
+    /// be detecting only when it can (the note under it says why it can't).
+    private var fallDetail: String {
+        guard settings.isProtectionOn else { return "Works while protection is on." }
+        return settings.isFallDetectionOn && motionProblem == nil
+            ? "Falls are detected while RescueMate is open."
+            : "Notices a hard fall while RescueMate is open."
+    }
+
+    private func switchRow(_ title: String, detail: String, isOn: Binding<Bool>) -> some View {
+        Toggle(isOn: isOn) {
+            VStack(alignment: .leading, spacing: Spacing.xs) {
+                Text(title)
+                    .textStyle(.headline)
+                    .foregroundStyle(Color.rm.textPrimary)
+                Text(detail)
+                    .textStyle(.footnote)
+                    .foregroundStyle(Color.rm.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .contentTransition(.opacity)
             }
-            .tint(Color.rm.signal)
         }
+        .tint(Color.rm.signal)
+        .padding(.horizontal, Spacing.xl)
+        .padding(.vertical, Spacing.l)
     }
 
     /// Why fall detection can't run even though it's switched on, if it can't.
@@ -94,12 +107,13 @@ struct DetectionView: View {
                 }
             }
         }
-        .padding(.horizontal, Spacing.l)
+        .padding(.horizontal, Spacing.xl)
+        .padding(.bottom, Spacing.l)
         .transition(.opacity)
     }
 
     private var countdownCard: some View {
-        GlassCard {
+        GlassCard(padding: Spacing.xl) {
             VStack(alignment: .leading, spacing: Spacing.l) {
                 VStack(alignment: .leading, spacing: Spacing.xs) {
                     Text("Countdown")
@@ -110,13 +124,23 @@ struct DetectionView: View {
                         .foregroundStyle(Color.rm.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                HStack(spacing: Spacing.s) {
+                // Three options side by side; at accessibility sizes they stack so no number is squeezed.
+                let isStacked = dynamicTypeSize.isAccessibilitySize
+                let options = isStacked
+                    ? AnyLayout(VStackLayout(spacing: Spacing.xs))
+                    : AnyLayout(HStackLayout(spacing: Spacing.s))
+                options {
                     ForEach(Self.countdowns, id: \.self) { seconds in
                         countdownOption(seconds)
                     }
                 }
                 .padding(Spacing.xs)
-                .background(Capsule().fill(Color.rm.neutralSoft))
+                .background(
+                    Color.rm.neutralSoft,
+                    in: isStacked
+                        ? AnyShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+                        : AnyShape(Capsule(style: .continuous))
+                )
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Countdown length")
             }
