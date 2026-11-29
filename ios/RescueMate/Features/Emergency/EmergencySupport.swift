@@ -177,13 +177,10 @@ enum EmergencyHelpers {
         return URL(string: "tel://\(dialString)")
     }
 
-    /// Builds the short fallback SMS body pre-filled in the system message composer.
-    static func fallbackMessageBody(
-        senderName: String,
-        kind: TriggerKind,
-        location: Coordinate?,
-        medicalSummary: String?
-    ) -> String {
+    /// Builds the short fallback SMS body pre-filled in the system message composer: the sender, the reason
+    /// and the location only. Medical details stay out of texts and the clipboard; they are read out in the
+    /// call and shown in the app.
+    static func fallbackMessageBody(senderName: String, kind: TriggerKind, location: Coordinate?) -> String {
         let who = senderName.trimmingCharacters(in: .whitespacesAndNewlines)
         let opener = who.isEmpty ? "I need help." : "\(who) needs help."
         var parts = [opener]
@@ -195,9 +192,6 @@ enum EmergencyHelpers {
         }
         if let link = location?.appleMapsShareString {
             parts.append("Location: \(link)")
-        }
-        if let summary = medicalSummary?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty {
-            parts.append(summary)
         }
         return parts.joined(separator: " ")
     }
@@ -309,15 +303,18 @@ struct ResolvedCopy: Equatable {
         }
     }
 
-    /// Server acceptance marks the person safe. Receipts say what happened to the texts.
+    /// Server acceptance marks the person safe. Receipts say what happened to the texts; with nobody to tell
+    /// (no alert had reached anyone) nothing is being texted, so the screen says that instead.
     static func markedSafe(_ delivery: ResolutionDelivery, receipts: [AllClearReceipt] = [],
-                           awaitsRecipients: Bool = false) -> ResolvedCopy {
+                           awaitsRecipients: Bool = false, hadNobodyToTell: Bool = false) -> ResolvedCopy {
         switch delivery {
         case .delivered:
             ResolvedCopy(
                 mark: .status("Marked safe", tone: .signal, systemImage: "checkmark.circle.fill"),
                 title: "You're marked safe",
-                detail: allClearDetail(receipts, awaitsRecipients: awaitsRecipients)
+                detail: hadNobodyToTell
+                    ? "No alert had reached anyone yet, so there's nobody to tell."
+                    : allClearDetail(receipts, awaitsRecipients: awaitsRecipients)
             )
         case .notNeeded:
             ResolvedCopy(
@@ -388,18 +385,22 @@ struct ResolvedCopy: Equatable {
 
 /// The resolved screen shared by the countdown (cancelled) and alerting (marked safe): one status, one
 /// headline, detail, optional receipts and actions, and the way back to Guard in every case.
+/// While an all-clear text has failed, the first failed contact's call leads and the way back is quiet.
+/// At accessibility sizes the screen's owner claims the `ambient` sky and the content stacks top-down.
 /// VoiceOver hears the copy on arrival and again whenever it changes.
 struct ResolvedEmergencyView<Actions: View, FailedActions: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     let copy: ResolvedCopy
     let receipts: [AllClearReceipt]
     let onDone: () -> Void
-    let failedActions: (EmergencyContact) -> FailedActions
+    /// The actions for one contact whose text failed; `leads` is true for the first, whose call is primary.
+    let failedActions: (_ contact: EmergencyContact, _ leads: Bool) -> FailedActions
     let actions: Actions
 
     init(copy: ResolvedCopy, receipts: [AllClearReceipt] = [], onDone: @escaping () -> Void,
-         @ViewBuilder failedActions: @escaping (EmergencyContact) -> FailedActions = { _ in EmptyView() },
+         @ViewBuilder failedActions: @escaping (EmergencyContact, Bool) -> FailedActions = { _, _ in EmptyView() },
          @ViewBuilder actions: () -> Actions) {
         self.copy = copy
         self.receipts = receipts
@@ -418,8 +419,23 @@ struct ResolvedEmergencyView<Actions: View, FailedActions: View>: View {
     }
 
     var body: some View {
-        // Laid out from the Eclipse's own geometry: the mark sits inside the dark disc and the words begin
-        // below its lower rim, so no text ever crosses the bright ring.
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                accessibleLayout
+            } else {
+                orbLayout
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear { UIAccessibility.post(notification: .announcement, argument: copy.announcement) }
+        .onChange(of: copy) { _, updated in
+            UIAccessibility.post(notification: .announcement, argument: updated.announcement)
+        }
+    }
+
+    /// Laid out from the Eclipse's own geometry: the mark sits inside the dark disc and the words begin
+    /// below its lower rim, so no text ever crosses the bright ring.
+    private var orbLayout: some View {
         GeometryReader { safe in
             let insets = safe.safeAreaInsets
             let full = CGSize(width: safe.size.width, height: safe.size.height + insets.top + insets.bottom)
@@ -433,35 +449,7 @@ struct ResolvedEmergencyView<Actions: View, FailedActions: View>: View {
 
                 ScrollView {
                     VStack(spacing: Spacing.l) {
-                        Text(copy.title)
-                            .textStyle(.screenTitle)
-                            .foregroundStyle(Color.rm.textPrimary)
-                            .multilineTextAlignment(.center)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .accessibilityAddTraits(.isHeader)
-
-                        if let detail = copy.detail {
-                            Text(detail)
-                                .textStyle(.body)
-                                .foregroundStyle(Color.rm.textSecondary)
-                                .multilineTextAlignment(.center)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-
-                        // The detail names who was texted; only a failed text adds something to do.
-                        ForEach(failedContacts) { contact in
-                            failedActions(contact).transition(receiptTransition)
-                        }
-
-                        actions
-
-                        if copy.keepsTrying {
-                            Text(ResolvedCopy.keepsTryingNote)
-                                .textStyle(.footnote)
-                                .foregroundStyle(Color.rm.textTertiary)
-                                .multilineTextAlignment(.center)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
+                        words
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.horizontal, Spacing.gutter)
@@ -471,27 +459,85 @@ struct ResolvedEmergencyView<Actions: View, FailedActions: View>: View {
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollIndicators(.hidden)
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    PrimaryButton("Return to Guard") {
-                        Haptics.shared.selection()
-                        onDone()
-                    }
-                    .padding(.horizontal, Spacing.gutter)
-                    .padding(.top, Spacing.xl)
-                    .padding(.bottom, Spacing.l)
-                    .background(alignment: .bottom) {
-                        BottomFade(feather: Spacing.xl)
-                            .ignoresSafeArea(edges: .bottom)
-                    }
-                }
+                .safeAreaInset(edge: .bottom, spacing: 0) { doneBar }
                 .padding(.top, orbBottom)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onAppear { UIAccessibility.post(notification: .announcement, argument: copy.announcement) }
-        .onChange(of: copy) { _, updated in
-            UIAccessibility.post(notification: .announcement, argument: updated.announcement)
+    }
+
+    /// AX1–AX5 on the calm sky: no ring to cross, so the status, the words and what to do stack from under
+    /// the status bar, with the way back pinned.
+    private var accessibleLayout: some View {
+        ScrollView {
+            VStack(spacing: Spacing.l) {
+                mark
+                words
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, Spacing.gutter)
+            .padding(.top, Spacing.l)
+            .padding(.bottom, Spacing.m)
+            .animation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion), value: receipts)
         }
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollIndicators(.hidden)
+        .safeAreaInset(edge: .bottom, spacing: 0) { doneBar }
+    }
+
+    @ViewBuilder private var words: some View {
+        Text(copy.title)
+            .textStyle(.screenTitle)
+            .foregroundStyle(Color.rm.textPrimary)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityAddTraits(.isHeader)
+
+        if let detail = copy.detail {
+            Text(detail)
+                .textStyle(.body)
+                .foregroundStyle(Color.rm.textSecondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+
+        // The detail names who was texted; only a failed text adds something to do.
+        ForEach(failedContacts) { contact in
+            failedActions(contact, contact.id == failedContacts.first?.id).transition(receiptTransition)
+        }
+
+        actions
+
+        if copy.keepsTrying {
+            Text(ResolvedCopy.keepsTryingNote)
+                .textStyle(.footnote)
+                .foregroundStyle(Color.rm.textTertiary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// The way back. While someone didn't get the all-clear, reaching them leads and this steps back.
+    private var doneBar: some View {
+        Group {
+            if failedContacts.isEmpty {
+                PrimaryButton("Return to Guard", action: done)
+            } else {
+                QuietButton("Return to Guard", action: done)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, Spacing.gutter)
+        .padding(.top, Spacing.xl)
+        .padding(.bottom, Spacing.l)
+        .background(alignment: .bottom) {
+            BottomFade(feather: Spacing.xl)
+                .ignoresSafeArea(edges: .bottom)
+        }
+    }
+
+    private func done() {
+        Haptics.shared.selection()
+        onDone()
     }
 
     private var receiptTransition: AnyTransition {

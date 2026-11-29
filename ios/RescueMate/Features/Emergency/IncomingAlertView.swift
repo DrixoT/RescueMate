@@ -42,14 +42,10 @@ struct IncomingAlertView: View {
         return loc
     }
 
-    /// Resolves a vetted E.164 phone number from the user's saved circle when available.
+    /// The call-back number, only from the contact linked to the sender's verified account (added by scanning
+    /// their RescueMate code). Never matched by name: two contacts can share one.
     private var vettedPhoneURL: URL? {
-        let target = alert.senderName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !target.isEmpty else { return nil }
-        guard let contact = model.data.contacts.first(where: {
-            $0.name.trimmingCharacters(in: .whitespacesAndNewlines)
-                .caseInsensitiveCompare(target) == .orderedSame
-        }) else {
+        guard let contact = model.data.contacts.first(where: { $0.linkedUID == alert.ownerUID }) else {
             return nil
         }
         guard let normalized = try? Validation.phone(contact.phone) else { return nil }
@@ -105,6 +101,8 @@ struct IncomingAlertView: View {
                 systemImage: "bell.and.waves.left.and.right.fill",
                 isLive: true
             )
+            // One line: the pill stops growing at AX1, so Close gives way instead of the pill wrapping.
+            .fixedSize()
 
             Spacer(minLength: Spacing.s)
 
@@ -148,9 +146,15 @@ struct IncomingAlertView: View {
 
     // MARK: - Map & Position Card
 
+    /// At accessibility sizes the map preview is left out (Directions opens Maps), so the address and the
+    /// Medical ID come first.
     @ViewBuilder
     private var mapSection: some View {
-        if let coordinate = validatedCoordinate {
+        if let coordinate = validatedCoordinate, dynamicTypeSize.isAccessibilitySize {
+            GlassCard(padding: Spacing.l) {
+                addressRow(coordinate)
+            }
+        } else if let coordinate = validatedCoordinate {
             let mapCorner = Radius.concentric(outer: Radius.card, padding: Spacing.s)
 
             GlassCard(padding: Spacing.s, borderColor: contrast == .increased ? Color.rm.lineHighContrast : Color.rm.lineStrong) {
@@ -171,36 +175,9 @@ struct IncomingAlertView: View {
                     }
                     .accessibilityLabel("Map showing \(senderDisplayName)'s location")
 
-                    HStack(alignment: .top, spacing: Spacing.m) {
-                        ZStack {
-                            Circle()
-                                .fill(Color.rm.pinkSoft)
-                            Image(systemName: "location.fill")
-                                .font(.callout.weight(.semibold))
-                                .foregroundStyle(Color.rm.pink)
-                        }
-                        .frame(width: Metrics.avatarSize, height: Metrics.avatarSize)
-                        .accessibilityHidden(true)
-
-                        VStack(alignment: .leading, spacing: Spacing.xs) {
-                            Text(placeLine ?? coordinate.formattedCoordinates)
-                                .textStyle(.headline)
-                                .foregroundStyle(Color.rm.textPrimary)
-                                .fixedSize(horizontal: false, vertical: true)
-
-                            Text(
-                                placeLine == nil
-                                    ? coordinate.formattedAccuracy
-                                    : "\(coordinate.formattedAccuracy) · \(coordinate.formattedCoordinates)"
-                            )
-                            .textStyle(.footnote)
-                            .foregroundStyle(Color.rm.textSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    .padding(.horizontal, Spacing.s)
-                    .padding(.bottom, Spacing.s)
-                    .accessibilityElement(children: .combine)
+                    addressRow(coordinate)
+                        .padding(.horizontal, Spacing.s)
+                        .padding(.bottom, Spacing.s)
                 }
             }
         } else {
@@ -235,6 +212,37 @@ struct IncomingAlertView: View {
             }
             .accessibilityElement(children: .combine)
         }
+    }
+
+    private func addressRow(_ coordinate: Coordinate) -> some View {
+        HStack(alignment: .top, spacing: Spacing.m) {
+            ZStack {
+                Circle()
+                    .fill(Color.rm.pinkSoft)
+                Image(systemName: "location.fill")
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(Color.rm.pink)
+            }
+            .frame(width: Metrics.avatarSize, height: Metrics.avatarSize)
+            .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: Spacing.xs) {
+                Text(placeLine ?? coordinate.formattedCoordinates)
+                    .textStyle(.headline)
+                    .foregroundStyle(Color.rm.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Text(
+                    placeLine == nil
+                        ? coordinate.formattedAccuracy
+                        : "\(coordinate.formattedAccuracy) · \(coordinate.formattedCoordinates)"
+                )
+                .textStyle(.footnote)
+                .foregroundStyle(Color.rm.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .accessibilityElement(children: .combine)
     }
 
     // MARK: - Medical ID
@@ -326,9 +334,11 @@ struct IncomingAlertView: View {
                     Circle()
                         .strokeBorder(Color.rm.ember, lineWidth: Stroke.focus)
                 }
+            // The pin's circles are a fixed size, so its initials stop growing with them.
             Text(senderInitials)
                 .textStyle(.telemetry)
                 .foregroundStyle(Color.rm.textPrimary)
+                .dynamicTypeSize(...DynamicTypeSize.large)
         }
         .accessibilityHidden(true)
     }
@@ -381,7 +391,8 @@ struct IncomingAlertView: View {
             }
         }
         .padding(.horizontal, Spacing.gutter)
-        .padding(.top, Spacing.xl)
+        // Clears the fade's feather, so the last line above the bar is never half-covered.
+        .padding(.top, Spacing.xxl)
         .padding(.bottom, Spacing.l)
         .background(alignment: .bottom) {
             BottomFade(feather: Spacing.xl)

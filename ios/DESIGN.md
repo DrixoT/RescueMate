@@ -218,10 +218,17 @@ flow covers the tab bar entirely; nothing else is reachable until it resolves.
    (said to be shared only once the server has it), "Call <local emergency number>" as the `PrimaryButton`,
    and a slide to tell the circle "I'm safe". After the all-clear is accepted, "You're marked safe" says in
    one sentence who has been texted (§8). There is no list: only a failed text adds something, "Call <name>"
-   and "Text <name>" for that person, directly under the sentence and above the fold.
+   and "Text <name>" for that person, directly under the sentence and above the fold. While a text has
+   failed, the first such person's "Call" is the `PrimaryButton` and "Return to Guard" steps down to a
+   `QuietButton`. When every automated call and text failed, the title is "We couldn't reach your circle"
+   and the lede sends the person to call or text them directly, or the local emergency number. A text the
+   person sends themselves carries who, why and where only: medical details are never put in a text or on
+   the clipboard.
 7. **Incoming alert** (`alerting`, for a contact who has the app): "<Name> needs help", the reason, a map
    with their live position and the address (street and city; the country only when it is not the viewer's),
-   Call and Directions side by side (stacked at accessibility sizes). When the sender shares medical details,
+   Call and Directions side by side (stacked at accessibility sizes, where the map preview is left out and the
+   address row comes first). "Call" dials only the contact linked to the sender's account (added by scanning
+   their code), never one matched by name. When the sender shares medical details,
    the map shortens (`Metrics.incomingMapCompactHeight`) and a compact Medical ID card sits under it, so
    both are in view above the pinned actions: the eyebrow with the blood type beside it, then one line each
    for conditions, allergies and medications, and "Shared by <first name> for this alert." under it. It loads after the alert is on screen, never in front
@@ -251,6 +258,9 @@ flow covers the tab bar entirely; nothing else is reachable until it resolves.
   sending, a recipient's attempt is pending, or no receipts are available. Once the texts are sent, say
   who was texted, or "Everyone alerted" for more than three. "Texted" means the carrier accepted the text.
   If any text fails, name the people who didn't get it and say "Call or text them so they don't worry."
+  When no alert had reached anyone, say "No alert had reached anyone yet, so there's nobody to tell."
+- Fall detection reads motion only while RescueMate is open; wherever it is described as on, say so
+  ("Falls are detected while RescueMate is open."). Never imply it runs in the background.
 - Telemetry labels are status words, not prose.
 - No emoji. No exclamation marks.
 
@@ -263,7 +273,10 @@ flow covers the tab bar entirely; nothing else is reachable until it resolves.
   shows in the large content viewer instead) and the slide's label and chevrons at xxxLarge, on two lines.
   At accessibility sizes no text sits on a ring: the countdown claims the `ambient` sky and stacks its title,
   numerals, reason and reassurance on clean dark, and a `ContactRow` drops its avatar and status pill and
-  writes the status into its second line with its symbol ("Sister · Reached").
+  writes the status into its second line with its symbol ("Sister · Reached"). The resolved screens
+  (cancelled, marked safe) and setup's finish do the same: they claim `ambient` and stack the status pill,
+  title, detail and actions from under the status bar, with the main action pinned. A pinned bar's top
+  padding is larger than its fade's feather, so the last line above it is never half-covered.
 - VoiceOver: every control labelled; the orb is one element, "SOS. Double-tap and hold to alert your circle",
   with an accessibility action that starts the countdown without a hold. The countdown announces every 10 s
   and every second in the last 10.

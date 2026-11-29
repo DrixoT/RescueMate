@@ -26,7 +26,7 @@ struct DetectionView: View {
                     switchCard(
                         "Fall detection",
                         detail: settings.isProtectionOn
-                            ? "Notices a hard fall and asks if you're OK."
+                            ? "Notices a hard fall while RescueMate is open."
                             : "Works while protection is on.",
                         isOn: Binding(get: { settings.isFallDetectionOn },
                                       set: { on in model.update { $0.settings.isFallDetectionOn = on } }))
