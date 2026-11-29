@@ -257,6 +257,23 @@ private func object(_ value: some Encodable) throws -> NSDictionary {
         #expect(try await store.load() == nil)
     }
 
+    @Test func accountDeletionErasesQuarantinedSnapshotsAndPersistentAccountCache() async throws {
+        let folder = directory()
+        let store = LocalStore(directory: folder)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("{ not json".utf8).write(to: store.fileURL)
+        _ = try? await store.load()
+        let other = folder.appending(path: "unrelated.json")
+        try Data("{}".utf8).write(to: other)
+        try await store.save(AppSnapshot(hasSeenOnboarding: true))
+
+        try await store.erase()
+
+        let left = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        #expect(left == ["unrelated.json"], "the snapshot and every set-aside copy are gone")
+        #expect(try await store.load() == nil)
+    }
+
     @Test func unreadableEmergencyIsNotSilentlyDropped() async throws {
         let folder = directory()
         let store = LocalStore(directory: folder)
