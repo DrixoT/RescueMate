@@ -69,6 +69,7 @@ export const DISPATCH_WINDOW = 30 * MINUTE;
 const RETRY_DELAYS = [500, 2000];
 
 const UNCONFIRMED = "We could not confirm this went through.";
+const NOT_SENT = "Not sent, because you marked yourself safe first.";
 const ALL_FAILED = "We could not reach any of your contacts. Call them or local emergency services directly.";
 
 interface Run {
@@ -190,13 +191,16 @@ function ackOwner(run: Run): Promise<boolean> {
     run.task.uid, { data: data(run, "emergencyResponse"), ...responsePush(name) });
 }
 
-/** One all-clear text to every contact any alert may have reached. */
+/**
+ * One all-clear text to every contact any alert may have reached, sent only
+ * once no alert to them is still in flight, so it can never arrive first.
+ */
 function allClear(run: Run): Promise<boolean>[] {
+  const now = run.d.now();
   return run.dispatch.contacts.flatMap((contact, contactIndex) => {
-    const alerted = ["sms", "call", "push"].some((channel) => {
-      const attempt = run.attempts.get(`${channel}-${contactIndex}`);
-      return attempt !== undefined && attempt.status !== "failed";
-    });
+    const alerts = ["sms", "call", "push"].flatMap((channel) => run.attempts.get(`${channel}-${contactIndex}`) ?? []);
+    if (alerts.some((attempt) => inFlight(attempt, now))) return [Promise.resolve(true)];
+    const alerted = alerts.some((attempt) => (attempt.submitted && attempt.status !== "failed") || mayHaveSent(attempt));
     if (!alerted) return [];
     const id = `clear-${contactIndex}`;
     return [ensureSent(run, id, { contactIndex, channel: "sms", purpose: "allClear" }, "resolved",
@@ -209,14 +213,31 @@ function data(run: Run, kind: EmergencyPushData["kind"]): EmergencyPushData {
   return { kind, ownerUid: run.task.uid, emergencyId: run.task.id };
 }
 
+/** Whether a send claimed for this attempt may have reached the provider without our knowing. */
+function mayHaveSent(attempt: StoredAttempt): boolean {
+  return attempt.uncertain ?? !attempt.submitted;
+}
+
+/** A claimed send whose worker may still be talking to the provider. */
+function inFlight(attempt: StoredAttempt, now: number): boolean {
+  return unconfirmed(attempt) && attempt.claimedAt > 0 && now - attempt.claimedAt < GRACE;
+}
+
+interface Claim {
+  token: string;
+  /** `uncertain` before this claim, restored once a request is known not to have gone (or to have gone). */
+  prior: boolean;
+}
+
 /**
- * Claims the attempt for a fresh send. Returns the new webhook token,
- * "busy" if another run holds it, or "skip" if it is no longer wanted.
+ * Claims the attempt for a fresh send, which goes out at once: the claim
+ * marks it uncertain. Returns "busy" if another run holds it, or "skip" if it
+ * is no longer wanted.
  */
 async function claim(
   run: Run, attemptId: string, meta: Meta, required: EmergencyStatus, previousClaim: number | undefined,
   guard?: Guard, also?: (tx: Transaction) => void,
-): Promise<string | "busy" | "skip"> {
+): Promise<Claim | "busy" | "skip"> {
   const ref = attemptRef(run.ref, attemptId);
   return run.d.db.runTransaction(async (tx) => {
     const [emergencySnap, attemptSnap] = await tx.getAll(run.ref, ref);
@@ -224,7 +245,7 @@ async function claim(
     if (emergency?.status !== required || (guard && !(await guard(tx, emergency)))) return "skip";
     const now = run.d.now();
     const token = newToken();
-    const lease = { tokenHash: sha256(token), claimedAt: now, updatedAt: ts(now) };
+    const lease = { tokenHash: sha256(token), claimedAt: now, updatedAt: ts(now), uncertain: true };
     const current = attemptSnap!.data() as StoredAttempt | undefined;
     if (current) {
       if (!unconfirmed(current) || current.claimedAt !== previousClaim) return "busy";
@@ -235,14 +256,31 @@ async function claim(
       tx.create(ref, { ...meta, ...lease, status: "queued", sends: 1, submitted: false });
     }
     also?.(tx);
-    return token;
+    return { token, prior: current ? mayHaveSent(current) : false };
+  });
+}
+
+/**
+ * Before a retry: marks the attempt uncertain again if it is still this
+ * claim's and still wanted. Otherwise nothing more is sent, and a claim the
+ * emergency has moved past is recorded as not sent so nothing waits on it.
+ */
+async function resume(run: Run, attemptId: string, required: EmergencyStatus, token: string): Promise<boolean> {
+  const ref = attemptRef(run.ref, attemptId);
+  return run.d.db.runTransaction(async (tx) => {
+    const [emergencySnap, attemptSnap] = await tx.getAll(run.ref, ref);
+    const attempt = attemptSnap!.data() as StoredAttempt | undefined;
+    if (!attempt || attempt.tokenHash !== sha256(token) || !unconfirmed(attempt)) return false;
+    const wanted = (emergencySnap!.data() as StoredEmergency | undefined)?.status === required;
+    tx.update(ref, wanted ? { uncertain: true } : {
+      status: "failed", failureReason: NOT_SENT, submitted: true, claimedAt: 0, updatedAt: ts(run.d.now()),
+    });
+    return wanted;
   });
 }
 
 /** Applies provider evidence to an attempt; status only moves up. */
-async function record(run: Run, attemptId: string, patch: {
-  status?: AttemptStatus; providerSid?: string; failureReason?: string; submitted?: boolean; claimedAt?: number;
-}): Promise<StoredAttempt | undefined> {
+async function record(run: Run, attemptId: string, patch: Evidence): Promise<StoredAttempt | undefined> {
   const ref = attemptRef(run.ref, attemptId);
   return run.d.db.runTransaction(async (tx) => {
     const current = (await tx.get(ref)).data() as StoredAttempt | undefined;
@@ -253,14 +291,18 @@ async function record(run: Run, attemptId: string, patch: {
   });
 }
 
-/** The update that applies `patch` to `current`; shared with the webhooks. */
-export function applyEvidence(current: StoredAttempt, patch: {
+interface Evidence {
   status?: AttemptStatus; providerSid?: string; failureReason?: string; submitted?: boolean; claimedAt?: number;
-}, now: number): Record<string, unknown> {
+  uncertain?: boolean;
+}
+
+/** The update that applies `patch` to `current`; shared with the webhooks. */
+export function applyEvidence(current: StoredAttempt, patch: Evidence, now: number): Record<string, unknown> {
   const status = patch.status ? raise(current.status, patch.status) : current.status;
   const next: Record<string, unknown> = { updatedAt: ts(now), status };
   if (patch.submitted !== undefined) next.submitted = patch.submitted;
   if (patch.claimedAt !== undefined) next.claimedAt = patch.claimedAt;
+  if (patch.uncertain !== undefined) next.uncertain = patch.uncertain;
   if (patch.providerSid && !current.providerSid) next.providerSid = patch.providerSid;
   if (status === "failed" && current.status !== "failed") {
     next.failureReason = patch.failureReason ?? failureReason(current.channel);
@@ -270,12 +312,21 @@ export function applyEvidence(current: StoredAttempt, patch: {
   return next;
 }
 
-async function withRetry(run: Run, send: () => Promise<SendResult>): Promise<SendResult> {
-  let result = await send();
+/**
+ * Sends, retrying certain refusals with backoff. Each retry first checks the
+ * emergency still wants it, so a send never starts after the state it was
+ * for has ended (an alert after the all-clear). Undefined when it stopped.
+ */
+async function withRetry(run: Run, attemptId: string, required: EmergencyStatus, claimed: Claim,
+  send: (token: string) => Promise<SendResult>): Promise<SendResult | undefined> {
+  let result = await send(claimed.token);
   for (const delay of RETRY_DELAYS) {
     if (result.ok || result.kind !== "retryable") break;
+    // Certainly not accepted: that request sent nothing.
+    await record(run, attemptId, { uncertain: claimed.prior });
     await run.d.sleep(delay);
-    result = await send();
+    if (!(await resume(run, attemptId, required, claimed.token))) return undefined;
+    result = await send(claimed.token);
   }
   return result;
 }
@@ -314,16 +365,20 @@ async function ensureSent(
     if (now - existing.claimedAt < GRACE) return true;
     if (existing.sends >= MAX_SENDS) return giveUp(run, attemptId);
   }
-  const token = await claim(run, attemptId, meta, required, existing?.claimedAt, guard, also);
-  if (token === "busy") return true;
-  if (token === "skip") return false;
-  const result = await withRetry(run, () => send(token));
+  const claimed = await claim(run, attemptId, meta, required, existing?.claimedAt, guard, also);
+  if (claimed === "busy") return true;
+  if (claimed === "skip") return false;
+  const result = await withRetry(run, attemptId, required, claimed, send);
+  if (!result) return false;
+  const uncertain = claimed.prior;
   if (result.ok) {
-    const updated = await record(run, attemptId, { status: result.status, providerSid: result.sid, submitted: true });
+    const updated = await record(run, attemptId,
+      { status: result.status, providerSid: result.sid, submitted: true, uncertain });
     return !updated || !settled(channel, updated.status);
   }
   if (result.kind === "rejected") {
-    await record(run, attemptId, { status: "failed", failureReason: failureReason(channel, result.code), submitted: true });
+    await record(run, attemptId,
+      { status: "failed", failureReason: failureReason(channel, result.code), submitted: true, uncertain });
     return false;
   }
   logger.warn("send unconfirmed", { id: run.task.id, attemptId, kind: result.kind, code: result.code });
@@ -340,13 +395,14 @@ async function ensurePushed(
   if (existing && !unconfirmed(existing)) return false;
   if (existing && run.d.now() - existing.claimedAt < GRACE) return true;
   if (existing && existing.sends >= MAX_SENDS) return giveUp(run, attemptId);
-  const token = await claim(run, attemptId, meta, "alerting", existing?.claimedAt);
-  if (token === "busy") return true;
-  if (token === "skip") return false;
+  const claimed = await claim(run, attemptId, meta, "alerting", existing?.claimedAt);
+  if (claimed === "busy") return true;
+  if (claimed === "skip") return false;
+  const uncertain = claimed.prior;
   const devices = (await run.d.db.collection(`users/${recipientUid}/devices`).get()).docs;
   if (!devices.length) {
     await record(run, attemptId, {
-      status: "failed", failureReason: "They have no device signed in to RescueMate.", submitted: true,
+      status: "failed", failureReason: "They have no device signed in to RescueMate.", submitted: true, uncertain,
     });
     return false;
   }
@@ -361,8 +417,8 @@ async function ensurePushed(
   const dead = new Set(outcome.invalid);
   await Promise.all(devices.filter((doc) => dead.has(doc.get("token"))).map((doc) => doc.ref.delete()));
   await record(run, attemptId, outcome.sent > 0
-    ? { submitted: true }
-    : { status: "failed", failureReason: "Their devices could not be reached.", submitted: true });
+    ? { submitted: true, uncertain }
+    : { status: "failed", failureReason: "Their devices could not be reached.", submitted: true, uncertain });
   return false;
 }
 

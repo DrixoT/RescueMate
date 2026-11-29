@@ -297,7 +297,8 @@ export type AttemptStatus =
  * - texted: the carrier took the text. delivered: the handset confirmed it.
  * - reached: the contact pressed 1 on the call or replied to the text.
  * - noAnswer: the call ended (busy, unanswered, voicemail, hung up) without 1.
- * - failed: the provider refused or lost it; see failureReason.
+ * - failed: the provider refused or lost it, or it was never sent because the
+ *   owner marked safe first; see failureReason.
  * Calls go one contact at a time and stop once any contact responds. Texts
  * go to everyone at once.
  */

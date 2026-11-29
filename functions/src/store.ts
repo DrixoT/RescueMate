@@ -19,6 +19,12 @@ export interface StoredAttempt extends EmergencyAttempt<Timestamp> {
   sends: number;
   /** True once the provider answered definitively (accepted or refused). */
   submitted: boolean;
+  /**
+   * True while some request for this attempt may have reached the provider
+   * with no answer (a timeout, or a worker that died mid-request). Absent on
+   * older attempts: read it as `!submitted`.
+   */
+  uncertain?: boolean;
 }
 
 /** `smsRoutes/{sha256(phone)}`: which emergency a reply from that phone answers. */

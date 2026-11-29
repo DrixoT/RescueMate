@@ -257,3 +257,75 @@ test("recoveryDoesNotAdoptAnotherEmergencyOrAllClearToTheSamePhone", async () =>
     assert.equal(textsTo(w, /Alice has marked themselves safe/).length, 1, "the all-clear is sent");
   }
 });
+
+/** Every alert text to `phone` went before every all-clear text to it. */
+function alertsPrecedeAllClears(w: ReturnType<typeof world>, phone: string) {
+  const bodies = w.telephony.to(phone, "sms").map((s) => (/marked themselves safe/.test(s.body ?? "") ? "clear" : "alert"));
+  const clear = bodies.indexOf("clear");
+  assert.ok(clear < 0 || bodies.lastIndexOf("alert") < clear, `${phone}: ${bodies}`);
+  return bodies;
+}
+
+test("resolveDuringProviderBackoffCannotSendAnAlertAfterAllClear", async () => {
+  const w = world();
+  let first = true;
+  w.telephony.script = (channel, to) =>
+    channel === "sms" && to === PHONES[0] && first ? ((first = false), { ok: false, kind: "retryable", code: 20429 }) : undefined;
+  const owner = uid();
+  const request = armRequest(w.clock);
+  const task = { uid: owner, id: request.id };
+  await callables.armEmergency(w.deps, owner, request);
+  w.clock.tick(2 * MINUTE);
+  let slept = false;
+  w.deps.sleep = async () => {
+    if (slept) return;
+    slept = true;
+    // While the worker backs off, the owner marks safe and another run handles the all-clear.
+    await callables.resolveEmergency(w.deps, owner, { id: request.id, outcome: "safe" });
+    await advance(w.deps, task);
+  };
+  await advance(w.deps, task);
+  assert.ok(slept);
+  for (let i = 0; i < 3; i++) {
+    w.clock.tick(GRACE);
+    await advance(w.deps, task);
+  }
+  for (const phone of PHONES.slice(0, 3)) alertsPrecedeAllClears(w, phone);
+  assert.equal(w.telephony.to(PHONES[0]!, "sms").filter((s) => !/safe/.test(s.body ?? "")).length, 0,
+    "the alert text is not sent once the owner is safe");
+  assert.equal((await attempts(owner, request.id))["sms-0"]?.failureReason, "Not sent, because you marked yourself safe first.");
+  // Contact 0 was called, so they still hear the all-clear, after the call.
+  assert.equal(w.telephony.to(PHONES[0]!, "sms").filter((s) => /safe/.test(s.body ?? "")).length, 1);
+});
+
+test("resolveDuringProviderBackoffCannotSendAnAlertAfterAllClear: worker death", async () => {
+  const w = world();
+  let first = true;
+  w.telephony.script = (channel, to) => {
+    if (channel === "call") return { ok: false, kind: "rejected", code: 21215 };
+    if (to === PHONES[0] && first) return (first = false), { ok: false, kind: "retryable", code: 20429 };
+    if (to === PHONES[1] && w.telephony.to(PHONES[1]!, "sms").length === 0) return "crashAfterAccept";
+    return undefined;
+  };
+  const owner = uid();
+  const request = armRequest(w.clock);
+  const task = { uid: owner, id: request.id };
+  await callables.armEmergency(w.deps, owner, request);
+  w.clock.tick(2 * MINUTE);
+  w.deps.sleep = async () => {
+    // The owner marks safe, then this worker dies during its backoff without sending again.
+    await callables.resolveEmergency(w.deps, owner, { id: request.id, outcome: "safe" });
+    throw new Error("worker died");
+  };
+  await assert.rejects(advance(w.deps, task));
+  w.deps.sleep = async () => undefined;
+  await advance(w.deps, task);
+  for (let i = 0; i < 3; i++) {
+    w.clock.tick(GRACE);
+    await advance(w.deps, task);
+  }
+  assert.deepEqual(w.telephony.to(PHONES[0]!, "sms").map((s) => s.body), [],
+    "no alert reached contact 0, so neither the alert nor an all-clear goes to them");
+  assert.deepEqual(alertsPrecedeAllClears(w, PHONES[1]!), ["alert", "clear"], "a send that may have landed is followed by the all-clear");
+  assert.deepEqual(alertsPrecedeAllClears(w, PHONES[2]!), ["alert", "clear"]);
+});
