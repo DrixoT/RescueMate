@@ -18,9 +18,11 @@ import Foundation
 //     24 hours.
 //  4. Transient failures (offline, timeout, server error) are retried; a refusal (`refused`, a stable reason
 //     code) is permanent and never retried. A refused arm or alert-now leaves the state `.refused`, which
-//     offers the direct call; a refused cancel or all-clear counts as delivered. The exception is a cancel
-//     refused as `already-alerting`: the resolution becomes "marked safe" and the all-clear is sent, so the
-//     circle is told it was a false alarm.
+//     offers the direct call. A refused cancel or all-clear leaves the outbox (nothing more can be sent) and
+//     the resolved screen shows the refusal, never "delivered". Two refusals instead switch the resolution:
+//     a cancel refused as `already-alerting` becomes "marked safe" and the all-clear is sent, so the circle
+//     is told it was a false alarm; an all-clear refused as `not-alerted` (the backend is still counting
+//     down and would alert) becomes a cancel.
 //  5. If the backend has not acknowledged the current deadline when alerting starts, the machine keeps
 //     retrying and `canFallBackToDirectCall` is true, so the screen offers "Call <first contact>" and a
 //     pre-filled message the user sends themselves.
@@ -88,12 +90,23 @@ public enum EmergencyState: Codable, Sendable, Equatable {
 
     /// Nobody can be alerted: the circle is empty. The screens offer the emergency number instead.
     public var hasNobodyToAlert: Bool { remote == .noCircle }
+
+    /// Where the cancel or all-clear of a resolved emergency stands; `nil` unless resolved.
+    public var resolutionDelivery: ResolutionDelivery? {
+        if case .resolved(_, _, _, let remote) = self { remote.resolutionDelivery } else { nil }
+    }
 }
 
 /// A permanent "no" from the backend.
 public struct Refusal: Codable, Sendable, Equatable {
     /// A cancel that arrived after alerting began.
     public static let alreadyAlerting = "already-alerting"
+    /// An all-clear that arrived while the backend was still counting down.
+    public static let notAlerted = "not-alerted"
+    /// The emergency had already been cancelled or resolved, or nobody was reached so there is nobody to tell.
+    public static let alreadyEnded = "already-ended"
+    /// The backend never had this emergency.
+    public static let notFound = "not-found"
 
     /// Stable reason: "rate-limited", "too-old", "invalid", "not-found", "already-ended", "not-alerted",
     /// "already-alerting".
@@ -123,6 +136,38 @@ public struct PendingResolution: Codable, Sendable, Equatable, Identifiable {
     }
 
     func hasExpired(at now: Date) -> Bool { now.timeIntervalSince(record.resolvedAt) >= Self.lifetime }
+
+    /// `.sending` until a call has failed, then `.retrying`. Delivered and refused entries leave the outbox.
+    public var delivery: ResolutionDelivery { failures == 0 ? .sending : .retrying(attempts: failures) }
+}
+
+/// What the screens may truthfully say about a cancel or an all-clear. Read it with the resolution's outcome:
+/// `.delivered` for `.cancelled` means the backend stopped the countdown before anyone was alerted; for
+/// `.markedSafe` it means the backend has the all-clear and is telling the circle.
+public enum ResolutionDelivery: Sendable, Equatable {
+    /// Nothing was ever sent for this emergency (nobody in the circle), so there was nothing to call off.
+    case notNeeded
+    /// Sent; no answer yet.
+    case sending
+    /// The backend acknowledged it.
+    case delivered
+    /// Not delivered yet: `attempts` calls failed (offline, timeout, server error) and it is being retried.
+    case retrying(attempts: Int)
+    /// The backend said no for good; nothing more is sent. `Refusal.code` says why (`Refusal.alreadyEnded`,
+    /// `Refusal.notFound`…); `Refusal.message` is one sentence that can be shown as is.
+    case refused(Refusal)
+}
+
+extension RemoteStatus {
+    var resolutionDelivery: ResolutionDelivery {
+        switch self {
+        case .noCircle: .notNeeded
+        case .pending: .sending
+        case .confirmed: .delivered
+        case .failing(let attempts, _): .retrying(attempts: attempts)
+        case .refused(let refusal): .refused(refusal)
+        }
+    }
 }
 
 /// What the machine owns and what is persisted: the current emergency and the undelivered resolutions.
@@ -377,20 +422,25 @@ public struct EmergencyMachine: Sendable {
             guard !s.outbox[index].hasExpired(at: now) else { return expire(&s, now: now) }
             return [send(s.outbox[index])]
         case .refused(_, let refusal):
-            guard refusal.code == Refusal.alreadyAlerting, s.outbox[index].record.outcome == .cancelled else {
-                // Permanent: nothing more can be delivered.
+            let outcome = s.outbox[index].record.outcome
+            let switched: EmergencyOutcome? = switch (refusal.code, outcome) {
+            case (Refusal.alreadyAlerting, .cancelled): .markedSafe // The circle is being alerted: tell them.
+            case (Refusal.notAlerted, .markedSafe): .cancelled // Still counting down: stop it.
+            default: nil
+            }
+            guard let switched else {
+                // Permanent: nothing more can be delivered, and the screen says so.
                 s.outbox.remove(at: index)
-                mirror(&s, id, .confirmed)
+                mirror(&s, id, .refused(refusal))
                 return [refusedLog(refusal)]
             }
-            // The circle is already being alerted: tell them the person is safe.
-            s.outbox[index].record.outcome = .markedSafe
+            s.outbox[index].record.outcome = switched
             s.outbox[index].failures = 0
-            if case .resolved(let event, .cancelled, let at, _) = s.current, event.id == id {
-                s.current = .resolved(event, outcome: .markedSafe, at: at, remote: .pending)
+            if case .resolved(let event, outcome, let at, _) = s.current, event.id == id {
+                s.current = .resolved(event, outcome: switched, at: at, remote: .pending)
             }
             return [send(s.outbox[index]), .archive(s.outbox[index].record),
-                    .log("The cancel arrived after alerting began; sending the all-clear instead.")]
+                    .log("The backend refused the \(outcome.rawValue) resolution (\(refusal.code)); sending \(switched.rawValue) instead.")]
         default:
             return []
         }
