@@ -8,7 +8,7 @@ import { doc, getDoc } from "firebase/firestore";
 import { HttpsError } from "firebase-functions/v2/https";
 import { HOUR, MINUTE } from "../../src/state";
 import { callStatusWebhook } from "../../src/webhooks";
-import { PHONES, armRequest, attempts, db, emergency, twilioRequest, uid, world } from "./helpers";
+import { PHONES, armRequest, attempts, db, dbWith, emergency, phoneProgress, twilioRequest, uid, world } from "./helpers";
 
 /** Checks a refusal's code, contract reason and, optionally, its message and status. */
 const refused = (code: string, reason: string, message?: RegExp | string, status?: string) =>
@@ -443,17 +443,6 @@ test("aCancelThatFindsTheEmergencyArmedCancelsItWhateverTheClockSays", async () 
     refused("failed-precondition", "already-alerting", /already being alerted/, "alerting"));
 });
 
-/** What AllClearProgress on the phone reads: nothing still owed, and whether anyone was told. */
-function phoneProgress(stored: Record<string, Record<string, unknown>>) {
-  const values = Object.values(stored);
-  const cleared = new Set(values.filter((a) => a.purpose === "allClear").map((a) => a.contactIndex));
-  return {
-    awaitsRecipients: values.some((a) => a.purpose === "alert" && a.status !== "failed" && !cleared.has(a.contactIndex)),
-    hadNobodyToTell: cleared.size === 0,
-    allTerminal: values.every((a) => a.status !== "queued" || (a.channel === "push" && a.submitted === true)),
-  };
-}
-
 test("deadlineThenResolveBeforeTheFirstDispatchSendsNothingAndFinishesTheProgress", async () => {
   for (const start of ["deadline", "alertNow", "lateArm"] as const) {
     const w = world();
@@ -469,13 +458,9 @@ test("deadlineThenResolveBeforeTheFirstDispatchSendsNothingAndFinishesTheProgres
       // The deadline task moves it to alerting, then dies before claiming any contact.
       w.clock.now = request.deadline;
       let transactions = 0;
-      const dies = { ...w.deps, db: new Proxy(db, { get: (target, key) => {
-        const value = Reflect.get(target, key, target);
-        if (key !== "runTransaction") return typeof value === "function" ? value.bind(target) : value;
-        return (...args: Parameters<typeof db.runTransaction>) => {
-          if (transactions++ > 0) throw new Error("worker died");
-          return db.runTransaction(...args);
-        };
+      const dies = { ...w.deps, db: dbWith({ runTransaction: (...args: Parameters<typeof db.runTransaction>) => {
+        if (transactions++ > 0) throw new Error("worker died");
+        return db.runTransaction(...args);
       } }) };
       await assert.rejects(advance(dies, task));
     }
@@ -488,7 +473,7 @@ test("deadlineThenResolveBeforeTheFirstDispatchSendsNothingAndFinishesTheProgres
     assert.equal(w.telephony.sent.length, 0, `${start}: no alert starts after the resolve, and nobody gets an all-clear`);
     assert.equal(w.push.sent.length, 0, start);
     const progress = phoneProgress(await attempts(owner, request.id));
-    assert.deepEqual(progress, { awaitsRecipients: false, hadNobodyToTell: true, allTerminal: true }, start);
+    assert.deepEqual(progress, { awaitsRecipients: false, hadNobodyToTell: true, allTerminal: true, unanswered: [] }, start);
     assert.equal((await emergency(owner, request.id))?.nextCheckAt, undefined, `${start}: nothing waits`);
   }
 });

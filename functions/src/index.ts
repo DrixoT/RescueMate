@@ -11,9 +11,9 @@ import { onSchedule } from "firebase-functions/v2/scheduler";
 import { onTaskDispatched } from "firebase-functions/v2/tasks";
 import type { Response } from "express";
 import * as callables from "./callables";
-import { DispatchDeps, TICK, advance } from "./dispatch";
+import { DispatchDeps, TASK_TIMEOUT, TICK, advance } from "./dispatch";
 import { elevenLabsToken, fcmPush, twilioTelephony } from "./providers";
-import { accountIsLive } from "./state";
+import { SECOND, accountIsLive } from "./state";
 import { Deps, Schedule, Task, taskId } from "./store";
 import { isEmergencyId, isUid } from "./validation";
 import {
@@ -108,7 +108,7 @@ export const deleteMyData = callable(async (uid, data) => {
 export const dispatchEmergency = onTaskDispatched<Task>({
   retryConfig: { maxAttempts: 20, minBackoffSeconds: 5, maxBackoffSeconds: 60 },
   rateLimits: { maxConcurrentDispatches: 100 },
-  timeoutSeconds: 300,
+  timeoutSeconds: TASK_TIMEOUT / SECOND,
   secrets: [TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM_NUMBER],
 }, async (request) => {
   const { uid, id } = request.data ?? {};
