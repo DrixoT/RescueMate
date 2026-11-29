@@ -303,7 +303,9 @@ export type AttemptStatus =
  *
  * Status changes only on provider evidence:
  * - queued: recorded and submitted, not yet confirmed. Pushes stay queued
- *   because FCM gives no delivery receipt.
+ *   because FCM gives no delivery receipt. A call or text with no outcome
+ *   30 minutes after alerting (or after the all-clear) becomes failed with
+ *   "We could not confirm this went through."
  * - calling: Twilio accepted the call (ringing or in progress).
  * - texted: the carrier took the text. delivered: the handset confirmed it.
  * - reached: the contact pressed 1 on the call or replied to the text.

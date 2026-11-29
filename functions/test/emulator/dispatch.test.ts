@@ -347,3 +347,48 @@ test("earlyDispatchDoesNotFireBeforeDeadline", async () => {
   assert.equal((await emergency(owner, request.id))?.status, "alerting");
   assert.equal(w.telephony.to(PHONES[0]!, "sms").length, 1);
 });
+
+test("acceptedQueuedSMSWithoutCallbacksIsReconciledOrFailsByWindowEnd", async () => {
+  // Alerts: Twilio accepted every text, and no status callback ever arrives.
+  const w = world();
+  w.telephony.script = (channel) => (channel === "call" ? { ok: false, kind: "rejected", code: 21215 } : undefined);
+  const { owner, request, task } = await alerting(w);
+  const sid = (phone: string, pattern = /emergency/) =>
+    w.telephony.to(phone, "sms").find((s) => pattern.test(s.body ?? ""))!.sid;
+  w.telephony.statuses.set(sid(PHONES[0]!), "delivered");
+  w.clock.tick(3 * MINUTE);
+  await advance(w.deps, task);
+  let a = await attempts(owner, request.id);
+  assert.equal(a["sms-0"]?.status, "delivered", "asked Twilio by SID once the callback was overdue");
+  assert.equal(a["sms-1"]?.status, "queued");
+  w.clock.tick(DISPATCH_WINDOW);
+  await advance(w.deps, task);
+  a = await attempts(owner, request.id);
+  assert.equal(a["sms-1"]?.status, "failed");
+  assert.equal(a["sms-1"]?.failureReason, "We could not confirm this went through.");
+  assert.equal((await emergency(owner, request.id))?.nextCheckAt, undefined, "ticking stops");
+
+  // With nothing confirmed and every call refused, the emergency fails so the phone offers direct calls.
+  const v = world();
+  v.telephony.script = (channel) => (channel === "call" ? { ok: false, kind: "rejected", code: 21215 } : undefined);
+  const lost = await alerting(v);
+  v.clock.tick(DISPATCH_WINDOW + MINUTE);
+  await advance(v.deps, lost.task);
+  assert.equal((await emergency(lost.owner, lost.request.id))?.status, "failed");
+
+  // All-clears: the same reconciliation, timed from the resolve.
+  await callables.resolveEmergency(w.deps, owner, { id: request.id, outcome: "safe" });
+  await advance(w.deps, task);
+  w.telephony.statuses.set(sid(PHONES[0]!, /safe/), "delivered");
+  w.clock.tick(3 * MINUTE);
+  await advance(w.deps, task);
+  a = await attempts(owner, request.id);
+  assert.equal(a["clear-0"]?.status, "delivered");
+  assert.equal(a["clear-1"]?.status, "queued", "the all-clear still goes to a contact whose alert may have landed");
+  w.clock.tick(DISPATCH_WINDOW);
+  await advance(w.deps, task);
+  a = await attempts(owner, request.id);
+  assert.equal(a["clear-1"]?.status, "failed");
+  assert.equal(a["clear-1"]?.failureReason, "We could not confirm this went through.");
+  assert.equal((await emergency(owner, request.id))?.nextCheckAt, undefined);
+});

@@ -61,8 +61,8 @@ export interface DispatchDeps extends Deps {
 /** Longer than one provider request with all its in-task retries. */
 export const GRACE = 90 * SECOND;
 export const TICK = MINUTE;
-/** A call still "calling" after this is looked up at the provider. */
-const CALL_STALE = 6 * MINUTE;
+/** A send still unsettled after this (its callbacks lost) is looked up at the provider by SID. */
+const STALE = { call: 6 * MINUTE, sms: 2 * MINUTE };
 const MAX_SENDS = 3;
 /** After this, unconfirmed sends are reported failed and ticking stops. */
 export const DISPATCH_WINDOW = 30 * MINUTE;
@@ -353,8 +353,7 @@ async function ensureSent(
   const channel = meta.channel as "call" | "sms";
   const existing = run.attempts.get(attemptId);
   if (existing && !unconfirmed(existing)) {
-    if (channel === "call" && existing.status === "calling" && existing.providerSid &&
-        now - existing.claimedAt > CALL_STALE) {
+    if (!settled(channel, existing.status) && existing.providerSid && now - existing.claimedAt > STALE[channel]) {
       try {
         const found = await run.d.telephony.lookup(channel, existing.providerSid);
         if (found) await record(run, attemptId, { status: found.status });
@@ -429,7 +428,8 @@ async function ensurePushed(
 
 /**
  * Ends the run: fails the emergency if every alert failed, expires sends
- * that never confirmed, and books the next tick while work is pending.
+ * that never settled (unconfirmed, or accepted with no outcome since), and
+ * books the next tick while work is pending.
  */
 async function settle(d: DispatchDeps, task: Task, ref: DocumentReference, pending: boolean): Promise<void> {
   const next = await d.db.runTransaction(async (tx) => {
@@ -444,8 +444,13 @@ async function settle(d: DispatchDeps, task: Task, ref: DocumentReference, pendi
     if (waiting && now - since > DISPATCH_WINDOW) {
       waiting = false;
       for (const doc of attempts) {
-        if (!unconfirmed(doc.data() as StoredAttempt)) continue;
-        const patch = { status: "failed" as const, failureReason: UNCONFIRMED, submitted: true, updatedAt: ts(now) };
+        const attempt = doc.data() as StoredAttempt;
+        if (settled(attempt.channel, attempt.status)) continue;
+        // Accepted, or maybe sent: either may have reached them, which the all-clear needs to know.
+        const patch = {
+          status: "failed" as const, failureReason: UNCONFIRMED, submitted: true, updatedAt: ts(now),
+          uncertain: attempt.submitted || mayHaveSent(attempt),
+        };
         tx.update(doc.ref, patch);
         statuses.set(doc.id, { ...(doc.data() as StoredAttempt), ...patch });
       }
