@@ -112,9 +112,9 @@ final class AppModel {
             items.append(ReadinessItem(id: .noContacts, title: "Add someone to your circle",
                                        detail: "Nobody can be alerted until you do.", fix: .addContact))
         } else if let contact = data.contacts.unalertable.first {
-            // The backend refuses the whole alert for one number it can't use, so this blocks everyone.
+            // The backend alerts the rest of the circle but sends nothing to a number it can't use.
             items.append(ReadinessItem(id: .noContacts, title: "Fix \(contact.name)'s number",
-                                       detail: "It can't get alerts, and until it's fixed no one in your circle can.",
+                                       detail: "They won't be called or texted until it's a full personal number.",
                                        fix: .addContact))
         }
         if !isOnline {

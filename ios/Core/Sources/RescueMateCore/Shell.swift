@@ -100,8 +100,8 @@ public struct IncomingAlert: Identifiable, Equatable, Sendable {
 // MARK: - Circle
 
 extension [EmergencyContact] {
-    /// Saved contacts whose number the alert backend refuses. It refuses the whole alert for one of them, so
-    /// each is a readiness problem that names the person.
+    /// Saved contacts whose number the alert backend refuses: it sends them nothing, so each is a readiness
+    /// problem that names the person.
     public var unalertable: [EmergencyContact] {
         filter { (try? Validation.phone($0.phone)) == nil }
     }
