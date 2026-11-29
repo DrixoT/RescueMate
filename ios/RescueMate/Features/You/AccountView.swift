@@ -78,6 +78,8 @@ struct AccountView: View {
                 case .signOut: try await model.signOut()
                 case .delete: try await model.deleteAccount()
                 }
+            } catch is CancellationError {
+                // Closing the Sign in with Apple sheet that deletion asks for cancels it; nothing changed.
             } catch {
                 self.error = error.localizedDescription
                 Haptics.shared.error()
