@@ -1,9 +1,9 @@
 import SwiftUI
 
 /// Sign in with Apple as a custom button within Apple's guidelines (white fill, the Apple logo, the words
-/// "Sign in with Apple"), so its label matches "Continue with Google": the same `headline` style in a button
-/// of the same height and radius. The system button sizes its title from the button's height, which drew it
-/// larger than every other choice on the screen.
+/// "Sign in with Apple"), so its label matches "Continue with Google": the same `headline` style in a capsule
+/// of the same height. The system button sizes its title from the button's height, which drew it larger than
+/// every other choice on the screen.
 struct AppleSignInButton: View {
     var isLoading: Bool = false
     var isDisabled: Bool = false
@@ -36,7 +36,7 @@ private struct AppleSignInButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         let isPressed = configuration.isPressed && isEnabled && !isLoading
-        let shape = RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+        let shape = Capsule(style: .continuous)
 
         ZStack {
             configuration.label

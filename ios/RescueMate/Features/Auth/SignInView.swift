@@ -1,7 +1,8 @@
 import RescueMateCore
 import SwiftUI
 
-/// Account sign-in over the Eclipse horizon (DESIGN.md §7.2).
+/// Account sign-in under the hero orb (DESIGN.md §7.2). The email steps hand the Eclipse back to the
+/// ambient sky so the form has the screen.
 /// Supports Sign in with Apple, Continue with Google, and a two-step email flow
 /// (email, then password shared across sign-in, account creation, and password reset).
 struct SignInView: View {
@@ -79,31 +80,32 @@ struct SignInView: View {
         )
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            topBar
+    /// The orb is the providers screen's hero. At accessibility sizes, and on the form steps, it gives way to
+    /// the calm sky so no text or field ever sits on its rim.
+    private var eclipseState: EclipseState {
+        step == .providers && !dynamicTypeSize.isAccessibilitySize ? .hero : .ambient
+    }
 
-            ZStack {
-                switch step {
-                case .providers:
-                    providersView
-                        .transition(stepTransition)
-                case .email:
-                    emailStepView
-                        .transition(stepTransition)
-                case .password:
-                    passwordStepView
-                        .transition(stepTransition)
-                case .forgotPassword:
-                    forgotPasswordView
-                        .transition(stepTransition)
-                }
+    var body: some View {
+        ZStack {
+            switch step {
+            case .providers:
+                providersView
+                    .transition(stepTransition)
+            case .email:
+                formStep(emailStepView)
+                    .transition(stepTransition)
+            case .password:
+                formStep(passwordStepView)
+                    .transition(stepTransition)
+            case .forgotPassword:
+                formStep(forgotPasswordView)
+                    .transition(stepTransition)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .animation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion), value: step)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .eclipse(.horizon)
+        .animation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion), value: step)
+        .eclipse(eclipseState)
         .sheet(item: $presentedLegal) { doc in
             LegalSummarySheet(
                 title: doc.rawValue,
@@ -115,37 +117,39 @@ struct SignInView: View {
 
     // MARK: - Top Bar
 
+    /// A form step under its back bar. The providers screen has no bar: the orb and the brand line lead it.
+    private func formStep(_ content: some View) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            topBar
+            content
+        }
+    }
+
     private var topBar: some View {
         HStack(spacing: Spacing.m) {
-            if step == .providers {
-                Wordmark()
-            } else {
-                Button {
-                    navigateBack()
-                } label: {
-                    HStack(spacing: Spacing.xs) {
-                        Image(systemName: "chevron.left")
-                            .font(.body.weight(.semibold))
-                            .accessibilityHidden(true)
-                        Text("Back")
-                            .textStyle(.headline)
-                    }
-                    .foregroundStyle(Color.rm.textSecondary)
-                    .frame(minHeight: Metrics.minHitTarget)
-                    .contentShape(Rectangle())
+            Button {
+                navigateBack()
+            } label: {
+                HStack(spacing: Spacing.xs) {
+                    Image(systemName: "chevron.left")
+                        .font(.body.weight(.semibold))
+                        .accessibilityHidden(true)
+                    Text("Back")
+                        .textStyle(.headline)
                 }
-                .buttonStyle(.plain)
-                .disabled(isBusy)
-                .accessibilityLabel("Back")
-                .accessibilityHint("Returns to the previous sign-in step")
+                .foregroundStyle(Color.rm.textSecondary)
+                .frame(minHeight: Metrics.minHitTarget)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .disabled(isBusy)
+            .accessibilityLabel("Back")
+            .accessibilityHint("Returns to the previous sign-in step")
 
             Spacer(minLength: Spacing.s)
 
-            if step != .providers {
-                Wordmark(showText: false)
-                    .accessibilityHidden(true)
-            }
+            Wordmark(showText: false)
+                .accessibilityHidden(true)
         }
         .padding(.horizontal, Spacing.gutter)
         .padding(.top, Spacing.l)
@@ -159,31 +163,44 @@ struct SignInView: View {
 
     // MARK: - Step 1: Providers
 
-    /// Where the horizon's bright rim rises highest, as a fraction of the screen height. Mirrors the
-    /// `.horizon` target in `EclipseBackground`; the sign-in choices end above it, never across it.
-    private static let horizonCrestY: CGFloat = 0.74
-
+    /// Frame B8: the orb high on the screen, the brand line and the why below its rim, then the three ways
+    /// in and the legal links. The outer reader keeps the real safe-area insets; the inner one fills the
+    /// screen, so its size is the Eclipse's own and the words start below the rim on every iPhone.
     private var providersView: some View {
+        GeometryReader { safe in
+            let insets = safe.safeAreaInsets
+            providersLayout(topSafe: insets.top, bottomSafe: insets.bottom)
+        }
+    }
+
+    private func providersLayout(topSafe: CGFloat, bottomSafe: CGFloat) -> some View {
         GeometryReader { screen in
-            let originY = screen.frame(in: .global).minY
-            let crestY = (screen.size.height + originY) * Self.horizonCrestY - originY
-            // Everything from just above the rim to the bottom edge: the choices end where it begins.
-            let belowChoices = max(screen.size.height - crestY + Spacing.section, 0)
+            let rimBottom = EclipseGeometry.heroOrbCenter(in: screen.size).y
+                + EclipseGeometry.heroOrbDiameter(in: screen.size) / 2
+            let wordsTop = dynamicTypeSize.isAccessibilitySize ? topSafe + Spacing.l : rimBottom + Spacing.xxl
 
             ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 0) {
-                    VStack(alignment: .leading, spacing: Spacing.l) {
-                        Text("Sign in")
+                VStack(spacing: 0) {
+                    VStack(spacing: Spacing.m) {
+                        TelemetryLabel("RescueMate", large: true, color: Color.rm.textSecondary)
+                            .accessibilityAddTraits(.isHeader)
+
+                        Text("Sign in to stay protected")
                             .textStyle(.screenTitle)
                             .foregroundStyle(Color.rm.textPrimary)
+                            .multilineTextAlignment(.center)
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityAddTraits(.isHeader)
 
                         Text("Your medical details and circle stay backed up if you switch phones.")
                             .textStyle(.body)
                             .foregroundStyle(Color.rm.textSecondary)
+                            .multilineTextAlignment(.center)
                             .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity)
 
+                    VStack(spacing: Spacing.m) {
                         if !model.isOnline {
                             offlineNotice
                         }
@@ -192,7 +209,7 @@ struct SignInView: View {
                             errorNotice(bannerError)
                         }
                     }
-                    .padding(.top, dynamicTypeSize.isAccessibilitySize ? Spacing.l : Spacing.hero)
+                    .padding(.top, Spacing.xl)
 
                     Spacer(minLength: Spacing.section)
 
@@ -212,8 +229,7 @@ struct SignInView: View {
                             Task { await signIn(provider: .google) { try await model.env.auth.signInWithGoogle() } }
                         }
 
-                        // On a dark surface, like Google: the horizon's haze rises behind this row,
-                        // and bare text over it fell below 4.5:1.
+                        // A glass capsule like Google's, never bare text: the three ways in read as one set.
                         SecondaryButton("Continue with email", isDisabled: isBusy) {
                             bannerError = nil
                             emailError = nil
@@ -222,21 +238,17 @@ struct SignInView: View {
                     }
 
                     legalFooter
-                        .padding(.bottom, screen.safeAreaInsets.bottom + Spacing.s)
-                        .frame(maxWidth: .infinity, minHeight: belowChoices, alignment: .bottom)
-                        // The rim sweeps through this band as the horizon rises; the links stay legible.
-                        .background {
-                            EclipseScrim(placement: .bottom)
-                                .padding(.horizontal, -Spacing.gutter)
-                        }
+                        .padding(.top, Spacing.l)
                 }
                 .padding(.horizontal, Spacing.gutter)
+                .padding(.top, wordsTop)
+                .padding(.bottom, bottomSafe + Spacing.s)
                 .frame(minHeight: screen.size.height)
             }
             .scrollBounceBehavior(.basedOnSize)
             .scrollContentBackground(.hidden)
         }
-        .ignoresSafeArea(edges: .bottom)
+        .ignoresSafeArea()
     }
 
     // MARK: - Step 2A: Email Entry
