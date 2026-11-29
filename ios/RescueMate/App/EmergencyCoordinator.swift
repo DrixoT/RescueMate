@@ -65,16 +65,15 @@ final class EmergencyCoordinator {
     func markSafe() { send(.markSafe(at: env.clock.now())) }
     func dismiss() { send(.dismiss) }
 
-    /// "I'm OK" from a notification: acted on only while that same emergency is the active one.
+    /// "I'm OK" from a notification cancels only that emergency's countdown, and only before its deadline.
+    /// Once alerting has begun no notification marks the person safe; that is the alerting screen's slide.
     func imOK(eventID: String) {
-        let isActive = switch state {
-        case .countdown, .alerting: true
-        case .idle, .resolved: false
+        let now = env.clock.now()
+        guard case .countdown(let event, let deadline, _) = state, event.id == eventID, now < deadline else {
+            recheckDeadline() // Too late: move to alerting so the notification says so.
+            return log.notice("Ignored a notification action for an emergency that is not counting down.")
         }
-        guard isActive, state.event?.id == eventID else {
-            return log.notice("Ignored a notification action for an emergency that is not active.")
-        }
-        imOK()
+        send(.userIsOK(at: now))
     }
 
     // MARK: - What the app calls

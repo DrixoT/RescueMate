@@ -154,9 +154,11 @@ protocol NotificationService: Sendable {
     func access() async -> NotificationAccess
     func requestAccess() async -> NotificationAccess
     /// The time-sensitive "Alerting your circle now" notification, for when the app is not on screen. It
-    /// carries an "I'm OK" action (`NotificationAction.imOK`) with `eventID`.
+    /// carries an "I'm OK" action (`NotificationAction.imOK`) with `eventID`, which needs the phone unlocked
+    /// and cancels only while that countdown is still running.
     func scheduleDeadline(at date: Date, eventID: String) async throws
-    /// At the deadline: replaces that event's notification with "Your circle is being alerted".
+    /// At the deadline: replaces that event's notification with "Your circle is being alerted", which has no
+    /// actions; tapping it opens the alerting screen.
     func showAlerting(eventID: String) async
     /// Removes that event's notifications, pending and delivered.
     func cancelEmergencyNotifications(eventID: String) async
@@ -166,7 +168,7 @@ protocol NotificationService: Sendable {
 /// What a tapped notification asks for. Built from the notification's ids only; the receiver checks them
 /// against its own state before acting.
 enum NotificationAction: Equatable, Sendable {
-    /// "I'm OK" on the deadline notification of `eventID`.
+    /// "I'm OK" on the deadline notification of `eventID`. Acted on only while that countdown is running.
     case imOK(eventID: String)
     /// The person's own emergency notification was opened.
     case openEmergency(eventID: String)
