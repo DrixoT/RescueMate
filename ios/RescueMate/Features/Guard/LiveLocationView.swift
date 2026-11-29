@@ -26,8 +26,6 @@ struct LiveLocationView: View {
     private let minimumSpan: Double = 400
     /// Below this many metres a fix is good enough to find someone at a door.
     private let preciseAccuracy: Double = 20
-    /// Share of the visible height the map takes.
-    private let mapShare: CGFloat = 0.4
 
     private var isCurrent: Bool { fix.map { Date.now.timeIntervalSince($0.timestamp) < staleAfter } ?? false }
 
@@ -90,7 +88,7 @@ struct LiveLocationView: View {
     private func mapCard(_ fix: Coordinate) -> some View {
         VStack(spacing: 0) {
             map(fix)
-                .containerRelativeFrame(.vertical) { height, _ in height * mapShare }
+                .containerRelativeFrame(.vertical) { height, _ in height * Metrics.liveLocationMapShare }
                 .clipShape(UnevenRoundedRectangle(topLeadingRadius: Radius.card, topTrailingRadius: Radius.card,
                                                   style: .continuous))
             Rectangle()

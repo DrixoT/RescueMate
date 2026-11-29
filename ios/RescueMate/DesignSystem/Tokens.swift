@@ -201,6 +201,8 @@ nonisolated enum Metrics {
     static let incomingMapHeight: CGFloat = 240
     /// The incoming alert's map once a Medical ID shares the screen with it.
     static let incomingMapCompactHeight: CGFloat = 112
+    /// Live location's map, as a share of the visible height.
+    static let liveLocationMapShare: CGFloat = 0.4
 }
 
 // MARK: - Glass Surface (DESIGN.md §4)
