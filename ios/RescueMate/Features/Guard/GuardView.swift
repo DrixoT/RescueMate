@@ -291,11 +291,11 @@ struct GuardView: View {
         .padding(.bottom, bottomSafe)
     }
 
-    /// One compact row at normal text sizes, so the tiles below it still rest fully above the bottom fade;
-    /// stacked at accessibility sizes.
+    /// One compact row at normal text sizes, no taller than its 44 pt Resume control, so the tiles and the
+    /// circle card below it still rest above the tab bar; stacked at accessibility sizes.
     @ViewBuilder
     private var pausedNotice: some View {
-        let message = Text("Fall and heart-rate watching is paused. SOS still works.")
+        let message = Text("Fall and heart-rate watching paused. SOS still works.")
             .textStyle(.footnote)
             .foregroundStyle(Color.rm.textSecondary)
             .fixedSize(horizontal: false, vertical: true)
@@ -312,9 +312,22 @@ struct GuardView: View {
             HStack(spacing: Spacing.m) {
                 message
                     .frame(maxWidth: .infinity, alignment: .leading)
-                SecondaryButton("Resume", systemImage: "checkmark.shield") {
+                Button {
                     resumeProtection()
+                } label: {
+                    HStack(spacing: Spacing.xs) {
+                        Image(systemName: "checkmark.shield")
+                            .font(.callout.weight(.semibold))
+                            .accessibilityHidden(true)
+                        Text("Resume")
+                            .textStyle(.headline)
+                    }
+                    .foregroundStyle(Color.rm.textPrimary)
+                    .padding(.horizontal, Spacing.l)
+                    .frame(minHeight: Metrics.minHitTarget)
+                    .smokedGlass(cornerRadius: Radius.control, borderColor: Color.rm.lineStrong, elevated: true)
                 }
+                .buttonStyle(TactileControlButtonStyle())
                 .fixedSize()
                 .accessibilityLabel("Resume protection")
             }
@@ -442,8 +455,8 @@ struct GuardView: View {
 
     private func heartRateTile(fillHeight: Bool) -> some View {
         if let sample = model.emergency.heartRate {
-            // Paused: the reading may stay, but nothing about it looks live. The tile takes its disabled
-            // look, the trace is grey and still (samples stop being added), and the caption says so.
+            // Paused: the reading stays (heart rate is still read for display), but nothing about it looks
+            // live. The number is dimmed and "Not watching" takes the still trace's place, at the live height.
             return VitalTile(
                 label: "Heart rate",
                 systemImage: "heart.fill",

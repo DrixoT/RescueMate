@@ -66,7 +66,6 @@ struct VitalTile: View {
                 .disabled(isDisabled || isLoading)
             } else {
                 tileContent
-                    .opacity(isDisabled ? Metrics.disabledOpacity : 1.0)
             }
         }
         .accessibilityElement(children: .ignore)
@@ -124,26 +123,44 @@ struct VitalTile: View {
                     Motion.resolved(Motion.press, reduceMotion: reduceMotion),
                     value: value
                 )
+                // Disabled dims only the reading and its trace; the label and caption stay readable.
+                .opacity(isDisabled ? Metrics.disabledOpacity : 1.0)
 
                 if let traceSamples, hasValue {
-                    HeartTrace(samples: traceSamples, tint: accentColor)
+                    if isDisabled, let caption {
+                        // A disabled trace is a still line; its caption takes its place, so the tile keeps
+                        // its live height and says why it is still.
+                        footer(caption, color: Color.rm.textSecondary)
+                            .frame(maxWidth: .infinity, minHeight: Metrics.heartTraceHeight, alignment: .bottomLeading)
+                    } else {
+                        HeartTrace(samples: traceSamples, tint: accentColor)
+                            .opacity(isDisabled ? Metrics.disabledOpacity : 1.0)
+                    }
                 }
 
                 if fillHeight && (traceSamples == nil || !hasValue) && valueStyle == .heroNumber {
                     Spacer(minLength: 0)
                 }
 
-                if let footerText = hasValue ? caption : emptyCaption {
-                    Text(footerText)
-                        .textStyle(.footnote)
-                        .foregroundStyle(hasValue ? Color.rm.textSecondary : Color.rm.textTertiary)
-                        .contentTransition(.numericText())
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
+                if let footerText = hasValue ? caption : emptyCaption, !captionReplacesTrace {
+                    footer(footerText, color: hasValue ? Color.rm.textSecondary : Color.rm.textTertiary)
                 }
             }
             .frame(maxHeight: fillHeight ? .infinity : nil, alignment: .topLeading)
         }
+    }
+
+    private var captionReplacesTrace: Bool {
+        isDisabled && caption != nil && traceSamples != nil && hasValue
+    }
+
+    private func footer(_ text: String, color: Color) -> some View {
+        Text(text)
+            .textStyle(.footnote)
+            .foregroundStyle(color)
+            .contentTransition(.numericText())
+            .lineLimit(2)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private var accessibilitySummary: String {
