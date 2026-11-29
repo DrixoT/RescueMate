@@ -29,6 +29,7 @@ struct SetupView: View {
 
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
 
@@ -67,7 +68,8 @@ struct SetupView: View {
     }
 
     private var eclipseState: EclipseState {
-        step == .complete ? .guarding(heartRate: nil) : .ambient
+        // At accessibility sizes the finish stacks from the top on the calm sky, so no text sits on a ring.
+        step == .complete && !dynamicTypeSize.isAccessibilitySize ? .guarding(heartRate: nil) : .ambient
     }
 
     private var stepTransition: AnyTransition {
@@ -285,13 +287,29 @@ struct SetupView: View {
 
     // MARK: - Finish Moment
 
+    private var protectedMomentView: some View {
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                accessibleProtectedMoment
+            } else {
+                orbProtectedMoment
+            }
+        }
+        .task {
+            withAnimation(Motion.resolved(Motion.settle, reduceMotion: reduceMotion)) {
+                hasRevealedComplete = true
+            }
+        }
+    }
+
+    /// Same rule as Guard's status: "You're protected" only when nothing is open.
+    private var isMomentProtected: Bool { !model.needsAttention }
+    private var isMomentRevealed: Bool { hasRevealedComplete || reduceMotion }
+
     /// Laid out from the guard orb in full-screen coordinates: the pill sits inside the dark disc, the
     /// words start clearly below the orb's lower rim, and the action is pinned at the bottom.
-    /// Same rule as Guard's status: "You're protected" only when nothing is open.
-    private var protectedMomentView: some View {
-        let isProtected = !model.needsAttention
-        let firstName = model.data.contacts.first.map { EmergencyHelpers.firstName(of: $0.name) }
-        let isRevealed = hasRevealedComplete || reduceMotion
+    private var orbProtectedMoment: some View {
+        let isRevealed = isMomentRevealed
 
         return GeometryReader { screen in
             let originY = screen.frame(in: .global).minY
@@ -303,68 +321,107 @@ struct SetupView: View {
 
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(spacing: 0) {
-                    VStack(spacing: Spacing.m) {
-                        Text(isProtected ? "You're protected" : "Almost there")
-                            .textStyle(.screenTitle)
-                            .foregroundStyle(Color.rm.textPrimary)
-                            .multilineTextAlignment(.center)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .accessibilityAddTraits(.isHeader)
-
-                        Text(
-                            isProtected
-                                ? (firstName.map { "We'll call \($0) first if you need help." } ?? "")
-                                : firstThingToFix(firstName: firstName)
-                        )
-                        .textStyle(.body)
-                        .foregroundStyle(Color.rm.textSecondary)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, wordsTop)
-                    .opacity(isRevealed ? 1 : 0)
-                    .offset(y: isRevealed ? 0 : Motion.staggerRise)
+                    momentWords
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, wordsTop)
+                        .opacity(isRevealed ? 1 : 0)
+                        .offset(y: isRevealed ? 0 : Motion.staggerRise)
 
                     Spacer(minLength: Spacing.section)
 
-                    VStack(spacing: Spacing.s) {
-                        if !isProtected, let item = openItem, let fix = item.fix {
-                            PrimaryButton(fixLabel(for: item), isLoading: isFixing) {
-                                performFix(fix)
-                            }
-                            QuietButton("Start using RescueMate") {
-                                startUsing()
-                            }
-                        } else {
-                            PrimaryButton("Start using RescueMate") {
-                                startUsing()
-                            }
-                        }
-                    }
-                    .padding(.bottom, screen.safeAreaInsets.bottom + Spacing.l)
+                    momentActions
+                        .padding(.bottom, screen.safeAreaInsets.bottom + Spacing.l)
                 }
-                .animation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion), value: isProtected)
+                .animation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion), value: isMomentProtected)
                 .padding(.horizontal, Spacing.gutter)
                 .frame(minHeight: screen.size.height)
             }
             .scrollBounceBehavior(.basedOnSize)
             .overlay(alignment: .topLeading) {
-                Group {
-                    if isProtected {
-                        StatusPill.protected
-                    } else {
-                        StatusPill.needsAttention
-                    }
-                }
-                .opacity(isRevealed ? 1 : 0)
-                .position(x: orbCenter.x, y: orbCenterY)
+                momentPill
+                    .opacity(isRevealed ? 1 : 0)
+                    .position(x: orbCenter.x, y: orbCenterY)
             }
         }
         .ignoresSafeArea()
-        .task {
-            withAnimation(Motion.resolved(Motion.settle, reduceMotion: reduceMotion)) {
-                hasRevealedComplete = true
+    }
+
+    /// AX1–AX5 on the calm sky: the status, the words and the action stack from under the status bar, with
+    /// the action pinned.
+    private var accessibleProtectedMoment: some View {
+        let isRevealed = isMomentRevealed
+
+        return ScrollView(.vertical, showsIndicators: false) {
+            VStack(spacing: Spacing.l) {
+                momentPill
+                momentWords
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, Spacing.gutter)
+            .padding(.top, Spacing.l)
+            .padding(.bottom, Spacing.m)
+            .opacity(isRevealed ? 1 : 0)
+            .offset(y: isRevealed ? 0 : Motion.staggerRise)
+            .animation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion), value: isMomentProtected)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            momentActions
+                .padding(.horizontal, Spacing.gutter)
+                .padding(.top, Spacing.xxl)
+                .padding(.bottom, Spacing.l)
+                .background(alignment: .bottom) {
+                    BottomFade(feather: Spacing.xl)
+                        .ignoresSafeArea(edges: .bottom)
+                }
+        }
+    }
+
+    @ViewBuilder private var momentPill: some View {
+        if isMomentProtected {
+            StatusPill.protected
+        } else {
+            StatusPill.needsAttention
+        }
+    }
+
+    private var momentWords: some View {
+        let isProtected = isMomentProtected
+        let firstName = model.data.contacts.first.map { EmergencyHelpers.firstName(of: $0.name) }
+
+        return VStack(spacing: Spacing.m) {
+            Text(isProtected ? "You're protected" : "Almost there")
+                .textStyle(.screenTitle)
+                .foregroundStyle(Color.rm.textPrimary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+
+            Text(
+                isProtected
+                    ? (firstName.map { "We'll call \($0) first if you need help." } ?? "")
+                    : firstThingToFix(firstName: firstName)
+            )
+            .textStyle(.body)
+            .foregroundStyle(Color.rm.textSecondary)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var momentActions: some View {
+        VStack(spacing: Spacing.s) {
+            if !isMomentProtected, let item = openItem, let fix = item.fix {
+                PrimaryButton(fixLabel(for: item), isLoading: isFixing) {
+                    performFix(fix)
+                }
+                QuietButton("Start using RescueMate") {
+                    startUsing()
+                }
+            } else {
+                PrimaryButton("Start using RescueMate") {
+                    startUsing()
+                }
             }
         }
     }
