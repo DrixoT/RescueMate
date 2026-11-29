@@ -1,9 +1,8 @@
 import SwiftUI
 
 /// Single attention item on Guard or Setup with the direct action that resolves it (DESIGN.md §6).
-/// Uses `amber` paired with an SF Symbol and plain action label, reflowing cleanly through AX5.
+/// Uses `amber` paired with an SF Symbol; the action is a sentence-case line under the text.
 struct ReadinessRow: View {
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -84,28 +83,18 @@ struct ReadinessRow: View {
         }
     }
 
-    @ViewBuilder
+    /// One layout at every text size: the action sits under the words it belongs to, so the title keeps
+    /// the full width and stays on one line.
     private var rowContent: some View {
-        if dynamicTypeSize.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: Spacing.m) {
-                HStack(alignment: .top, spacing: Spacing.m) {
-                    statusIcon
-                    textBlock
-                }
+        HStack(alignment: .top, spacing: Spacing.m) {
+            statusIcon
+            VStack(alignment: .leading, spacing: Spacing.s) {
+                textBlock
                 if action != nil {
-                    trailingAction
+                    inlineAction
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-        } else {
-            HStack(spacing: Spacing.m) {
-                statusIcon
-                textBlock
-                if action != nil {
-                    Spacer(minLength: Spacing.s)
-                    trailingAction
-                }
-            }
         }
     }
 
@@ -135,23 +124,20 @@ struct ReadinessRow: View {
     }
 
     @ViewBuilder
-    private var trailingAction: some View {
+    private var inlineAction: some View {
         if isLoading {
             ProgressView()
                 .tint(Color.rm.amber)
         } else if let actionLabel {
+            // Sentence case at reading size: it says what the person gets, not where to go.
             HStack(spacing: Spacing.xs) {
                 Text(actionLabel)
-                    .textStyle(.telemetry)
-                    .foregroundStyle(Color.rm.amber)
+                    .textStyle(.headline)
                 Image(systemName: "chevron.right")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(Color.rm.amber)
+                    .font(.footnote.weight(.semibold))
                     .accessibilityHidden(true)
             }
-            .padding(.horizontal, Spacing.m)
-            .padding(.vertical, Spacing.s)
-            .background(Capsule(style: .continuous).fill(Color.rm.amberSoft))
+            .foregroundStyle(Color.rm.amber)
         }
     }
 }
