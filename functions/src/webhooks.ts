@@ -6,11 +6,11 @@ import twilio from "twilio";
 import type { AttemptStatus, EmergencyPrivateDocument } from "./contract";
 import { applyEvidence } from "./dispatch";
 import {
-  alertTwiml, endedTwiml, goodbyeTwiml, messageTwiml, replyThanksText, respondingTwiml,
+  alertTwiml, endedTwiml, goodbyeTwiml, messageTwiml, replyAmbiguousText, replyThanksText, respondingTwiml,
 } from "./messages";
 import { callStatusFrom, failureReason, messageStatusFrom, settled } from "./state";
 import {
-  Deps, SmsRoute, StoredAttempt, StoredEmergency, attemptRef, emergencyRef, privateRef, sha256, smsRouteRef,
+  Deps, SmsRoute, StoredAttempt, StoredEmergency, attemptRef, emergencyRef, privateRef, sha256, smsRoutesFrom,
 } from "./store";
 import { isEmergencyId, isUid } from "./validation";
 
@@ -177,19 +177,9 @@ const KEYWORDS = new Set([
   "START", "UNSTOP", "YES", "HELP", "INFO",
 ]);
 
-/**
- * An inbound text to our number. It cannot carry a per-attempt token, so it
- * is bound by the Twilio-signed From number to the route the alert text
- * recorded, and the number must match that contact. Its only effect is
- * marking that contact reached.
- */
-export const smsReplyWebhook: Handler = async (d, req, res) => {
-  if (!verified(d, req, "twilioSmsReply")) return forbidden(res);
-  const from = param(req.body, "From") ?? "";
-  const body = (param(req.body, "Body") ?? "").trim().toUpperCase();
-  if (!/^\+[1-9]\d{6,14}$/.test(from) || KEYWORDS.has(body)) return twiml(res, messageTwiml());
-  const route = (await smsRouteRef(d.db, from).get()).data() as SmsRoute | undefined;
-  if (!route || route.expiresAt.toMillis() < d.now()) return twiml(res, messageTwiml());
+/** The emergency a route points at, if it is still alerting and that contact really has this phone. */
+async function liveRoute(d: WebhookDeps, route: SmsRoute, from: string) {
+  if (route.expiresAt.toMillis() < d.now()) return undefined;
   const ref = emergencyRef(d.db, route.uid, route.emergencyId);
   const attemptId = `sms-${route.contactIndex}`;
   const [emergencySnap, dispatchSnap, attemptSnap] = await d.db.getAll(ref, privateRef(ref), attemptRef(ref, attemptId));
@@ -197,9 +187,28 @@ export const smsReplyWebhook: Handler = async (d, req, res) => {
   const dispatch = dispatchSnap!.data() as EmergencyPrivateDocument | undefined;
   const attempt = attemptSnap!.data() as StoredAttempt | undefined;
   if (!emergency || emergency.status !== "alerting" || !attempt ||
-      dispatch?.contacts[route.contactIndex]?.phone !== from) return twiml(res, messageTwiml());
-  const bound: Bound = { uid: route.uid, id: route.emergencyId, attemptId, token: "", attempt };
-  const { changed } = await evidence(d, bound, "reached");
-  if (changed) logger.info("contact responding", { id: route.emergencyId, attemptId, via: "sms" });
-  twiml(res, messageTwiml(changed ? replyThanksText(emergency.person.name) : undefined));
+      dispatch?.contacts[route.contactIndex]?.phone !== from) return undefined;
+  return { emergency, bound: { uid: route.uid, id: route.emergencyId, attemptId, token: "", attempt } as Bound };
+}
+
+/**
+ * An inbound text to our number. It cannot carry a per-attempt token, so it
+ * is bound by the Twilio-signed From number to the emergencies whose alert
+ * text Twilio accepted for that phone. It is applied only when exactly one
+ * of them is still alerting; otherwise nobody is told and the contact is
+ * asked to call directly. Its only effect is marking that contact reached.
+ */
+export const smsReplyWebhook: Handler = async (d, req, res) => {
+  if (!verified(d, req, "twilioSmsReply")) return forbidden(res);
+  const from = param(req.body, "From") ?? "";
+  const body = (param(req.body, "Body") ?? "").trim().toUpperCase();
+  if (!/^\+[1-9]\d{6,14}$/.test(from) || KEYWORDS.has(body)) return twiml(res, messageTwiml());
+  const routes = (await smsRoutesFrom(d.db, from).get()).docs.map((doc) => doc.data() as SmsRoute);
+  const live = (await Promise.all(routes.map((route) => liveRoute(d, route, from)))).filter((hit) => hit !== undefined);
+  if (live.length > 1) return twiml(res, messageTwiml(replyAmbiguousText()));
+  const [only] = live;
+  if (!only) return twiml(res, messageTwiml());
+  const { changed } = await evidence(d, only.bound, "reached");
+  if (changed) logger.info("contact responding", { id: only.bound.id, attemptId: only.bound.attemptId, via: "sms" });
+  twiml(res, messageTwiml(changed ? replyThanksText(only.emergency.person.name) : undefined));
 };

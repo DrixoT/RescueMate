@@ -33,6 +33,12 @@ export function replyThanksText(person: string): string {
   return `Thank you. ${person} has been told you are responding.`;
 }
 
+/** When more than one alert to this phone is live, a reply cannot say which: no names, nobody told. */
+export function replyAmbiguousText(): string {
+  return "RescueMate: more than one alert was sent to this number, so we could not tell which one you answered. " +
+    "Please call the person directly.";
+}
+
 function list(label: string, entries?: string[]): string {
   return entries?.length ? `${label}: ${entries.join(", ")}.` : "";
 }

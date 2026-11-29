@@ -137,6 +137,12 @@ export function armRequest(clock: Clock, overrides: Record<string, unknown> = {}
   };
 }
 
+/** Earlier tests leave emergencies alerting to the same PHONES; a reply test starts without their routes. */
+export async function forgetReplyRoutes() {
+  const snap = await db.collection("smsRoutes").get();
+  await Promise.all(snap.docs.map((doc) => doc.ref.delete()));
+}
+
 export async function attempts(owner: string, id: string) {
   const snap = await db.collection(`users/${owner}/emergencies/${id}/attempts`).get();
   return Object.fromEntries(snap.docs.map((doc) => [doc.id, doc.data()]));

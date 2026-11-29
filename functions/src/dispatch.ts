@@ -145,8 +145,10 @@ function alertContacts(run: Run): Promise<boolean>[] {
       (token) => run.d.telephony.sms(contact.phone, alertText(emergency.person.name, emergency.trigger, emergency.location),
         webhookUrl(run, "twilioMessageStatus", `sms-${contactIndex}`, token)),
       undefined,
-      (tx) => tx.set(smsRouteRef(run.d.db, contact.phone), {
-        uid: run.task.uid, emergencyId: run.task.id, contactIndex, expiresAt: ts(run.d.now() + DAY),
+      // Only once Twilio accepted it: a text that never went cannot be what they are answering.
+      (tx) => tx.set(smsRouteRef(run.d.db, contact.phone, run.task.uid, run.task.id), {
+        phoneHash: sha256(contact.phone), uid: run.task.uid, emergencyId: run.task.id, contactIndex,
+        expiresAt: ts(run.d.now() + DAY),
       }));
     if (!contact.uid) return [sms];
     const push = ensurePushed(run, `push-${contactIndex}`, { contactIndex, channel: "push", purpose: "alert" },
@@ -241,7 +243,7 @@ interface Claim {
  */
 async function claim(
   run: Run, attemptId: string, meta: Meta, required: EmergencyStatus, previousClaim: number | undefined,
-  guard?: Guard, also?: (tx: Transaction) => void,
+  guard?: Guard,
 ): Promise<Claim | "busy" | "skip"> {
   const ref = attemptRef(run.ref, attemptId);
   return run.d.db.runTransaction(async (tx) => {
@@ -260,7 +262,6 @@ async function claim(
       if (previousClaim !== undefined) return "busy";
       tx.create(ref, { ...meta, ...lease, status: "queued", sends: 1, submitted: false });
     }
-    also?.(tx);
     return { token, prior: current ? mayHaveSent(current) : false };
   });
 }
@@ -285,13 +286,15 @@ async function resume(run: Run, attemptId: string, required: EmergencyStatus, to
 }
 
 /** Applies provider evidence to an attempt; status only moves up. */
-async function record(run: Run, attemptId: string, patch: Evidence): Promise<StoredAttempt | undefined> {
+async function record(run: Run, attemptId: string, patch: Evidence,
+  also?: (tx: Transaction) => void): Promise<StoredAttempt | undefined> {
   const ref = attemptRef(run.ref, attemptId);
   return run.d.db.runTransaction(async (tx) => {
     const current = (await tx.get(ref)).data() as StoredAttempt | undefined;
     if (!current) return undefined;
     const next = applyEvidence(current, patch, run.d.now());
     tx.update(ref, next);
+    also?.(tx);
     return { ...current, ...next } as StoredAttempt;
   });
 }
@@ -347,7 +350,7 @@ async function giveUp(run: Run, attemptId: string): Promise<false> {
  */
 async function ensureSent(
   run: Run, attemptId: string, meta: Meta, required: EmergencyStatus,
-  send: (token: string) => Promise<SendResult>, guard?: Guard, also?: (tx: Transaction) => void,
+  send: (token: string) => Promise<SendResult>, guard?: Guard, accepted?: (tx: Transaction) => void,
 ): Promise<boolean> {
   const now = run.d.now();
   const channel = meta.channel as "call" | "sms";
@@ -369,7 +372,7 @@ async function ensureSent(
     if (now - existing.claimedAt < GRACE) return true;
     if (existing.sends >= MAX_SENDS) return giveUp(run, attemptId);
   }
-  const claimed = await claim(run, attemptId, meta, required, existing?.claimedAt, guard, also);
+  const claimed = await claim(run, attemptId, meta, required, existing?.claimedAt, guard);
   if (claimed === "busy") return true;
   if (claimed === "skip") return false;
   const result = await withRetry(run, attemptId, required, claimed, send);
@@ -377,7 +380,7 @@ async function ensureSent(
   const uncertain = claimed.prior;
   if (result.ok) {
     const updated = await record(run, attemptId,
-      { status: result.status, providerSid: result.sid, submitted: true, uncertain });
+      { status: result.status, providerSid: result.sid, submitted: true, uncertain }, accepted);
     return !updated || !settled(channel, updated.status);
   }
   if (result.kind === "rejected") {
