@@ -201,7 +201,7 @@ import Testing
     var fields: [String: Any] {
         ["id": id, "ownerUid": "owner", "linkedUids": ["me"], "status": "alerting", "trigger": "sos",
          "person": ["name": "Maya"], "location": ["latitude": 37.8, "longitude": -122.4, "accuracy": 9.0],
-         "alertingAt": at, "updatedAt": at]
+         "createdAt": at, "alertingAt": at.addingTimeInterval(60), "updatedAt": at.addingTimeInterval(90)]
     }
 
     @Test func readsAValidDocument() throws {

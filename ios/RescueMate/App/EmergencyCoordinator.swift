@@ -25,6 +25,18 @@ final class EmergencyCoordinator {
     private var snapshot = EmergencySnapshot()
     /// The latest sensor reading, shown whether or not protection is on.
     private(set) var heartRate: HeartRateSample?
+    /// A reading came and then the signal was lost (a silent strap, lost skin contact, a dropped link): heart
+    /// rate is not being watched until the next reading.
+    private(set) var isHeartRateLost = false
+    /// Fall detection should be running but the motion sensor stopped delivering; cleared by its next sample.
+    private(set) var isMotionFailing = false
+    /// The current countdown's notification could not be scheduled: away from the app, nothing announces the
+    /// alert. Retried when the app returns to the foreground.
+    var isDeadlineNotificationMissing: Bool {
+        if case .countdown(let event, _, _) = state { event.id == unscheduledDeadline } else { false }
+    }
+    /// The emergency whose deadline notification failed to schedule.
+    private var unscheduledDeadline: String?
     /// The last location the backend acknowledged for the active emergency, and when. `nil` until one is
     /// acknowledged and once the emergency ends; a failed update leaves it as it was.
     private(set) var lastSharedLocation: SharedLocation?
@@ -40,7 +52,7 @@ final class EmergencyCoordinator {
     @ObservationIgnored var archive: (EmergencyRecord) -> Void = { _ in }
     @ObservationIgnored var lastKnownLocation: () -> Coordinate? = { nil }
 
-    private enum Job: Hashable { case deadline, status, allClear, location, falls, heart }
+    private enum Job: Hashable { case deadline, status, allClear, location, falls, motionFailures, heart }
 
     @ObservationIgnored private let env: AppEnvironment
     @ObservationIgnored private let inbox: AsyncStream<EmergencyMachine.Input>.Continuation
@@ -91,9 +103,14 @@ final class EmergencyCoordinator {
     /// Re-sends undelivered resolutions and a failing arm straight away.
     func connectivityRestored() { send(.connectivityRestored(at: env.clock.now())) }
 
-    /// On return to the foreground: a countdown that ended while suspended moves on now.
+    /// On return to the foreground: a countdown that ended while suspended moves on now, and one whose
+    /// notification could not be scheduled tries again.
     func recheckDeadline() {
-        if case .countdown = state { send(.deadlineReached(at: env.clock.now())) }
+        guard case .countdown(let event, let deadline, _) = state else { return }
+        if unscheduledDeadline == event.id, deadline > env.clock.now() {
+            scheduleDeadlineNotification(at: deadline, eventID: event.id)
+        }
+        send(.deadlineReached(at: env.clock.now()))
     }
 
     /// Heart rate is always read for display; it and falls only trigger while `protection` is on.
@@ -110,15 +127,23 @@ final class EmergencyCoordinator {
         }
         if protection && fallDetection && env.motion.isAvailable {
             guard jobs[.falls] == nil else { return }
+            // Before the samples, so a failure on starting is not missed.
+            let failures = env.motion.failures()
             let samples = env.motion.accelerations()
+            jobs[.motionFailures] = Task { [weak self] in
+                for await _ in failures { self?.isMotionFailing = true }
+            }
             jobs[.falls] = Task { [weak self] in
                 for await sample in samples {
                     guard let self else { return }
+                    if isMotionFailing { isMotionFailing = false }
                     if fallDetector.ingest(sample) { trigger(.fallDetected) }
                 }
             }
         } else {
             cancel(.falls)
+            cancel(.motionFailures)
+            isMotionFailing = false
             fallDetector = FallDetector()
         }
     }
@@ -136,12 +161,14 @@ final class EmergencyCoordinator {
     /// The sensor dropped or lost skin contact: no number on screen is current, and the analyzer starts over
     /// rather than judging across the gap.
     private func signalLost() {
+        if heartRate != nil { isHeartRateLost = true }
         heartRate = nil
         heartRateAnalyzer = HeartRateAnalyzer()
     }
 
     private func ingest(_ sample: HeartRateSample) {
         heartRate = sample
+        if isHeartRateLost { isHeartRateLost = false }
         guard isProtected else { return }
         if heartRateAnalyzer.ingest(sample).isAlert { trigger(.abnormalHeartRate) }
     }
@@ -182,11 +209,7 @@ final class EmergencyCoordinator {
             }
         case .scheduleDeadlineNotification(let date):
             guard let id = state.event?.id else { return }
-            Task { [env, log] in
-                do { try await env.notifications.scheduleDeadline(at: date, eventID: id) } catch {
-                    log.error("Deadline notification not scheduled: \(error.localizedDescription, privacy: .public)")
-                }
-            }
+            scheduleDeadlineNotification(at: date, eventID: id)
         case .cancelNotifications:
             // At the deadline the notification changes to "being alerted"; on resolve it goes.
             guard let event = state.event else { return }
@@ -226,6 +249,19 @@ final class EmergencyCoordinator {
             }
         case .log(let message):
             log.notice("\(message, privacy: .public)")
+        }
+    }
+
+    /// A failure is shown on the countdown (`isDeadlineNotificationMissing`) rather than only logged.
+    private func scheduleDeadlineNotification(at date: Date, eventID id: String) {
+        Task { [weak self, env, log] in
+            do {
+                try await env.notifications.scheduleDeadline(at: date, eventID: id)
+                if self?.unscheduledDeadline == id { self?.unscheduledDeadline = nil }
+            } catch {
+                log.error("Deadline notification not scheduled: \(error.localizedDescription, privacy: .public)")
+                self?.unscheduledDeadline = id
+            }
         }
     }
 

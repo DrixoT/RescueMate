@@ -19,6 +19,7 @@ final class FirebasePush: NSObject, CloudPush, @preconcurrency MessagingDelegate
     private let backend = Backend()
     private var wantsRegistration = false
     private var registration: Task<Void, Never>?
+    private let state = Broadcast<PushRegistration>(.idle)
 
     override init() {
         super.init()
@@ -33,9 +34,12 @@ final class FirebasePush: NSObject, CloudPush, @preconcurrency MessagingDelegate
 
     func register() {
         wantsRegistration = true
+        state.send(.registering)
         UIApplication.shared.registerForRemoteNotifications()
         if let token = fcmRegistration().registrationToken { send(token) }
     }
+
+    func registration() -> AsyncStream<PushRegistration> { state.stream() }
 
     func messaging(_ messaging: Messaging, didReceiveRegistrationToken fcmToken: String?) {
         guard wantsRegistration, let fcmToken else { return }
@@ -44,18 +48,25 @@ final class FirebasePush: NSObject, CloudPush, @preconcurrency MessagingDelegate
 
     private func send(_ token: String) {
         registration?.cancel()
-        registration = Task { [backend] in
+        state.send(.registering)
+        registration = Task { [backend, state] in
             for attempt in 1...Self.attempts {
                 do {
                     let _: Registered = try await backend.call("registerDevice", Device(token: token))
-                    return
+                    guard !Task.isCancelled else { return }
+                    return state.send(.registered)
                 } catch AlertDispatchError.refused(let code, _) {
-                    return FirebaseCloud.log.error("Push registration refused: \(code, privacy: .public)")
+                    FirebaseCloud.log.error("Push registration refused: \(code, privacy: .public)")
+                    guard !Task.isCancelled else { return }
+                    return state.send(.failed)
                 } catch {
                     FirebaseCloud.log.error("Push registration failed (\(attempt, privacy: .public))")
                 }
+                guard attempt < Self.attempts else { break }
                 do { try await Task.sleep(for: .seconds(5 << attempt)) } catch { return }
             }
+            guard !Task.isCancelled else { return }
+            state.send(.failed)
         }
     }
 
@@ -69,7 +80,9 @@ final class FirebasePush: NSObject, CloudPush, @preconcurrency MessagingDelegate
         registration = nil
         inFlight?.cancel()
         await inFlight?.value
-        guard let uid = try? FirebaseCloud.uid(), let token = fcmRegistration().registrationToken else { return }
+        guard let uid = try? FirebaseCloud.uid(), let token = fcmRegistration().registrationToken else {
+            return state.send(.idle)
+        }
         let id = String(SHA256.hash(data: Data(token.utf8)).map { String(format: "%02x", $0) }.joined().prefix(40))
         let device = Firestore.firestore().document("users/\(uid)/devices/\(id)")
         do {
@@ -79,6 +92,7 @@ final class FirebasePush: NSObject, CloudPush, @preconcurrency MessagingDelegate
             throw ServiceUnavailable(message: "Connect to the internet to sign out, so this iPhone stops getting "
                 + "this account's alerts.")
         }
+        state.send(.idle)
         do {
             try await withTimeout(10) { try await fcmRegistration().deleteRegistrationToken() }
         } catch {
@@ -93,15 +107,15 @@ final class FirebasePush: NSObject, CloudPush, @preconcurrency MessagingDelegate
               let me = try? FirebaseCloud.uid() else { return nil }
         let document = Firestore.firestore().document("users/\(ownerUID)/emergencies/\(emergencyID)")
         do {
-            guard let fields = try await document.getDocument().data().map(FirebaseCloud.plain),
+            // Offline it is served from this phone's cache: shown, but not as live (no Medical ID with it).
+            let snapshot = try await document.getDocument()
+            guard let fields = snapshot.data().map(FirebaseCloud.plain),
                   let emergency = IncomingEmergency(ownerUID: ownerUID, id: emergencyID, fields: fields, viewerUID: me)
             else {
                 FirebaseCloud.log.error("An incoming emergency failed validation.")
                 return nil
             }
-            guard emergency.needsHelp else { return nil }
-            return IncomingAlert(id: emergency.id, ownerUID: emergency.ownerUID, senderName: emergency.senderName, kind: emergency.kind,
-                                 location: emergency.location, receivedAt: .now)
+            return IncomingAlert(emergency, isLive: !snapshot.metadata.isFromCache)
         } catch {
             FirebaseCloud.log.error("Incoming emergency unreadable: \((error as NSError).code, privacy: .public)")
             return nil
@@ -113,8 +127,10 @@ final class FirebasePush: NSObject, CloudPush, @preconcurrency MessagingDelegate
         let document = Firestore.firestore().document("users/\(ownerUID)/emergencies/\(emergencyID)/shared/medical")
         do {
             // Absent when nothing was shared; refused once the emergency is over. Both mean nothing to show.
+            // From the server only: a cached copy could outlive the sharing.
             return try await withTimeout(10) {
-                try await document.getDocument().data().map(FirebaseCloud.plain).flatMap { IncomingMedical(fields: $0) }
+                try await document.getDocument(source: .server).data().map(FirebaseCloud.plain)
+                    .flatMap { IncomingMedical(fields: $0) }
             }
         } catch {
             FirebaseCloud.log.error("Shared medical details unreadable: \((error as NSError).code, privacy: .public)")
@@ -122,23 +138,15 @@ final class FirebasePush: NSObject, CloudPush, @preconcurrency MessagingDelegate
         }
     }
 
-    func incomingResolved(ownerUID: String, emergencyID: String) -> AsyncStream<Void> {
+    func incomingUpdates(ownerUID: String, emergencyID: String) -> AsyncStream<IncomingWatchEvent> {
         AsyncStream { continuation in
             guard IncomingEmergency.isUID(ownerUID), IncomingEmergency.isEmergencyID(emergencyID) else {
+                continuation.yield(.lost)
                 return continuation.finish()
             }
-            let document = Firestore.firestore().document("users/\(ownerUID)/emergencies/\(emergencyID)")
-            // Removed once, from the stream's termination; `remove()` is safe from any thread.
-            nonisolated(unsafe) let listener = document.addSnapshotListener { snapshot, error in
-                if let error {
-                    FirebaseCloud.log.error("Incoming emergency watch ended: \((error as NSError).code, privacy: .public)")
-                    return continuation.finish()
-                }
-                guard snapshot?.data()?["status"] as? String == "resolved" else { return }
-                continuation.yield()
-                continuation.finish()
-            }
-            continuation.onTermination = { _ in listener.remove() }
+            let watch = IncomingDocumentWatch(ownerUID: ownerUID, emergencyID: emergencyID, continuation: continuation)
+            continuation.onTermination = { _ in Task { @MainActor in watch.stop() } }
+            watch.start()
         }
     }
 
@@ -148,6 +156,83 @@ final class FirebasePush: NSObject, CloudPush, @preconcurrency MessagingDelegate
               let owner = userInfo["ownerUid"] as? String, let id = userInfo["emergencyId"] as? String,
               IncomingEmergency.isUID(owner), IncomingEmergency.isEmergencyID(id) else { return nil }
         return .incoming(ownerUID: owner, emergencyID: id)
+    }
+}
+
+/// Follows `users/{ownerUID}/emergencies/{id}` for the open alert screen. Every server read is checked and
+/// yielded; a read from this phone's cache, or a failure while it restarts after a growing pause, is
+/// `.unverified`; a refusal, a missing document or one that fails a check is `.lost` and ends the stream, as
+/// does the sender being safe.
+private final class IncomingDocumentWatch {
+    private let ownerUID: String
+    private let emergencyID: String
+    private let continuation: AsyncStream<IncomingWatchEvent>.Continuation
+    private var listener: (any ListenerRegistration)?
+    private var restart: Task<Void, Never>?
+    private var failures = 0
+    private var isStopped = false
+
+    init(ownerUID: String, emergencyID: String, continuation: AsyncStream<IncomingWatchEvent>.Continuation) {
+        self.ownerUID = ownerUID
+        self.emergencyID = emergencyID
+        self.continuation = continuation
+    }
+
+    func start() {
+        guard !isStopped else { return }
+        let document = Firestore.firestore().document("users/\(ownerUID)/emergencies/\(emergencyID)")
+        // Metadata changes too, so going offline and the server confirming a cached read both arrive.
+        listener = document.addSnapshotListener(includeMetadataChanges: true) { [weak self] snapshot, error in
+            self?.received(snapshot, error)
+        }
+    }
+
+    func stop() {
+        isStopped = true
+        restart?.cancel()
+        listener?.remove()
+        listener = nil
+    }
+
+    private func received(_ snapshot: DocumentSnapshot?, _ error: (any Error)?) {
+        guard !isStopped else { return }
+        if let error = error as NSError? {
+            FirebaseCloud.log.error("Incoming emergency watch failed: \(error.code, privacy: .public)")
+            let code = error.domain == FirestoreErrorDomain ? FirestoreErrorCode.Code(rawValue: error.code) : nil
+            if code == .permissionDenied || code == .unauthenticated { return end(.lost) }
+            listener?.remove()
+            listener = nil
+            continuation.yield(.unverified)
+            return scheduleRestart()
+        }
+        guard let snapshot else { return }
+        guard !snapshot.metadata.isFromCache else {
+            continuation.yield(.unverified)
+            return
+        }
+        failures = 0
+        guard let me = try? FirebaseCloud.uid(), let fields = snapshot.data().map(FirebaseCloud.plain),
+              let emergency = IncomingEmergency(ownerUID: ownerUID, id: emergencyID, fields: fields, viewerUID: me)
+        else { return end(.lost) }
+        continuation.yield(.server(emergency))
+        if !emergency.needsHelp { continuation.finish() }
+    }
+
+    private func end(_ event: IncomingWatchEvent) {
+        continuation.yield(event)
+        continuation.finish()
+    }
+
+    private func scheduleRestart() {
+        guard !isStopped, restart == nil else { return }
+        failures += 1
+        let delay = min(Double(1 << min(failures, 6)), 60)
+        restart = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard let self, !Task.isCancelled else { return }
+            restart = nil
+            start()
+        }
     }
 }
 

@@ -93,6 +93,8 @@ struct IncomingAlertView: View {
                 )
             }
         }
+        // The pin follows them as they move (the watch only changes the location for a new fix).
+        .onChange(of: alert.location) { configureCamera() }
         .task(id: alert.location) {
             await resolveLocationName()
         }
@@ -103,13 +105,13 @@ struct IncomingAlertView: View {
     /// The pill and Close on one line where both fit whole; at the largest sizes Close sits above the pill,
     /// so neither is squeezed or wrapped.
     private var topBar: some View {
-        let pill = StatusPill(
-            alert.isResolved ? "Marked safe" : "Emergency alert",
-            tone: alert.isResolved ? .signal : .pink,
-            systemImage: alert.isResolved ? "checkmark.circle.fill" : "bell.and.waves.left.and.right.fill",
-            isLive: !alert.isResolved
-        )
-        .fixedSize()
+        // Only a state the server is still confirming is shown as live; otherwise it is the last one known.
+        let pill = alert.isResolved
+            ? StatusPill("Marked safe", tone: .signal, systemImage: "checkmark.circle.fill")
+            : alert.isLive
+                ? StatusPill("Emergency alert", tone: .pink, systemImage: "bell.and.waves.left.and.right.fill",
+                             isLive: true)
+                : StatusPill("Not updating", tone: .amber, systemImage: "wifi.slash")
         let close = QuietButton("Close") {
             Haptics.shared.selection()
             model.incomingAlert = nil
@@ -118,13 +120,13 @@ struct IncomingAlertView: View {
 
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: Spacing.m) {
-                pill
+                pill.fixedSize()
                 Spacer(minLength: Spacing.s)
                 close
             }
             VStack(alignment: .leading, spacing: Spacing.s) {
                 close.frame(maxWidth: .infinity, alignment: .trailing)
-                pill
+                pill.fixedSize()
             }
         }
     }
@@ -139,9 +141,9 @@ struct IncomingAlertView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
 
-            TimelineView(.periodic(from: alert.receivedAt, by: 30)) { context in
-                let relative = relativeTimeText(from: alert.receivedAt, now: context.date)
-                let clockTime = alert.receivedAt.formatted(date: .omitted, time: .shortened)
+            TimelineView(.periodic(from: alert.alertedAt, by: 30)) { context in
+                let relative = relativeTimeText(from: alert.alertedAt, now: context.date)
+                let clockTime = alert.alertedAt.formatted(date: .omitted, time: .shortened)
 
                 HStack(spacing: Spacing.s) {
                     Image(systemName: alert.isResolved ? "checkmark.circle.fill" : alert.kind.systemImage)
@@ -498,7 +500,7 @@ struct IncomingAlertView: View {
             senderName: "Maya Rivera",
             kind: .manualSOS,
             location: nil,
-            receivedAt: .now.addingTimeInterval(-120)
+            alertedAt: .now.addingTimeInterval(-120)
         )
     )
     .previewApp(.incoming)

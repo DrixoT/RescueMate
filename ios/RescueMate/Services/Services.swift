@@ -50,23 +50,39 @@ protocol CloudSync: Sendable {
     func upload(_ record: CloudRecord) async throws
 }
 
+/// Where this device's push registration stands for the signed-in account.
+enum PushRegistration: Equatable, Sendable {
+    /// Not asked for, or removed at sign-out.
+    case idle
+    case registering
+    /// The server acknowledged this device's token.
+    case registered
+    /// The server refused it or every retry failed: alerts from other people's emergencies cannot reach this
+    /// phone until `register()` succeeds.
+    case failed
+}
+
 /// This device's registration for pushes, and alerts from other people's emergencies.
 protocol CloudPush: Sendable {
     /// Sends this device's push token for the signed-in account, now and whenever it rotates, with
-    /// bounded retries.
+    /// bounded retries. Calling it again after `failed` starts the retries over.
     func register()
+    /// Where the registration stands, starting with now.
+    func registration() -> AsyncStream<PushRegistration>
     /// Removes this device's registration, so the account's alerts stop reaching this phone. Before sign-out;
     /// throws when the server could not be told, so the caller does not sign out with the device still listed.
     func unregister() async throws
-    /// Someone else's emergency, read by path from the server and checked, after their push arrived or was
-    /// tapped. `nil` when it cannot be read, fails a check, or no longer needs help.
+    /// Someone else's emergency, read by path and checked, after their push arrived or was tapped. `nil` when
+    /// it cannot be read, fails a check, or no longer needs help. Not live when served from this phone's cache.
     func incomingAlert(ownerUID: String, emergencyID: String) async -> IncomingAlert?
-    /// The medical details that person shared with this alert. `nil` when they shared none, or once the
-    /// emergency is no longer alerting (the server refuses the read then); never worth waiting for.
+    /// The medical details that person shared with this alert, read from the server (never a cache). `nil`
+    /// when they shared none, or once the emergency is no longer alerting (the server refuses the read then);
+    /// never worth waiting for.
     func incomingMedical(ownerUID: String, emergencyID: String) async -> IncomingMedical?
-    /// Yields once and ends when that person's emergency is resolved (they marked themselves safe). Ends
-    /// without yielding when it can no longer be read or the consumer stops.
-    func incomingResolved(ownerUID: String, emergencyID: String) -> AsyncStream<Void>
+    /// Follows that emergency while its alert is open (`IncomingWatchEvent`): each checked server read, its
+    /// location included; `.unverified` while only a cached read is available or it is reconnecting; `.lost`
+    /// once it can no longer be read. Ends after `.lost`, once they are safe, or when the consumer stops.
+    func incomingUpdates(ownerUID: String, emergencyID: String) -> AsyncStream<IncomingWatchEvent>
 }
 
 // MARK: - Alerting
@@ -124,6 +140,9 @@ protocol MotionService: Sendable {
     var isAvailable: Bool { get }
     /// m/s² with gravity included, at 50 Hz or more, monotonic sensor timestamps.
     func accelerations() -> AsyncStream<AccelerationSample>
+    /// Yields each time the sensor stops delivering samples although it may run (a permission problem is
+    /// `PermissionsService`'s). Samples arriving again on `accelerations()` mean it recovered.
+    func failures() -> AsyncStream<Void>
 }
 
 struct HeartRateSensor: Identifiable, Equatable, Sendable {
