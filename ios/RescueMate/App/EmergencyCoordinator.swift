@@ -26,6 +26,8 @@ final class EmergencyCoordinator {
     /// The last location the backend acknowledged for the active emergency, and when. `nil` until one is
     /// acknowledged and once the emergency ends; a failed update leaves it as it was.
     private(set) var lastSharedLocation: SharedLocation?
+    private(set) var allClearReceipts: [AllClearReceipt] = []
+    private(set) var allClearAwaitsRecipients = false
 
     @ObservationIgnored var context: () -> AlertContext = {
         AlertContext(senderName: "", circle: [], medical: nil, countdownSeconds: 60)
@@ -34,7 +36,7 @@ final class EmergencyCoordinator {
     @ObservationIgnored var archive: (EmergencyRecord) -> Void = { _ in }
     @ObservationIgnored var lastKnownLocation: () -> Coordinate? = { nil }
 
-    private enum Job: Hashable { case deadline, status, location, falls, heart }
+    private enum Job: Hashable { case deadline, status, allClear, location, falls, heart }
 
     @ObservationIgnored private let env: AppEnvironment
     @ObservationIgnored private let inbox: AsyncStream<EmergencyMachine.Input>.Continuation
@@ -269,6 +271,7 @@ final class EmergencyCoordinator {
             cancel(.deadline)
         }
 
+        syncAllClear()
         switch state {
         case .countdown(let event, _, _), .alerting(let event, _, _, _):
             guard statusEventID != event.id else { break }
@@ -277,15 +280,41 @@ final class EmergencyCoordinator {
             let updates = env.alerts.status(eventID: event.id, circle: context().circle)
             jobs[.status] = Task { [weak self, clock = env.clock] in
                 for await attempts in updates {
-                    self?.send(.attemptsUpdated(eventID: event.id, attempts, at: clock.now()))
+                    guard let self, !Task.isCancelled else { return }
+                    if activeEventID == event.id {
+                        send(.attemptsUpdated(eventID: event.id, attempts, at: clock.now()))
+                    }
                 }
             }
+        case .resolved(_, .markedSafe, _, .pending), .resolved(_, .markedSafe, _, .failing):
+            // Keep the watch available for the all-clear stream to take over once accepted.
+            break
         case .idle, .resolved:
             statusEventID = nil
             cancel(.status)
         }
 
         if state.isIdle { cancel(.location) }
+    }
+
+    private func syncAllClear() {
+        guard case .resolved(let event, .markedSafe, _, _) = state, state.resolutionDelivery == .delivered else {
+            cancel(.allClear)
+            if !allClearReceipts.isEmpty { allClearReceipts = [] }
+            if allClearAwaitsRecipients { allClearAwaitsRecipients = false }
+            return
+        }
+        guard jobs[.allClear] == nil else { return }
+        let updates = env.alerts.allClear(eventID: event.id, circle: context().circle)
+        jobs[.allClear] = Task { [weak self] in
+            for await progress in updates {
+                guard let self, !Task.isCancelled else { return }
+                if progress.receipts != allClearReceipts { allClearReceipts = progress.receipts }
+                if progress.awaitsRecipients != allClearAwaitsRecipients {
+                    allClearAwaitsRecipients = progress.awaitsRecipients
+                }
+            }
+        }
     }
 
     private func cancel(_ job: Job) {

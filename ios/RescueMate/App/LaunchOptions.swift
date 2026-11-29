@@ -1,4 +1,5 @@
 import SwiftUI
+import RescueMateCore
 
 /// A state the app can open straight into, for screenshots, UI tests and previews: `-screen <rawValue>`.
 enum DemoScreen: String, CaseIterable {
@@ -14,6 +15,7 @@ enum DemoScreen: String, CaseIterable {
 struct LaunchOptions {
     var isDemo: Bool
     var screen: DemoScreen?
+    private var resolution: String?
     /// `-attention`: the preview persona has open readiness items on any screen (for example setup's finish).
     var wantsAttention = false
 
@@ -29,13 +31,37 @@ struct LaunchOptions {
         isDemo = arguments.contains("-demo")
         self.screen = isDemo ? screen : nil
         #endif
+        if self.screen == .alerting || self.screen == .countdown,
+           let index = arguments.firstIndex(of: "-resolve"), arguments.indices.contains(index + 1) {
+            resolution = arguments[index + 1]
+        }
     }
 
     func environment() -> AppEnvironment {
         guard isDemo else { return .live() }
         return .preview(signedIn: screen != .signin && screen != .onboarding,
-                        attention: screen == .guardAttention || wantsAttention)
+                        attention: screen == .guardAttention || wantsAttention,
+                        allClearPartiallyFails: screen == .alerting && resolution == "partial")
     }
+
+    /// Opens directly into the resolved state for a demo and overrides the resolution copy.
+    var demoDelivery: ResolutionDelivery? {
+        switch resolution {
+        case "sending": .sending
+        case "delivered": .delivered
+        case "partial" where screen == .alerting: .delivered
+        case "not-needed": .notNeeded
+        case "retrying": .retrying(attempts: 2)
+        case "refused": .refused(Refusal(code: "rate-limited", message: "Too many alerts were sent from this account. Try again in a few minutes."))
+        case "already-ended": .refused(Refusal(code: Refusal.alreadyEnded, message: "This alert had already ended."))
+        case "not-found": .refused(Refusal(code: Refusal.notFound, message: "This alert wasn't found."))
+        default: nil
+        }
+    }
+}
+
+enum ResolvedDemo {
+    static let delivery = LaunchOptions(arguments: ProcessInfo.processInfo.arguments).demoDelivery
 }
 
 extension AppModel {

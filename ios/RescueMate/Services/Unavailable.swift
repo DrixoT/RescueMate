@@ -50,6 +50,11 @@ struct UnavailableAlertDispatcher: AlertDispatcher {
     func status(eventID: String, circle: [EmergencyContact]) -> AsyncStream<[ContactAttempt]> { finished() }
 }
 
+extension AlertDispatcher {
+    /// The unavailable dispatcher and offline test doubles have no receipt progress to report.
+    func allClear(eventID: String, circle: [EmergencyContact]) -> AsyncStream<AllClearProgress> { finished() }
+}
+
 struct UnavailablePush: CloudPush {
     func register() {}
     func unregister() async throws {}
