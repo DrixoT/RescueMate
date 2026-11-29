@@ -4,8 +4,6 @@ import SwiftUI
 /// Supports selected state (icon + tint, never color alone), search filtering, and adding custom tags.
 struct TagPicker: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorSchemeContrast) private var contrast
 
     let label: String
     @Binding var tags: [String]
@@ -118,19 +116,7 @@ struct TagPicker: View {
                     .foregroundStyle(isSelected ? Color.rm.textPrimary : Color.rm.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.horizontal, Spacing.l)
-            .padding(.vertical, Spacing.s)
-            .frame(minHeight: Metrics.minHitTarget)
-            .background {
-                chipBackground(isSelected: isSelected)
-            }
-            .overlay {
-                Capsule(style: .continuous)
-                    .strokeBorder(
-                        chipBorderColor(isSelected: isSelected),
-                        lineWidth: (isSelected || contrast == .increased) ? Stroke.focus : Stroke.hairline
-                    )
-            }
+            .chipSurface(isSelected: isSelected)
         }
         .buttonStyle(ChipButtonStyle())
         .disabled(isDisabled)
@@ -153,47 +139,12 @@ struct TagPicker: View {
                     .textStyle(.footnote)
                     .foregroundStyle(Color.rm.textPrimary)
             }
-            .padding(.horizontal, Spacing.l)
-            .padding(.vertical, Spacing.s)
-            .frame(minHeight: Metrics.minHitTarget)
-            .background {
-                chipBackground(isSelected: true)
-            }
-            .overlay {
-                Capsule(style: .continuous)
-                    .strokeBorder(Color.rm.pink, lineWidth: Stroke.focus)
-            }
+            .chipSurface(isSelected: true)
         }
         .buttonStyle(ChipButtonStyle())
         .disabled(isDisabled)
         .accessibilityLabel("Add \(title)")
         .accessibilityAddTraits(.isButton)
-    }
-
-    @ViewBuilder
-    private func chipBackground(isSelected: Bool) -> some View {
-        let shape = Capsule(style: .continuous)
-        if reduceTransparency {
-            shape.fill(Color.rm.ink)
-                .overlay {
-                    if isSelected {
-                        shape.fill(Color.rm.pinkSoft)
-                    }
-                }
-        } else {
-            ZStack {
-                shape.fill(.thinMaterial)
-                shape.fill(Color.rm.glassTint)
-                if isSelected {
-                    shape.fill(Color.rm.pinkSoft)
-                }
-            }
-        }
-    }
-
-    private func chipBorderColor(isSelected: Bool) -> Color {
-        if isSelected { return Color.rm.pink }
-        return contrast == .increased ? Color.rm.lineHighContrast : Color.rm.line
     }
 
     private func addCustomTag() {
@@ -207,6 +158,22 @@ struct TagPicker: View {
             selectedTags.insert(newTag)
             query = ""
         }
+    }
+}
+
+private extension View {
+    /// A 44 pt glass capsule; a selected chip adds `pinkSoft` and a pink edge (with its checkmark, never
+    /// colour alone).
+    func chipSurface(isSelected: Bool) -> some View {
+        padding(.horizontal, Spacing.l)
+            .padding(.vertical, Spacing.s)
+            .frame(minHeight: Metrics.minHitTarget)
+            .background {
+                if isSelected {
+                    Capsule(style: .continuous).fill(Color.rm.pinkSoft)
+                }
+            }
+            .glassCapsule(edgeTint: isSelected ? Color.rm.pink : nil)
     }
 }
 

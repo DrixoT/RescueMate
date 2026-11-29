@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// Understated empty state: one calm line describing what will appear here, plus one action.
-/// No illustrations (DESIGN.md §6).
+/// No illustrations, and no card: the action is a glass capsule, so it sits on the screen, never on glass
+/// (DESIGN.md §4, §6).
 struct EmptyState: View {
     let message: String
     let actionTitle: String?
@@ -27,24 +28,23 @@ struct EmptyState: View {
     }
 
     var body: some View {
-        GlassCard(padding: Spacing.xl) {
-            VStack(alignment: .leading, spacing: Spacing.l) {
-                Text(message)
-                    .textStyle(.callout)
-                    .foregroundStyle(Color.rm.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: Spacing.l) {
+            Text(message)
+                .textStyle(.callout)
+                .foregroundStyle(Color.rm.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
 
-                if let actionTitle, let action {
-                    SecondaryButton(
-                        actionTitle,
-                        systemImage: actionSystemImage,
-                        isLoading: isLoading,
-                        isDisabled: isDisabled,
-                        action: action
-                    )
-                }
+            if let actionTitle, let action {
+                SecondaryButton(
+                    actionTitle,
+                    systemImage: actionSystemImage,
+                    isLoading: isLoading,
+                    isDisabled: isDisabled,
+                    action: action
+                )
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
     }
 }

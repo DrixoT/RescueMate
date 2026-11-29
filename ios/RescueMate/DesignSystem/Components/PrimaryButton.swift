@@ -2,7 +2,7 @@ import SwiftUI
 
 // MARK: - PrimaryButtonStyle (DESIGN.md §2, §6)
 
-/// Full-width 56 pt pink-filled primary action style. Spent at most once per screen.
+/// Full-width 56 pt pink-filled capsule, the primary action. Spent at most once per screen. No glow, no shadow.
 struct PrimaryButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -11,7 +11,7 @@ struct PrimaryButtonStyle: ButtonStyle {
     var isLoading: Bool = false
 
     func makeBody(configuration: Configuration) -> some View {
-        let shape = RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+        let shape = Capsule(style: .continuous)
         let isPressed = configuration.isPressed && isEnabled && !isLoading
 
         ZStack {
