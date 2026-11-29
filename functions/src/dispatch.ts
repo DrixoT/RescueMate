@@ -88,7 +88,12 @@ type Guard = (tx: Transaction, emergency: StoredEmergency) => Promise<boolean>;
 export async function advance(d: DispatchDeps, task: Task): Promise<void> {
   const ref = emergencyRef(d.db, task.uid, task.id);
   const emergency = await fireIfDue(d, ref);
-  if (!emergency || emergency.status === "armed") return;
+  if (!emergency) return;
+  if (emergency.status === "armed") {
+    // Delivered before the deadline: book the deadline itself rather than leave the alert to the sweeper.
+    await d.schedule(task, `early-${d.now()}`, emergency.deadline.toMillis());
+    return;
+  }
   let pending = false;
   let crash: PromiseRejectedResult | undefined;
   if (emergency.status === "alerting" || emergency.status === "resolved") {
@@ -117,8 +122,8 @@ async function fireIfDue(d: DispatchDeps, ref: DocumentReference): Promise<Store
     if (!snap.exists) return undefined;
     const emergency = snap.data() as StoredEmergency;
     const now = d.now();
-    // A little slack so a task delivered a hair early, or a skewed clock, still fires.
-    if (emergency.status !== "armed" || emergency.deadline.toMillis() > now + 5 * SECOND) return emergency;
+    // Never before the deadline: until then the person may still cancel.
+    if (emergency.status !== "armed" || emergency.deadline.toMillis() > now) return emergency;
     const status = transition("armed", "alert") as EmergencyStatus;
     const patch = { status, alertingAt: ts(now), updatedAt: ts(now), nextCheckAt: now + TICK };
     tx.update(ref, patch);

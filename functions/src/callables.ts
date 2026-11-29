@@ -161,49 +161,68 @@ function refusal(action: EmergencyAction, status: EmergencyStatus): [ErrorReason
   return ["already-ended", "This emergency has already ended."];
 }
 
-/** One state-machine step in a transaction. Repeats are no-ops; illegal moves are refused. */
-async function step(d: Deps, uid: string, id: string, action: EmergencyAction,
-  patch: (now: number) => Record<string, unknown>): Promise<{ emergency: StoredEmergency; moved: boolean }> {
+/**
+ * One state-machine step in a transaction. Repeats are no-ops; illegal moves
+ * are refused. `choose` may pick the action from the stored emergency and
+ * server time, so a time boundary is judged in the same transaction.
+ */
+async function step(d: Deps, uid: string, id: string, requested: EmergencyAction,
+  patch: (now: number, action: EmergencyAction) => Record<string, unknown>,
+  choose: (emergency: StoredEmergency, now: number) => EmergencyAction = () => requested,
+): Promise<{ emergency: StoredEmergency; moved: boolean; action: EmergencyAction }> {
   const ref = emergencyRef(d.db, uid, id);
   const found = await d.db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
+    const now = d.now();
     if (!snap.exists) {
       // A cancel or an all-clear can overtake its own arm. Record that the person ended it, so the arm
       // alerts nobody when it lands; the refusal below is thrown after this commits.
-      if (action === "cancel" || action === "resolve") {
-        const now = d.now();
+      if (requested === "cancel" || requested === "resolve") {
         tx.set(endedEarlyRef(d.db, uid, id), { at: ts(now), expiresAt: ts(now + RETENTION) });
       }
       return undefined;
     }
     const emergency = snap.data() as StoredEmergency;
+    const action = choose(emergency, now);
     const next = transition(emergency.status, action);
     if (!next) {
       const [reason, message] = refusal(action, emergency.status);
       refuse("failed-precondition", reason, message, { status: emergency.status });
     }
-    if (next === emergency.status && action !== "locate") return { emergency, moved: false };
-    const now = d.now();
-    const fields = { ...patch(now), status: next, updatedAt: ts(now) };
+    if (next === emergency.status && action !== "locate") return { emergency, moved: false, action };
+    const fields = { ...patch(now, action), status: next, updatedAt: ts(now) };
     tx.update(ref, fields);
-    return { emergency: { ...emergency, status: next }, moved: true };
+    return { emergency: { ...emergency, status: next }, moved: true, action };
   });
   if (!found) refuse("not-found", "not-found", "No such emergency.");
   return found!;
 }
 
+const alertPatch = (now: number) => ({ alertingAt: ts(now), nextCheckAt: now });
+
+/**
+ * Before the deadline (server time) a cancel stops the countdown. At or after
+ * it the alert is owed whether or not its task has run yet: the cancel starts
+ * the alert and is refused as already-alerting, so the phone marks safe.
+ */
 export async function cancelEmergency(d: Deps, uid: string, data: unknown): Promise<EmergencyResponse> {
   const id = idFrom(data);
-  const { emergency, moved } = await step(d, uid, id, "cancel", (now) => ({
-    expiresAt: ts(now + RETENTION), nextCheckAt: FieldValue.delete(),
-  }));
+  const { emergency, moved, action } = await step(d, uid, id, "cancel",
+    (now, chosen) => chosen === "alert" ? alertPatch(now) : { expiresAt: ts(now + RETENTION), nextCheckAt: FieldValue.delete() },
+    (stored, now) => stored.status === "armed" && stored.deadline.toMillis() <= now ? "alert" : "cancel");
+  if (action === "alert") {
+    logger.info("emergency alerting", { id, via: "lateCancel" });
+    await kick(d, uid, id, "now");
+    const [reason, message] = refusal("cancel", "alerting");
+    refuse("failed-precondition", reason, message, { status: emergency.status });
+  }
   if (moved) logger.info("emergency cancelled", { id });
   return response(emergency);
 }
 
 export async function alertNow(d: Deps, uid: string, data: unknown): Promise<EmergencyResponse> {
   const id = idFrom(data);
-  const { emergency, moved } = await step(d, uid, id, "alert", (now) => ({ alertingAt: ts(now), nextCheckAt: now }));
+  const { emergency, moved } = await step(d, uid, id, "alert", alertPatch);
   if (moved) {
     logger.info("emergency alerting", { id, via: "alertNow" });
     await kick(d, uid, id, "now");

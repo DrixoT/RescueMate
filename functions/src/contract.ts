@@ -143,7 +143,12 @@ export interface ArmEmergencyRequest extends EmergencyIdRequest {
   locale: string;
 }
 
-/** `armed → cancelled`. Repeating it is fine. Fails with failed-precondition once alerting. */
+/**
+ * `armed → cancelled`, only before the deadline by server time. Repeating it
+ * is fine. Fails with already-alerting once alerting, and also at or after
+ * the deadline even if contacts are not alerted yet: that call starts the
+ * alert, so send resolveEmergency instead.
+ */
 export type CancelEmergencyRequest = EmergencyIdRequest;
 
 /**

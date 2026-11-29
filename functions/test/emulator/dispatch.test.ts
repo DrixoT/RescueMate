@@ -329,3 +329,21 @@ test("resolveDuringProviderBackoffCannotSendAnAlertAfterAllClear: worker death",
   assert.deepEqual(alertsPrecedeAllClears(w, PHONES[1]!), ["alert", "clear"], "a send that may have landed is followed by the all-clear");
   assert.deepEqual(alertsPrecedeAllClears(w, PHONES[2]!), ["alert", "clear"]);
 });
+
+test("earlyDispatchDoesNotFireBeforeDeadline", async () => {
+  const w = world();
+  const owner = uid();
+  const request = armRequest(w.clock);
+  const task = { uid: owner, id: request.id };
+  await callables.armEmergency(w.deps, owner, request);
+  w.clock.now = request.deadline - 2_000; // the task arrives two seconds early
+  await advance(w.deps, task);
+  assert.equal((await emergency(owner, request.id))?.status, "armed");
+  assert.equal(w.telephony.sent.length, 0, "nobody is alerted before the deadline");
+  const again = w.scheduled.at(-1)!;
+  assert.equal(again.at, request.deadline, "the early run books itself for the deadline");
+  w.clock.now = request.deadline;
+  await advance(w.deps, task);
+  assert.equal((await emergency(owner, request.id))?.status, "alerting");
+  assert.equal(w.telephony.to(PHONES[0]!, "sms").length, 1);
+});

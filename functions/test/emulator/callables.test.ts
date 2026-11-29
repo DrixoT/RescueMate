@@ -285,9 +285,9 @@ test("every state-machine refusal has a stable reason", async () => {
   const w = world();
   const owner = uid();
   const make = async () => {
+    w.clock.tick(HOUR + 1); // stay under the arm limit
     const request = armRequest(w.clock);
     await callables.armEmergency(w.deps, owner, request);
-    w.clock.tick(HOUR + 1); // stay under the arm limit
     return request.id;
   };
   const alerting = await make();
@@ -413,4 +413,28 @@ test("deletedOrDisabledUserCannotSpendWithAnUnexpiredJWT", async () => {
     ]);
     assert.equal((await db.collection(`users/${racer}/emergencies`).get()).size, 0, "nothing survives the deletion");
   }
+});
+
+test("cancelAfterDeadlineBeforeTaskRunsCannotSuppressAnArmedAlert", async () => {
+  const w = world();
+  const owner = uid();
+  const request = armRequest(w.clock);
+  await callables.armEmergency(w.deps, owner, request);
+  // The deadline passes; its task is late. The cancel arrives first.
+  w.clock.now = request.deadline;
+  await assert.rejects(callables.cancelEmergency(w.deps, owner, { id: request.id }),
+    refused("failed-precondition", "already-alerting", /already being alerted/, "alerting"));
+  const stored = await emergency(owner, request.id);
+  assert.equal(stored?.status, "alerting", "the cancel that lost the deadline starts the alert");
+  assert.equal(stored?.nextCheckAt, w.clock.now);
+  assert.ok(w.scheduled.some((s) => s.name === "now"), "and dispatches it at once");
+  await advance(w.deps, { uid: owner, id: request.id });
+  assert.equal(w.telephony.to(request.contacts[0]!.phone, "sms").length, 1);
+  // A cancel just before the deadline still wins, and repeating it is a no-op.
+  const early = armRequest(w.clock);
+  await callables.armEmergency(w.deps, owner, early);
+  w.clock.now = early.deadline - 1;
+  assert.equal((await callables.cancelEmergency(w.deps, owner, { id: early.id })).status, "cancelled");
+  w.clock.now = early.deadline + MINUTE;
+  assert.equal((await callables.cancelEmergency(w.deps, owner, { id: early.id })).status, "cancelled");
 });
