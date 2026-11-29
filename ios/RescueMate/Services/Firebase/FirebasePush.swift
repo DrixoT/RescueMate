@@ -206,7 +206,10 @@ private final class IncomingDocumentWatch {
             return scheduleRestart()
         }
         guard let snapshot else { return }
-        guard !snapshot.metadata.isFromCache else { return continuation.yield(.unverified) }
+        guard !snapshot.metadata.isFromCache else {
+            continuation.yield(.unverified)
+            return
+        }
         failures = 0
         guard let me = try? FirebaseCloud.uid(), let fields = snapshot.data().map(FirebaseCloud.plain),
               let emergency = IncomingEmergency(ownerUID: ownerUID, id: emergencyID, fields: fields, viewerUID: me)
