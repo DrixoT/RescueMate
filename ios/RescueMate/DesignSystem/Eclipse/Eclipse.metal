@@ -123,7 +123,10 @@ inline float rmStarLayer(
                     + rmStarLayer(position + 77.0, 220.0, 0.22, 2.4, time, twinkleAmount);
         // No stars in the text gutters: a star beside the first letter of a line reads as a stray dot.
         float gutter = min(position.x, size.x - position.x);
-        col += RM_STAR * stars * smoothstep(26.0, 40.0, gutter);
+        // Stars live in the upper sky. Lower down they sit between cards and lines of text, where a lone
+        // star reads as a stray pixel.
+        float sky = smoothstep(0.58, 0.44, position.y / size.y);
+        col += RM_STAR * stars * smoothstep(26.0, 40.0, gutter) * sky;
 
         if (showNebula > 0.5) {
             float2 nebP = position * 0.0016 + float2(time * 0.012, time * 0.005);
