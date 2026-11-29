@@ -5,7 +5,7 @@ import RescueMateCore
 // Never used by `.live()`; reachable in Release only with `-demo`.
 
 extension AppEnvironment {
-    /// `attention` turns off what Guard's readiness list reports: location, notifications, the sensor.
+    /// `attention` turns off what Guard's readiness list reports (location, notifications) and unpairs the sensor.
     static func preview(signedIn: Bool = true, attention: Bool = false) -> AppEnvironment {
         let denied: Set<Permission> = attention ? [.location, .notifications] : []
         return AppEnvironment(
@@ -196,9 +196,9 @@ final class PreviewVoiceAssistant: VoiceAssistant {
     private static let exchange: [(TranscriptLine.Speaker, String)] = [
         (.assistant, "I'm here with you. Are you hurt?"),
         (.person, "I slipped on the stairs. My ankle hurts."),
-        (.assistant, "Try not to put weight on it. I can share your location with Maya if you want."),
-        (.person, "Yes, please."),
-        (.assistant, "Done. Maya can see where you are. I'll stay on with you."),
+        (.assistant, "Try not to put weight on it. If you need Maya, hold SOS on the Guard tab. I'll stay with you."),
+        (.person, "Okay. I'll sit down for a minute."),
+        (.assistant, "Good. Keep the ankle raised if you can. I'm right here."),
     ]
 
     func start() async throws {

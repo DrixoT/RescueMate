@@ -200,6 +200,23 @@ protocol VoiceAssistant: Sendable {
     func modes() -> AsyncStream<AssistantMode>
 }
 
+/// Where the person's speech goes, so the screens can say it truthfully in each mode.
+enum SpeechDestination: Equatable, Sendable {
+    /// Recognition, the answer and the voice all run on this iPhone: nothing leaves it.
+    case staysOnDevice
+    /// Audio and transcript are sent to the voice provider `name` to produce the answer.
+    case voiceProvider(name: String)
+}
+
+extension AssistantMode {
+    var speechDestination: SpeechDestination {
+        switch self {
+        case .onDevice: .staysOnDevice
+        case .online: .voiceProvider(name: "ElevenLabs")
+        }
+    }
+}
+
 // MARK: - Contacts and permissions
 
 struct PickedContact: Equatable, Sendable {
