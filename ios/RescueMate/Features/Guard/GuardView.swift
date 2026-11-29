@@ -251,6 +251,17 @@ struct GuardView: View {
 
                     circleSummaryCard
                         .staggerReveal(index: model.readiness.count + 1)
+
+                    // The accelerometer is read only while the app is on screen; say so, never imply more.
+                    if isProtectionOn && model.data.settings.isFallDetectionOn {
+                        Text("Falls are detected while RescueMate is open.")
+                            .textStyle(.footnote)
+                            .foregroundStyle(Color.rm.textSecondary)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity)
+                            .staggerReveal(index: model.readiness.count + 2)
+                    }
                 }
                 .padding(.horizontal, Spacing.gutter)
                 .padding(.top, Spacing.s)
@@ -455,18 +466,25 @@ struct GuardView: View {
 
     private func heartRateTile(fillHeight: Bool) -> some View {
         if let sample = model.emergency.heartRate {
-            // Paused: the reading stays (heart rate is still read for display), but nothing about it looks
-            // live. The number is dimmed and "Not watching" takes the still trace's place, at the live height.
+            // Paused: nothing is watched, so no number is shown as if it were; "—" and "Not watching".
+            guard isProtectionOn else {
+                return VitalTile(
+                    label: "Heart rate",
+                    systemImage: "heart.fill",
+                    value: nil,
+                    emptyCaption: "Not watching",
+                    accentColor: Color.rm.textTertiary,
+                    fillHeight: fillHeight
+                )
+            }
             return VitalTile(
                 label: "Heart rate",
                 systemImage: "heart.fill",
                 value: "\(sample.bpm)",
                 unit: "bpm",
-                caption: isProtectionOn ? nil : "Not watching",
                 traceSamples: heartSamples,
-                accentColor: isProtectionOn ? Color.rm.signal : Color.rm.textTertiary,
-                fillHeight: fillHeight,
-                isDisabled: !isProtectionOn
+                accentColor: Color.rm.signal,
+                fillHeight: fillHeight
             )
         }
 

@@ -246,7 +246,7 @@ struct SetupPermissionItem: Identifiable {
             permission: .motion,
             title: "Motion",
             systemImage: "figure.fall",
-            reason: "Watches for a hard fall so RescueMate can check if you're OK.",
+            reason: "Notices a hard fall while RescueMate is open.",
             settingsGuidance: "Turn on Motion & Fitness in Settings › RescueMate."
         ),
         SetupPermissionItem(
