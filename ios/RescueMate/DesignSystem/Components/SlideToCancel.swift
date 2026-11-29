@@ -119,8 +119,10 @@ struct SlideToCancel: View {
                 Text(label)
                     .textStyle(.headline)
                     .foregroundStyle(Color.rm.textSecondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.7)
+                    // The track's height is fixed, so the label stops growing where two lines still fit.
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 Spacer(minLength: Spacing.xs)
                 Image(systemName: "chevron.right.2")
                     .font(.footnote.weight(.semibold))

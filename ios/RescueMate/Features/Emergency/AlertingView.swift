@@ -440,7 +440,7 @@ struct AlertingView: View {
         .padding(.top, Spacing.xl)
         .padding(.bottom, Spacing.l)
         .background(alignment: .bottom) {
-            BottomFade()
+            BottomFade(feather: Spacing.xl)
                 .ignoresSafeArea(edges: .bottom)
         }
     }

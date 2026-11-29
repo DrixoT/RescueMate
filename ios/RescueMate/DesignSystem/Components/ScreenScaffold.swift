@@ -129,7 +129,25 @@ extension ScreenScaffold where BottomBar == EmptyView {
 /// Opaque black under a bottom action bar, feathering to clear above it. Content that scrolls behind a
 /// pinned action or the tab bar fades out instead of colliding with it.
 struct BottomFade: View {
+    /// When set, the fade is this tall and everything below it is opaque. For a bar whose first control is
+    /// translucent (the slide), so nothing scrolling behind shows through it.
+    var feather: CGFloat?
+
     var body: some View {
+        if let feather {
+            VStack(spacing: 0) {
+                LinearGradient(colors: [.clear, Color.rm.void], startPoint: .top, endPoint: .bottom)
+                    .frame(height: feather)
+                Color.rm.void
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        } else {
+            proportional
+        }
+    }
+
+    private var proportional: some View {
         LinearGradient(
             stops: [
                 .init(color: .clear, location: 0.0),

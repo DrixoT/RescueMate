@@ -140,6 +140,12 @@ struct StatusPill: View {
             )
         }
         .clipShape(shape)
+        // A badge beside a title cannot keep growing: past AX1 a single word breaks mid-word. The system's
+        // large content viewer shows it at full size on a long press instead.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        .accessibilityShowsLargeContentViewer {
+            Label(label, systemImage: systemImage)
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Status: \(label)")
         .onAppear {

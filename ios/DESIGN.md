@@ -245,7 +245,8 @@ flow covers the tab bar entirely; nothing else is reachable until it resolves.
 ## 9. Accessibility floor
 
 - Dynamic Type through AX3 on every screen without truncation or overlap; the core flow (Guard, Countdown,
-  Alerting) through AX5.
+  Alerting) through AX5. Two things stop growing early because their box cannot: a status pill at AX1 (it
+  shows in the large content viewer instead) and the slide's label at xxxLarge, on two lines.
 - VoiceOver: every control labelled; the orb is one element, "SOS. Double-tap and hold to alert your circle",
   with an accessibility action that starts the countdown without a hold. The countdown announces every 10 s
   and every second in the last 10.
