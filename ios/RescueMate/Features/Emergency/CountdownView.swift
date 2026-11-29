@@ -24,6 +24,8 @@ struct CountdownView: View {
             // calm sky and every line sits on clean dark.
             return dynamicTypeSize.isAccessibilitySize ? .ambient : .countdown
         case .resolved:
+            // The cancelled screen stacks from the top at accessibility sizes, on the same calm sky.
+            if dynamicTypeSize.isAccessibilitySize { return .ambient }
             guard model.data.settings.isProtectionOn else { return .paused }
             return .guarding(heartRate: model.emergency.heartRate.map { Double($0.bpm) })
         case .alerting:
@@ -214,7 +216,8 @@ struct CountdownView: View {
     }
 
     /// Scrolling layout for AX1–AX5 on the calm sky: the title, the numerals, the reason and the reassurance
-    /// stack on clean dark above the pinned controls, which sit on opaque black.
+    /// stack on clean dark above the pinned controls, which sit on opaque black. The spacing is tight so the
+    /// reassurance fits above the slide at AX5, and the bar's top padding clears its fade's feather.
     private func accessibleCountdownLayout(
         event: EmergencyEvent,
         remaining: Int,
@@ -222,7 +225,7 @@ struct CountdownView: View {
         hasNobodyToAlert: Bool
     ) -> some View {
         ScrollView(.vertical, showsIndicators: false) {
-            VStack(spacing: Spacing.xl) {
+            VStack(spacing: Spacing.m) {
                 if !hasNobodyToAlert {
                     callControl
                         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -245,8 +248,8 @@ struct CountdownView: View {
             }
             .frame(maxWidth: .infinity)
             .padding(.horizontal, Spacing.gutter)
-            .padding(.top, Spacing.section)
-            .padding(.bottom, Spacing.xxl)
+            .padding(.top, Spacing.s)
+            .padding(.bottom, Spacing.s)
         }
         .scrollContentBackground(.hidden)
         .scrollBounceBehavior(.basedOnSize)
@@ -255,7 +258,7 @@ struct CountdownView: View {
                 bottomControls(hasNobodyToAlert: hasNobodyToAlert)
             }
             .padding(.horizontal, Spacing.gutter)
-            .padding(.top, Spacing.l)
+            .padding(.top, Spacing.xxl)
             .padding(.bottom, Spacing.l)
             .background(alignment: .bottom) {
                 BottomFade(feather: Spacing.xl)

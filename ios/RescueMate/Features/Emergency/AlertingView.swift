@@ -11,6 +11,7 @@ struct AlertingView: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     @State private var placeName: String?
     @State private var reachedContactIDs: Set<String> = []
@@ -23,6 +24,8 @@ struct AlertingView: View {
         case .alerting:
             return .alerting
         case .resolved:
+            // At accessibility sizes the marked-safe words stack from the top, so no ring sits behind them.
+            if dynamicTypeSize.isAccessibilitySize { return .ambient }
             guard model.data.settings.isProtectionOn else { return .paused }
             return .guarding(heartRate: model.emergency.heartRate.map { Double($0.bpm) })
         case .countdown:
@@ -136,6 +139,14 @@ struct AlertingView: View {
         .onChange(of: attempts) { _, updated in
             syncReachedHaptics(attempts: updated, announce: true)
         }
+        .onChange(of: model.emergency.state.automatedAlertsFailed) { _, failed in
+            guard failed else { return }
+            Haptics.shared.error()
+            UIAccessibility.post(
+                notification: .announcement,
+                argument: "We couldn't reach your circle. Call or text them yourself, or call \(model.emergencyNumber)."
+            )
+        }
     }
 
     private func headerSection(
@@ -145,7 +156,8 @@ struct AlertingView: View {
         hasNobodyToAlert: Bool,
         needsDirectFallback: Bool
     ) -> some View {
-        VStack(alignment: .leading, spacing: Spacing.m) {
+        let automatedAlertsFailed = model.emergency.state.automatedAlertsFailed
+        return VStack(alignment: .leading, spacing: Spacing.m) {
             HStack(spacing: Spacing.m) {
                 if hasNobodyToAlert {
                     StatusPill("No circle", tone: .amber, systemImage: "person.slash.fill", isLive: false)
@@ -162,13 +174,15 @@ struct AlertingView: View {
                 }
             }
 
-            Text(headerTitle(hasNobodyToAlert: hasNobodyToAlert, needsDirectFallback: needsDirectFallback))
+            Text(headerTitle(hasNobodyToAlert: hasNobodyToAlert, needsDirectFallback: needsDirectFallback,
+                             automatedAlertsFailed: automatedAlertsFailed))
                 .textStyle(.screenTitle)
                 .foregroundStyle(Color.rm.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
 
-            Text(headerDetail(event: event, remote: remote, hasNobodyToAlert: hasNobodyToAlert))
+            Text(headerDetail(event: event, remote: remote, hasNobodyToAlert: hasNobodyToAlert,
+                              automatedAlertsFailed: automatedAlertsFailed))
                 .textStyle(.callout)
                 .foregroundStyle(isAmberDetail(remote: remote) ? Color.rm.amber : Color.rm.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -177,9 +191,12 @@ struct AlertingView: View {
         .eclipseScrim(.radial)
     }
 
-    private func headerTitle(hasNobodyToAlert: Bool, needsDirectFallback: Bool) -> String {
+    private func headerTitle(hasNobodyToAlert: Bool, needsDirectFallback: Bool, automatedAlertsFailed: Bool) -> String {
         if hasNobodyToAlert {
             return "Call \(model.emergencyNumber) for help"
+        }
+        if automatedAlertsFailed {
+            return "We couldn't reach your circle"
         }
         if needsDirectFallback {
             return "Reach your circle directly"
@@ -190,15 +207,25 @@ struct AlertingView: View {
     private func headerDetail(
         event: EmergencyEvent,
         remote: RemoteStatus,
-        hasNobodyToAlert: Bool
+        hasNobodyToAlert: Bool,
+        automatedAlertsFailed: Bool
     ) -> String {
         if hasNobodyToAlert {
             return "No one is in your circle to alert automatically. Call \(model.emergencyNumber) directly if you need help."
+        }
+        if automatedAlertsFailed {
+            return "None of our calls or texts got through. Call or text them yourself below, or call \(model.emergencyNumber) if you need help now."
         }
         switch remote {
         case .confirmed:
             if let first = model.data.contacts.first {
                 let name = EmergencyHelpers.firstName(of: first.name)
+                // At accessibility sizes the lede stays short so the contact rows fit above the slide.
+                if dynamicTypeSize.isAccessibilitySize {
+                    return model.data.contacts.count == 1
+                        ? "Calling and texting \(name)."
+                        : "Calling \(name), texting everyone."
+                }
                 if model.data.contacts.count == 1 {
                     return "We're calling and texting \(name) with your location. \(event.kind.selfReason)."
                 }
@@ -252,8 +279,7 @@ struct AlertingView: View {
                     EmergencyHelpers.fallbackMessageBody(
                         senderName: model.data.user?.name ?? "",
                         kind: event.kind,
-                        location: activeLocation,
-                        medicalSummary: model.data.settings.sharesMedicalDetails ? model.data.medical.summary : nil
+                        location: activeLocation
                     )
                 }
 
@@ -441,7 +467,8 @@ struct AlertingView: View {
 
     private var markedSafeCopy: ResolvedCopy {
         ResolvedCopy.markedSafe(delivery ?? .sending, receipts: allClearReceipts,
-                                awaitsRecipients: model.emergency.allClearAwaitsRecipients)
+                                awaitsRecipients: model.emergency.allClearAwaitsRecipients,
+                                hadNobodyToTell: model.emergency.allClearHadNobodyToTell)
     }
 
     private var allClearReceipts: [AllClearReceipt] {
@@ -465,9 +492,9 @@ struct AlertingView: View {
     private var markedSafeView: some View {
         ResolvedEmergencyView(copy: markedSafeCopy, receipts: allClearReceipts) {
             model.emergency.dismiss()
-        } failedActions: { contact in
+        } failedActions: { contact, leads in
             VStack(spacing: Spacing.s) {
-                directCallButton(for: contact)
+                directCallButton(for: contact, isPrimary: leads)
                 directTextButton(to: contact) { safeMessageBody }
             }
         } actions: {
@@ -504,12 +531,19 @@ struct AlertingView: View {
         }
     }
 
+    /// `isPrimary` when calling this person is the screen's one thing to do (their all-clear text failed).
     @ViewBuilder
-    private func directCallButton(for contact: EmergencyContact) -> some View {
+    private func directCallButton(for contact: EmergencyContact, isPrimary: Bool = false) -> some View {
         if let phoneURL = EmergencyHelpers.phoneURL(for: contact.phone) {
-            SecondaryButton("Call \(EmergencyHelpers.firstName(of: contact.name))", systemImage: "phone.fill") {
+            let title = "Call \(EmergencyHelpers.firstName(of: contact.name))"
+            let call = {
                 Haptics.shared.selection()
                 openURL(phoneURL)
+            }
+            if isPrimary {
+                PrimaryButton(title, systemImage: "phone.fill", action: call)
+            } else {
+                SecondaryButton(title, systemImage: "phone.fill", action: call)
             }
         }
     }
