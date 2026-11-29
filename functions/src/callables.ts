@@ -8,7 +8,7 @@ import type {
 import {
   ARM_LIMITS, EmergencyAction, LATE_ARM_LIMIT, Limit, RETENTION, TOKEN_LIMITS, admit, transition,
 } from "./state";
-import { Deps, StoredEmergency, emergencyRef, endedEarlyRef, limitsRef, privateRef, sha256, ts } from "./store";
+import { Deps, StoredEmergency, emergencyRef, endedEarlyRef, limitsRef, privateRef, sha256, sharedMedicalRef, ts } from "./store";
 import { armFrom, deviceFrom, idFrom, locationFrom, refuse, requireEmpty, resolveFrom } from "./validation";
 
 // The logic behind each callable. `uid` is always the verified Auth uid.
@@ -109,6 +109,7 @@ export async function armEmergency(d: Deps, uid: string, data: unknown): Promise
     tx.set(limits, { arms }, { merge: true });
     tx.create(ref, created);
     tx.create(privateRef(ref), dispatch);
+    if (request.person.medical && linkedUids.length) tx.create(sharedMedicalRef(ref), request.person.medical);
     logger.info(late ? "emergency alerting" : "emergency armed",
       { id: request.id, trigger: request.trigger, contacts: request.contacts.length, ...(late ? { via: "lateArm" } : {}) });
     return { emergency: created, late };

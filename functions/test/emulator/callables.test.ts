@@ -34,6 +34,23 @@ test("arm is idempotent: same id returns the same emergency and schedules nothin
   assert.equal("contacts" in (stored ?? {}), false, "contacts stay in the private document");
 });
 
+test("arming shares the medical details only when a contact is linked and details were sent", async () => {
+  const w = world();
+  const owner = uid();
+  const shared = (id: string) => db.doc(`users/${owner}/emergencies/${id}/shared/medical`).get();
+  const linked = armRequest(w.clock);
+  linked.contacts[0] = { ...linked.contacts[0]!, uid: uid() } as typeof linked.contacts[number];
+  await callables.armEmergency(w.deps, owner, linked);
+  assert.deepEqual((await shared(linked.id)).data(), linked.person.medical);
+  const unlinked = armRequest(w.clock);
+  await callables.armEmergency(w.deps, owner, unlinked);
+  assert.equal((await shared(unlinked.id)).exists, false, "nobody could read it");
+  const silent = armRequest(w.clock, { person: { name: "Sam" } });
+  silent.contacts[0] = { ...silent.contacts[0]!, uid: uid() } as typeof silent.contacts[number];
+  await callables.armEmergency(w.deps, owner, silent);
+  assert.equal((await shared(silent.id)).exists, false, "sharing is off");
+});
+
 test("the same id under another user is a separate emergency", async () => {
   const w = world();
   const request = armRequest(w.clock);

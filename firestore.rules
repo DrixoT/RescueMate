@@ -43,6 +43,18 @@ service cloud.firestore {
         match /private/{docId} {
           allow read: if isOwner(uid);
         }
+        // What the owner chose to share with the people alerted (medical
+        // details). A linked contact may fetch it by path only while the
+        // emergency is alerting; once it ends the read is refused again.
+        match /shared/{docId} {
+          allow read: if isOwner(uid);
+          allow get: if request.auth != null && isAlertingFor(request.auth.uid);
+        }
+
+        function isAlertingFor(viewer) {
+          let emergency = get(/databases/$(database)/documents/users/$(uid)/emergencies/$(emergencyId)).data;
+          return emergency.status == 'alerting' && viewer in emergency.linkedUids;
+        }
       }
     }
   }

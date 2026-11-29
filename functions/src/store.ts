@@ -50,6 +50,8 @@ export function emergencyRef(db: Firestore, uid: string, id: string): DocumentRe
 }
 
 export const privateRef = (emergency: DocumentReference) => emergency.collection("private").doc("dispatch");
+/** What the owner chose to share with the people alerted. A linked contact may read it while it is alerting. */
+export const sharedMedicalRef = (emergency: DocumentReference) => emergency.collection("shared").doc("medical");
 export const attemptRef = (emergency: DocumentReference, attemptId: string) =>
   emergency.collection("attempts").doc(attemptId);
 export const limitsRef = (db: Firestore, uid: string) => db.doc(`users/${uid}/private/limits`);

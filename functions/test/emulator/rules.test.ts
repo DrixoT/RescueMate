@@ -17,6 +17,10 @@ before(async () => {
     await setDoc(doc(db, "users/owner/emergencies/e2"), { status: "armed", linkedUids: ["friend"] });
     await setDoc(doc(db, "users/owner/emergencies/e1/attempts/sms-0"), { status: "queued" });
     await setDoc(doc(db, "users/owner/emergencies/e1/private/dispatch"), { contacts: [] });
+    await setDoc(doc(db, "users/owner/emergencies/e1/shared/medical"), { bloodType: "O+" });
+    await setDoc(doc(db, "users/owner/emergencies/e2/shared/medical"), { bloodType: "O+" });
+    await setDoc(doc(db, "users/owner/emergencies/ended"), { status: "resolved", linkedUids: ["friend"] });
+    await setDoc(doc(db, "users/owner/emergencies/ended/shared/medical"), { bloodType: "O+" });
     await setDoc(doc(db, "users/owner/private/limits"), { arms: [] });
     await setDoc(doc(db, "users/owner/devices/d1"), { token: "t" });
     await setDoc(doc(db, "smsRoutes/abc"), { uid: "owner" });
@@ -76,6 +80,22 @@ test("a linked contact may get the alerting emergency by path, and nothing else"
   await assertFails(getDoc(doc(db, "users/owner/emergencies/e1/attempts/sms-0")));
   await assertFails(getDoc(doc(db, "users/owner/emergencies/e1/private/dispatch")));
   await assertFails(getDoc(doc(db, "users/owner")));
+});
+
+test("a linked contact reads the shared medical details only while the emergency is alerting", async () => {
+  const friend = env.authenticatedContext("friend").firestore();
+  await assertSucceeds(getDoc(doc(friend, "users/owner/emergencies/e1/shared/medical")));
+  await assertFails(getDoc(doc(friend, "users/owner/emergencies/e2/shared/medical"))); // only armed
+  await assertSucceeds(getDoc(doc(friend, "users/owner/emergencies/ended"))); // may see that it ended
+  await assertFails(getDoc(doc(friend, "users/owner/emergencies/ended/shared/medical"))); // but no longer the details
+  await assertFails(getDocs(collection(friend, "users/owner/emergencies/e1/shared")));
+  await assertFails(setDoc(doc(friend, "users/owner/emergencies/e1/shared/medical"), { bloodType: "A-" }));
+  const stranger = env.authenticatedContext("stranger").firestore();
+  await assertFails(getDoc(doc(stranger, "users/owner/emergencies/e1/shared/medical")));
+  await assertFails(getDoc(doc(env.unauthenticatedContext().firestore(), "users/owner/emergencies/e1/shared/medical")));
+  const owner = env.authenticatedContext("owner").firestore();
+  await assertSucceeds(getDoc(doc(owner, "users/owner/emergencies/ended/shared/medical")));
+  await assertFails(setDoc(doc(owner, "users/owner/emergencies/e1/shared/medical"), { bloodType: "A-" }));
 });
 
 test("an owner cannot read, reset or delete their own rate limits", async () => {

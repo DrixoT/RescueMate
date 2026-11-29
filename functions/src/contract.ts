@@ -94,8 +94,9 @@ export interface EmergencyPerson {
   /** 1–100 characters. Used in calls, texts and pushes. */
   name: string;
   /**
-   * Spoken on calls only (never texted or pushed). Send only what the user
-   * agreed to share with their contacts.
+   * Spoken on calls, and readable by linked contacts in the app while the
+   * emergency is alerting (see EmergencySharedMedical). Never texted or
+   * pushed. Send only what the user agreed to share with their contacts.
    */
   medical?: EmergencyMedical;
 }
@@ -268,6 +269,14 @@ export interface EmergencyPrivateDocument {
   medical?: EmergencyMedical;
   locale: string;
 }
+
+/**
+ * `users/{ownerUid}/emergencies/{id}/shared/medical`. Written when arming if
+ * the request carried medical details and at least one contact is linked.
+ * The owner may read it; a linked contact may get it by path only while the
+ * emergency is alerting. Absent when nothing was shared.
+ */
+export type EmergencySharedMedical = EmergencyMedical;
 
 export type AttemptChannel = "call" | "sms" | "push";
 export type AttemptPurpose = "alert" | "allClear" | "firstResponse";
