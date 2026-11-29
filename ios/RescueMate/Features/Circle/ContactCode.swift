@@ -3,16 +3,28 @@ import Foundation
 import RescueMateCore
 import UIKit
 
-/// What a RescueMate code carries: a name and a phone number, nothing else. Plain JSON rather than a URL,
-/// so a camera or scanner shows it as text and never opens or runs anything.
+/// A name, phone number and, when signed in, a RescueMate account ID. Encoded as plain JSON so a
+/// camera or scanner reads it as text.
 struct ContactCode: Codable, Equatable {
     private var rescuemate = 1
     var name: String
     var phone: String
+    var uid: String?
 
-    init(name: String, phone: String) {
+    private enum CodingKeys: String, CodingKey { case rescuemate, name, phone, uid }
+
+    init(name: String, phone: String, uid: String? = nil) {
         self.name = name
         self.phone = phone
+        self.uid = uid.flatMap { ArmPayload.Contact.acceptsUID($0) ? $0 : nil }
+    }
+
+    init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(name: try fields.decode(String.self, forKey: .name),
+                  phone: try fields.decode(String.self, forKey: .phone),
+                  uid: try? fields.decode(String.self, forKey: .uid))
+        rescuemate = try fields.decode(Int.self, forKey: .rescuemate)
     }
 
     var payload: String {
@@ -22,13 +34,15 @@ struct ContactCode: Codable, Equatable {
 
     /// Reads a scanned string, validating it like anything typed by hand. `nil` for anything else.
     init?(scanned text: String) {
-        // A real code is well under 300 bytes; anything far larger is not ours.
+        // Bound the amount of data read from a scanned string.
         guard text.utf8.count <= 1_024,
               let decoded = try? JSONDecoder().decode(ContactCode.self, from: Data(text.utf8)),
               decoded.rescuemate == 1,
               let name = try? Validation.name(decoded.name.replacingOccurrences(of: "\n", with: " ")),
               let phone = try? Validation.phone(decoded.phone) else { return nil }
-        self.init(name: name, phone: phone)
+        self = decoded
+        self.name = name
+        self.phone = phone
     }
 
     /// A crisp QR image (error correction M, scaled without smoothing).

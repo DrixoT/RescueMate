@@ -116,6 +116,13 @@ Sync never sits in front of an alert: alerts use the phone's copy of the circle,
 a quiet "Not backed up yet" readiness item. Signing out needs a connection, so the device's push registration
 is removed from the server before the session ends; then this person's details are cleared from the phone.
 
+## Linking
+
+An account ID is a shareable identifier that controls who can read a live emergency. A new link comes
+only from a RescueMate code you choose to scan. The address book and URLs do not create links, and cloud sync
+only backs up and restores links you already made. Changing a contact's number removes their link.
+RescueMate never logs a linked account ID.
+
 ## Not wired yet
 
 - HealthKit: heart rate comes only from a Bluetooth sensor. The HealthKit entitlement and usage string are

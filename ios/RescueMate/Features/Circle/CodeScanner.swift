@@ -5,6 +5,7 @@ import VisionKit
 /// Scans another person's RescueMate code with the system scanner. Explains the camera first, and falls
 /// back to entering the details by hand when the camera is off or this iPhone can't scan.
 struct CodeScannerSheet: View {
+    @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
 
@@ -14,7 +15,8 @@ struct CodeScannerSheet: View {
 
     private enum Stage { case explain, scanning, denied, unavailable }
     @State private var stage: Stage = .explain
-    @State private var rejected = false
+    @State private var scanError: String?
+    @State private var accepted = false
 
     var body: some View {
         NavigationStack {
@@ -48,8 +50,8 @@ struct CodeScannerSheet: View {
     private var messageText: String {
         switch stage {
         case .explain, .scanning:
-            "Ask them to open RescueMate, go to Circle and show My code. RescueMate uses the camera only "
-                + "while you scan, and reads just their name and number."
+            "Ask them to open Circle in RescueMate and tap Share my code. Scan it to add them and, "
+                + "if they're signed in, send them your alerts in the app too."
         case .denied:
             "Camera access is off for RescueMate. Turn it on in Settings, or enter their details yourself."
         case .unavailable:
@@ -76,26 +78,40 @@ struct CodeScannerSheet: View {
 
     private var scanner: some View {
         DataScanner { text in
-            if let code = ContactCode(scanned: text) {
-                onScan(code)
-                dismiss()
-            } else if !rejected {
-                rejected = true
-                Haptics.shared.error()
-            }
+            readCode(text)
         }
         .ignoresSafeArea()
         .overlay(alignment: .bottom) {
-            Text(rejected ? "That isn't a RescueMate code. Try theirs from Circle, My code."
-                          : "Point the camera at their code.")
+            Text(scanError ?? "Point the camera at their code.")
                 .textStyle(.callout)
-                .foregroundStyle(rejected ? Color.rm.amber : Color.rm.textPrimary)
+                .foregroundStyle(scanError != nil ? Color.rm.amber : Color.rm.textPrimary)
                 .multilineTextAlignment(.center)
                 .padding(Spacing.l)
                 .frame(maxWidth: .infinity)
                 .liquidGlassChrome(cornerRadius: Radius.card)
                 .padding(Spacing.gutter)
         }
+    }
+
+    private func readCode(_ text: String) {
+        guard !accepted else { return }
+        guard let code = ContactCode(scanned: text) else {
+            reject("That isn't a RescueMate code. Ask them to tap Share my code in Circle.")
+            return
+        }
+        if case .signedIn(let account) = model.session, code.uid == account.id {
+            reject("That's your code. Ask them to show you theirs.")
+            return
+        }
+        accepted = true
+        onScan(code)
+        dismiss()
+    }
+
+    private func reject(_ message: String) {
+        guard scanError != message else { return }
+        scanError = message
+        Haptics.shared.error()
     }
 
     private func start() async {
