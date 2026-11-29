@@ -25,6 +25,9 @@ final class EmergencyCoordinator {
     private var snapshot = EmergencySnapshot()
     /// The latest sensor reading, shown whether or not protection is on.
     private(set) var heartRate: HeartRateSample?
+    /// A reading came and then the signal was lost (a silent strap, lost skin contact, a dropped link): heart
+    /// rate is not being watched until the next reading.
+    private(set) var isHeartRateLost = false
     /// Fall detection should be running but the motion sensor stopped delivering; cleared by its next sample.
     private(set) var isMotionFailing = false
     /// The current countdown's notification could not be scheduled: away from the app, nothing announces the
@@ -158,12 +161,14 @@ final class EmergencyCoordinator {
     /// The sensor dropped or lost skin contact: no number on screen is current, and the analyzer starts over
     /// rather than judging across the gap.
     private func signalLost() {
+        if heartRate != nil { isHeartRateLost = true }
         heartRate = nil
         heartRateAnalyzer = HeartRateAnalyzer()
     }
 
     private func ingest(_ sample: HeartRateSample) {
         heartRate = sample
+        if isHeartRateLost { isHeartRateLost = false }
         guard isProtected else { return }
         if heartRateAnalyzer.ingest(sample).isAlert { trigger(.abnormalHeartRate) }
     }

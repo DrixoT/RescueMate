@@ -382,6 +382,38 @@ private struct UnschedulableNotifications: NotificationService {
         model.emergency.imOK()
         #expect(await eventually { !model.emergency.isDeadlineNotificationMissing })
     }
+
+    @Test func aSavedNumberTheBackendWouldRefuseIsNamed() async {
+        var env = AppEnvironment.preview()
+        env.cloud = UnavailableCloudSync() // A restore must not replace the circle under test.
+        env.initialSnapshot.contacts.append(
+            EmergencyContact(id: "bad", name: "Robin", phone: "+1234567", relationship: "Friend"))
+        let model = AppModel(env: env)
+        await model.start()
+        let item = model.readiness.first { $0.id == .noContacts }
+        #expect(item?.title == "Fix Robin's number")
+        #expect(item?.fix == .addContact)
+    }
+
+    @Test func connectedSensorSilenceExpiresReadingAndRemovesLiveClaim() async {
+        var env = AppEnvironment.preview()
+        let sensor = PairedHeartRate()
+        env.heartRate = sensor
+        let model = AppModel(env: env)
+        await model.start()
+        #expect(await eventually { model.sensor == .connected(PreviewHeartRate.sensor) })
+        // Connected, no reading yet: nothing has gone quiet.
+        #expect(!model.readiness.contains { $0.id == .sensor })
+
+        sensor.readings.send(HeartRateSample(bpm: 70, at: .now))
+        #expect(await eventually { model.emergency.heartRate?.bpm == 70 })
+        sensor.readings.send(nil)
+        #expect(await eventually { model.emergency.heartRate == nil })
+        #expect(model.readiness.contains { $0.id == .sensor && $0.title == "Heart rate isn't being watched" })
+
+        sensor.readings.send(HeartRateSample(bpm: 71, at: .now))
+        #expect(await eventually { !model.readiness.contains { $0.id == .sensor } })
+    }
 }
 
 @MainActor

@@ -6,7 +6,8 @@ import RescueMateCore
 /// One thing that stops RescueMate from working fully, with what fixes it.
 struct ReadinessItem: Identifiable, Equatable {
     /// Approximate location is a `.location` item (it applies only once location is allowed), a failed
-    /// backup an `.offline` one (shown only while online), a failed push registration a `.notifications` one (only with notifications allowed)
+    /// backup an `.offline` one (shown only while online), an unusable saved number a `.noContacts` one (only
+    /// with a circle), a failed push registration a `.notifications` one (only with notifications allowed)
     /// and a stopped motion sensor a `.motion` one, so each kind appears at most once.
     enum Kind: Hashable { case noContacts, offline, location, notifications, motion, sensor }
     enum Fix: Equatable {
@@ -110,6 +111,11 @@ final class AppModel {
         if data.contacts.isEmpty {
             items.append(ReadinessItem(id: .noContacts, title: "Add someone to your circle",
                                        detail: "Nobody can be alerted until you do.", fix: .addContact))
+        } else if let contact = data.contacts.unalertable.first {
+            // The backend refuses the whole alert for one number it can't use, so this blocks everyone.
+            items.append(ReadinessItem(id: .noContacts, title: "Fix \(contact.name)'s number",
+                                       detail: "It can't get alerts, and until it's fixed no one in your circle can.",
+                                       fix: .addContact))
         }
         if !isOnline {
             items.append(ReadinessItem(id: .offline, title: "You're offline",
@@ -165,6 +171,10 @@ final class AppModel {
         case (.lost(let lost), .ready):
             items.append(ReadinessItem(id: .sensor, title: "\(lost.name) disconnected",
                                        detail: "Heart rate isn't being watched until it reconnects.", fix: .connectSensor))
+        case (.connected, .ready) where emergency.isHeartRateLost:
+            items.append(ReadinessItem(id: .sensor, title: "Heart rate isn't being watched",
+                                       detail: "Your sensor is connected but stopped sending readings. Check that "
+                                           + "it's on and touching your skin.", fix: nil))
         case (.connecting, .ready), (.connected, .ready):
             break
         }
