@@ -57,6 +57,11 @@ final class FirebaseAuthService: AuthService {
                                                           fullName: credential.fullName))
     }
 
+    @concurrent nonisolated private static func reauthenticate(with credential: sending AuthCredential) async throws {
+        guard let user = Auth.auth().currentUser else { throw AccountError.deletionFailed }
+        _ = try await user.reauthenticate(with: credential)
+    }
+
     @concurrent nonisolated private static func keepDisplayName(_ name: String) async {
         guard !name.isEmpty, let user = Auth.auth().currentUser, user.displayName == nil else { return }
         let change = user.createProfileChangeRequest()
@@ -141,11 +146,10 @@ final class FirebaseAuthService: AuthService {
     /// leaves the account whole and the person can try again. Closing the sheet cancels the deletion.
     private func revokeApple() async throws {
         let (credential, firebase) = try await appleAuthorization(scopes: [])
-        guard let user = Auth.auth().currentUser,
-              let code = credential.authorizationCode.flatMap({ String(data: $0, encoding: .utf8) }) else {
+        guard let code = credential.authorizationCode.flatMap({ String(data: $0, encoding: .utf8) }) else {
             throw AccountError.deletionFailed
         }
-        _ = try await mapped { try await user.reauthenticate(with: firebase) }
+        try await mapped { try await Self.reauthenticate(with: firebase) }
         do {
             try await Auth.auth().revokeToken(withAuthorizationCode: code)
         } catch {
