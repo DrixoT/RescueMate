@@ -60,6 +60,7 @@ In SwiftUI previews, wrap a screen with `.previewApp(.guard)` (any `DemoScreen`)
 4. Offline, the app keeps the countdown and retries with backoff (2, 4, 8, 16, then every 30 s); a permanent refusal from the backend (rate limit, too old, invalid…) is never retried. A refused cancel or all-clear is shown as refused, with the backend's reason, never as delivered; the resolved screen reads `EmergencyState.resolutionDelivery` (`ResolutionDelivery`: not needed, sending, delivered, retrying, refused). While the backend has not acknowledged, or has refused, the alerting screen offers "Call <first contact>" and a pre-filled message.
 5. Cancels and all-clears wait in a saved outbox that survives dismissing the screen, a new emergency and a relaunch; they are re-sent at launch and when the network returns, for up to 24 hours. With nobody in the circle nothing is sent, and the screens offer the local emergency number (`EmergencyNumber`: 911, 112, 999…).
 
+6. "Shared" means acknowledged: `EmergencyCoordinator.lastSharedLocation` is the last fix the backend accepted for the active emergency (in the arm or a location update) and when; the phone's latest fix may be newer.
 
 The full policy is the comment at the top of `Core/Sources/RescueMateCore/EmergencyMachine.swift`.
 

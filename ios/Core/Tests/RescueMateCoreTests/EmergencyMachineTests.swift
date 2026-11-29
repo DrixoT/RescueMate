@@ -627,3 +627,37 @@ private let trigger = Input.trigger(.fallDetected, id: "e1", at: t0, location: h
         #expect(pending(.cancelled, at: after(10), failures: 3).delivery == .retrying(attempts: 3))
     }
 }
+
+/// The circle sees only the location the backend acknowledged.
+@Suite struct Shared {
+    private func fix(_ seconds: TimeInterval) -> Coordinate {
+        Coordinate(latitude: 51.5, longitude: -0.12, accuracy: 8, timestamp: after(seconds))
+    }
+    private func ack(_ id: String = "e1", fix seconds: TimeInterval, at: TimeInterval) -> SharedLocation {
+        SharedLocation(eventID: id, coordinate: fix(seconds), acknowledgedAt: after(at))
+    }
+
+    @Test func anAcknowledgementForTheActiveEmergencyIsShared() {
+        #expect(SharedLocation.after(ack(fix: 1, at: 2), current: nil, activeEventID: "e1") == ack(fix: 1, at: 2))
+    }
+
+    @Test func aNewerFixReplacesAnOlderOne() {
+        #expect(SharedLocation.after(ack(fix: 5, at: 6), current: ack(fix: 1, at: 2), activeEventID: "e1")
+                == ack(fix: 5, at: 6))
+    }
+
+    @Test func aLateAcknowledgementOfAnOlderFixDoesNotReplaceANewerOne() {
+        #expect(SharedLocation.after(ack(fix: 1, at: 9), current: ack(fix: 5, at: 6), activeEventID: "e1")
+                == ack(fix: 5, at: 6))
+    }
+
+    @Test func anotherEmergencysAcknowledgementIsIgnored() {
+        #expect(SharedLocation.after(ack("old", fix: 9, at: 9), current: ack(fix: 1, at: 2), activeEventID: "e1")
+                == ack(fix: 1, at: 2))
+        #expect(SharedLocation.after(ack("old", fix: 9, at: 9), current: nil, activeEventID: "e1") == nil)
+    }
+
+    @Test func nothingIsSharedOnceTheEmergencyEnds() {
+        #expect(SharedLocation.after(ack(fix: 9, at: 9), current: ack(fix: 1, at: 2), activeEventID: nil) == nil)
+    }
+}

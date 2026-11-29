@@ -514,3 +514,26 @@ public struct EmergencyMachine: Sendable {
         remote == .noCircle ? [] : [.startLocationTracking]
     }
 }
+
+/// The last location the backend acknowledged for one emergency, in the arm request or a location update.
+/// What the circle can see; the phone's latest fix may be newer.
+public struct SharedLocation: Sendable, Equatable {
+    public var eventID: String
+    public var coordinate: Coordinate
+    /// When the backend acknowledged it.
+    public var acknowledgedAt: Date
+
+    public init(eventID: String, coordinate: Coordinate, acknowledgedAt: Date) {
+        self.eventID = eventID
+        self.coordinate = coordinate
+        self.acknowledgedAt = acknowledgedAt
+    }
+
+    /// What is shared after `ack`: acknowledgements for anything but the active emergency are ignored, and
+    /// acknowledgements can arrive out of order, so an older fix never replaces a newer one.
+    public static func after(_ ack: SharedLocation, current: SharedLocation?, activeEventID: String?) -> SharedLocation? {
+        guard ack.eventID == activeEventID else { return current?.eventID == activeEventID ? current : nil }
+        guard let current, current.eventID == ack.eventID else { return ack }
+        return ack.coordinate.timestamp >= current.coordinate.timestamp ? ack : current
+    }
+}

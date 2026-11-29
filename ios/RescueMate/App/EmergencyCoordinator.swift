@@ -23,6 +23,9 @@ final class EmergencyCoordinator {
     private var snapshot = EmergencySnapshot()
     /// The latest sensor reading, shown whether or not protection is on.
     private(set) var heartRate: HeartRateSample?
+    /// The last location the backend acknowledged for the active emergency, and when. `nil` until one is
+    /// acknowledged and once the emergency ends; a failed update leaves it as it was.
+    private(set) var lastSharedLocation: SharedLocation?
 
     @ObservationIgnored var context: () -> AlertContext = {
         AlertContext(senderName: "", circle: [], medical: nil, countdownSeconds: 60)
@@ -151,9 +154,10 @@ final class EmergencyCoordinator {
             let context = context()
             // A retry minutes later must not tell the circle the person is where they were at the trigger.
             if let location = request.location, !location.isFresh(at: env.clock.now()) { request.location = nil }
-            call(request.eventID, ok: EmergencyMachine.Input.armed, failed: EmergencyMachine.Input.armFailed) {
+            call(request.eventID, ok: EmergencyMachine.Input.armed, failed: EmergencyMachine.Input.armFailed) { [weak self] in
                 try await alerts.arm(request, senderName: context.senderName, circle: context.circle,
                                      medical: context.medical)
+                if let location = request.location { self?.shared(location, eventID: request.eventID) }
             }
         case .alertNowRemote(let id):
             call(id, ok: EmergencyMachine.Input.armed, failed: EmergencyMachine.Input.dispatchFailed) {
@@ -189,7 +193,10 @@ final class EmergencyCoordinator {
             jobs[.location] = Task { [weak self, alerts] in
                 for await location in updates {
                     guard let id = self?.state.event?.id else { continue }
-                    try? await alerts.updateLocation(eventID: id, location)
+                    do {
+                        try await alerts.updateLocation(eventID: id, location)
+                        self?.shared(location, eventID: id)
+                    } catch {}
                 }
             }
         case .stopLocationTracking:
@@ -229,8 +236,21 @@ final class EmergencyCoordinator {
         }
     }
 
+    private func shared(_ location: Coordinate, eventID: String) {
+        let ack = SharedLocation(eventID: eventID, coordinate: location, acknowledgedAt: env.clock.now())
+        lastSharedLocation = SharedLocation.after(ack, current: lastSharedLocation, activeEventID: activeEventID)
+    }
+
+    private var activeEventID: String? {
+        switch state {
+        case .countdown(let event, _, _), .alerting(let event, _, _, _): event.id
+        case .idle, .resolved: nil
+        }
+    }
+
     /// Timers and subscriptions that follow from the state rather than from an effect.
     private func syncJobs() {
+        if lastSharedLocation?.eventID != activeEventID { lastSharedLocation = nil }
         if case .countdown(_, let deadline, _) = state {
             if deadlineScheduled != deadline {
                 deadlineScheduled = deadline
