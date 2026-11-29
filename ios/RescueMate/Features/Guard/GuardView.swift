@@ -146,15 +146,20 @@ struct GuardView: View {
             Spacer(minLength: Spacing.s)
             statusControl
                 .fixedSize()
+                .layoutPriority(1)
         }
     }
 
     private func topBar(topSafe: CGFloat) -> some View {
-        // The status always shows in full; its words are short ("ATTENTION") so the wordmark fits beside
-        // it. At large text sizes the wordmark gives way to its ring mark rather than truncating.
-        ViewThatFits(in: .horizontal) {
-            topBarRow(Wordmark().fixedSize())
-            topBarRow(Wordmark(showText: false))
+        // One row: the status always shows in full and wins the space; the wordmark takes what is left and
+        // may shrink to its minimum scale, which holds beside every status on a 375 pt phone. Only at
+        // accessibility text sizes does it give way to its ring mark.
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                topBarRow(Wordmark(showText: false))
+            } else {
+                topBarRow(Wordmark())
+            }
         }
         .padding(.horizontal, Spacing.gutter)
         .padding(.top, topSafe + Spacing.s)
@@ -286,16 +291,32 @@ struct GuardView: View {
         .padding(.bottom, bottomSafe)
     }
 
+    /// One compact row at normal text sizes, so the tiles below it still rest fully above the bottom fade;
+    /// stacked at accessibility sizes.
+    @ViewBuilder
     private var pausedNotice: some View {
-        VStack(spacing: Spacing.m) {
-            Text("Fall and heart-rate watching is paused. SOS still works.")
-                .textStyle(.callout)
-                .foregroundStyle(Color.rm.textSecondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
+        let message = Text("Fall and heart-rate watching is paused. SOS still works.")
+            .textStyle(.footnote)
+            .foregroundStyle(Color.rm.textSecondary)
+            .fixedSize(horizontal: false, vertical: true)
 
-            SecondaryButton("Resume protection", systemImage: "checkmark.shield") {
-                resumeProtection()
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(spacing: Spacing.m) {
+                message
+                    .multilineTextAlignment(.center)
+                SecondaryButton("Resume protection", systemImage: "checkmark.shield") {
+                    resumeProtection()
+                }
+            }
+        } else {
+            HStack(spacing: Spacing.m) {
+                message
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                SecondaryButton("Resume", systemImage: "checkmark.shield") {
+                    resumeProtection()
+                }
+                .fixedSize()
+                .accessibilityLabel("Resume protection")
             }
         }
     }

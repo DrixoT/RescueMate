@@ -1,90 +1,64 @@
-import AuthenticationServices
 import SwiftUI
 
-/// System Sign in with Apple button (`ASAuthorizationAppleIDButton`) wired to `AuthService`
-/// so preview and live auth providers share the exact native control with an inline loading state.
+/// Sign in with Apple as a custom button within Apple's guidelines (white fill, the Apple logo, the words
+/// "Sign in with Apple"), so its label matches "Continue with Google": the same `headline` style in a button
+/// of the same height and radius. The system button sizes its title from the button's height, which drew it
+/// larger than every other choice on the screen.
 struct AppleSignInButton: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     var isLoading: Bool = false
     var isDisabled: Bool = false
     let action: () -> Void
 
-    private var effectivelyDisabled: Bool {
-        isDisabled || isLoading
-    }
-
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
-
-        ZStack {
-            AppleIDSystemButtonRepresentable(
-                isEnabled: !effectivelyDisabled,
-                action: {
-                    guard !effectivelyDisabled else { return }
-                    action()
-                }
-            )
-            .opacity(isLoading ? 0 : 1)
-            .allowsHitTesting(!effectivelyDisabled)
-
-            if isLoading {
-                shape
-                    .fill(Color.rm.textPrimary)
-                    .overlay {
-                        ProgressView()
-                            .tint(Color.rm.void)
-                            .accessibilityHidden(true)
-                    }
-                    .transition(.opacity)
+        Button {
+            guard !isLoading else { return }
+            action()
+        } label: {
+            HStack(spacing: Spacing.s) {
+                Image(systemName: "apple.logo")
+                    .font(.body.weight(.semibold))
+                    .accessibilityHidden(true)
+                Text("Sign in with Apple")
             }
         }
-        .frame(maxWidth: .infinity)
-        .frame(height: Metrics.buttonHeight)
-        .clipShape(shape)
-        .opacity(isDisabled && !isLoading ? Metrics.disabledOpacity : 1.0)
-        .animation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion), value: isLoading)
-        .accessibilityElement(children: .ignore)
+        .buttonStyle(AppleSignInButtonStyle(isLoading: isLoading))
+        .disabled(isDisabled || isLoading)
         .accessibilityLabel("Sign in with Apple")
         .accessibilityValue(isLoading ? "Loading" : "")
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction {
-            guard !effectivelyDisabled else { return }
-            action()
-        }
     }
 }
 
-private struct AppleIDSystemButtonRepresentable: UIViewRepresentable {
-    let isEnabled: Bool
-    let action: () -> Void
+private struct AppleSignInButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    func makeCoordinator() -> Coordinator {
-        Coordinator(action: action)
-    }
+    let isLoading: Bool
 
-    func makeUIView(context: Context) -> ASAuthorizationAppleIDButton {
-        let button = ASAuthorizationAppleIDButton(type: .signIn, style: .white)
-        button.cornerRadius = Radius.control
-        button.addTarget(context.coordinator, action: #selector(Coordinator.didTap), for: .touchUpInside)
-        return button
-    }
+    func makeBody(configuration: Configuration) -> some View {
+        let isPressed = configuration.isPressed && isEnabled && !isLoading
+        let shape = RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
 
-    func updateUIView(_ uiView: ASAuthorizationAppleIDButton, context: Context) {
-        context.coordinator.action = action
-        uiView.isEnabled = isEnabled
-        uiView.cornerRadius = Radius.control
-    }
+        ZStack {
+            configuration.label
+                .textStyle(.headline)
+                .foregroundStyle(Color.rm.void)
+                .multilineTextAlignment(.center)
+                .opacity(isLoading ? 0 : 1)
 
-    final class Coordinator: NSObject {
-        var action: () -> Void
-
-        init(action: @escaping () -> Void) {
-            self.action = action
+            if isLoading {
+                ProgressView()
+                    .tint(Color.rm.void)
+                    .accessibilityHidden(true)
+            }
         }
-
-        @objc func didTap() {
-            action()
-        }
+        .padding(.horizontal, Spacing.xl)
+        .padding(.vertical, Spacing.l)
+        .frame(maxWidth: .infinity, minHeight: Metrics.buttonHeight)
+        .background(shape.fill(Color.rm.textPrimary))
+        .contentShape(shape)
+        .scaleEffect(isPressed && !reduceMotion ? Motion.pressScale : 1.0)
+        .opacity(isEnabled || isLoading ? (isPressed ? Metrics.pressedOpacity : 1.0) : Metrics.disabledOpacity)
+        .animation(Motion.resolved(Motion.press, reduceMotion: reduceMotion), value: isPressed)
+        .animation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion), value: isLoading)
     }
 }

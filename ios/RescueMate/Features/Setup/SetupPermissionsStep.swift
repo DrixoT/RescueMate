@@ -1,8 +1,8 @@
 import SwiftUI
 import UIKit
 
-/// Setup step 4: explicit, tap-to-request permissions with one-sentence rationales,
-/// live status badges, and direct Settings guidance when denied.
+/// Setup step 4: explicit, tap-to-request permissions with one-sentence rationales, a small status line
+/// under each title, and direct Settings guidance when denied. Green appears only on "Allowed".
 struct SetupPermissionsStep: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
@@ -66,7 +66,6 @@ struct SetupPermissionsStep: View {
                     HStack(alignment: .top, spacing: Spacing.m) {
                         iconBadge(for: item, status: status)
                         titleAndReason(for: item, status: status)
-                        Spacer(minLength: Spacing.s)
                         actionControl(for: item, status: status, isRequesting: isRequesting)
                     }
                 }
@@ -76,36 +75,20 @@ struct SetupPermissionsStep: View {
                         .textStyle(.footnote)
                         .foregroundStyle(Color.rm.amber)
                         .fixedSize(horizontal: false, vertical: true)
-                } else if status == .unavailable {
-                    Text("Not available on this device yet.")
-                        .textStyle(.footnote)
-                        .foregroundStyle(Color.rm.textTertiary)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
         .accessibilityElement(children: .contain)
     }
 
+    /// The permission's symbol is quiet in every state; its status line carries the colour.
     private func iconBadge(for item: SetupPermissionItem, status: PermissionStatus) -> some View {
-        let tint: Color = switch status {
-        case .granted: Color.rm.signal
-        case .denied: Color.rm.amber
-        case .notDetermined: Color.rm.textPrimary
-        case .unavailable: Color.rm.textTertiary
-        }
-
-        let fill: Color = switch status {
-        case .granted: Color.rm.signalSoft
-        case .denied: Color.rm.amberSoft
-        case .notDetermined, .unavailable: Color.rm.neutralSoft
-        }
-
-        return ZStack {
-            Circle().fill(fill)
+        ZStack {
+            Circle().fill(Color.rm.ink)
+            Circle().strokeBorder(Color.rm.line, lineWidth: Stroke.hairline)
             Image(systemName: item.systemImage)
                 .font(.callout.weight(.semibold))
-                .foregroundStyle(tint)
+                .foregroundStyle(Color.rm.textSecondary)
         }
         .frame(width: Metrics.avatarSize, height: Metrics.avatarSize)
         .accessibilityHidden(true)
@@ -118,11 +101,23 @@ struct SetupPermissionsStep: View {
                 .foregroundStyle(Color.rm.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
 
+            switch status {
+            case .granted:
+                TelemetryLabel("Allowed", color: Color.rm.signal, systemImage: "checkmark.circle.fill")
+            case .denied:
+                TelemetryLabel("Not allowed", color: Color.rm.amber, systemImage: "exclamationmark.triangle.fill")
+            case .unavailable:
+                TelemetryLabel("Not on this device", color: Color.rm.textTertiary, systemImage: "minus.circle")
+            case .notDetermined:
+                EmptyView()
+            }
+
             Text(item.reason)
                 .textStyle(.footnote)
                 .foregroundStyle(Color.rm.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder
@@ -132,21 +127,9 @@ struct SetupPermissionsStep: View {
         isRequesting: Bool
     ) -> some View {
         switch status {
-        case .granted:
-            HStack(spacing: Spacing.xs) {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Color.rm.signal)
-                    .accessibilityHidden(true)
-                Text("Allowed")
-                    .textStyle(.telemetry)
-                    .foregroundStyle(Color.rm.signal)
-            }
-            .padding(.horizontal, Spacing.m)
-            .padding(.vertical, Spacing.s)
-            .background(Capsule(style: .continuous).fill(Color.rm.signalSoft))
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(item.title): Allowed")
+        case .granted, .unavailable:
+            // The status line under the title says it; the copy keeps the card's full width.
+            EmptyView()
 
         case .notDetermined:
             Button {
@@ -212,22 +195,6 @@ struct SetupPermissionsStep: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Open Settings for \(item.title)")
             .accessibilityHint(item.settingsGuidance)
-
-        case .unavailable:
-            HStack(spacing: Spacing.xs) {
-                Image(systemName: "minus.circle")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Color.rm.textTertiary)
-                    .accessibilityHidden(true)
-                Text("Unavailable")
-                    .textStyle(.telemetry)
-                    .foregroundStyle(Color.rm.textTertiary)
-            }
-            .padding(.horizontal, Spacing.m)
-            .padding(.vertical, Spacing.s)
-            .background(Capsule(style: .continuous).fill(Color.rm.neutralSoft))
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(item.title): Unavailable")
         }
     }
 

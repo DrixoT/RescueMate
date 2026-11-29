@@ -13,17 +13,18 @@ struct MedicalIDCard: View {
     var body: some View {
         GlassCard(padding: Spacing.xl) {
             VStack(alignment: .leading, spacing: Spacing.l) {
-                // One line when it fits; on a narrow phone or at large text the sharing word drops below.
-                ViewThatFits(in: .horizontal) {
-                    HStack {
-                        TelemetryLabel("Medical ID", color: Color.rm.pink, systemImage: "staroflife.fill")
-                        Spacer(minLength: Spacing.s)
-                        sharing
+                // The header row: the eyebrow, and the way to edit, where the eye starts.
+                HStack(spacing: Spacing.s) {
+                    TelemetryLabel("Medical ID", color: Color.rm.pink, systemImage: "staroflife.fill")
+                    Spacer(minLength: Spacing.s)
+                    HStack(spacing: Spacing.xs) {
+                        Text("Edit")
+                            .textStyle(.headline)
+                        Image(systemName: "chevron.right")
+                            .font(.footnote.weight(.semibold))
+                            .accessibilityHidden(true)
                     }
-                    VStack(alignment: .leading, spacing: Spacing.xs) {
-                        TelemetryLabel("Medical ID", color: Color.rm.pink, systemImage: "staroflife.fill")
-                        sharing
-                    }
+                    .foregroundStyle(Color.rm.textSecondary)
                 }
 
                 // At accessibility sizes the blood type goes under the name, so neither squeezes the other.
@@ -72,27 +73,23 @@ struct MedicalIDCard: View {
                     }
                 }
 
-                HStack(spacing: Spacing.xs) {
-                    Spacer()
-                    Text("Edit")
-                        .textStyle(.headline)
-                    Image(systemName: "chevron.right")
-                        .font(.footnote.weight(.semibold))
-                        .accessibilityHidden(true)
-                }
-                .foregroundStyle(Color.rm.textSecondary)
+                sharing
             }
         }
         .accessibilityElement(children: .combine)
         .accessibilityHint("Double-tap to edit your medical details.")
     }
 
-    @ViewBuilder private var sharing: some View {
-        if model.data.settings.sharesMedicalDetails {
-            TelemetryLabel("Shared in an emergency", systemImage: "person.2.fill")
-        } else {
-            TelemetryLabel("Not shared", systemImage: "lock.fill")
-        }
+    /// Who sees this card, said once, under what they would see.
+    private var sharing: some View {
+        let isShared = model.data.settings.sharesMedicalDetails
+        return Label(
+            isShared ? "Shared with your circle in an emergency" : "Not shared with your circle",
+            systemImage: isShared ? "person.2.fill" : "lock.fill"
+        )
+        .textStyle(.footnote)
+        .foregroundStyle(Color.rm.textTertiary)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private var chips: [Chip] {
@@ -128,22 +125,24 @@ enum MedicalKind {
 
     var systemImage: String {
         switch self {
-        case .condition: "heart.text.square"
+        case .condition: "cross.case"
         case .allergy: "allergens"
         case .medication: "pills"
         }
     }
 }
 
-/// A read-only medical chip: icon plus text, so the kind is never told by color.
+/// A read-only medical chip: icon plus text, so the kind is never told by color. Every kind's symbol is set
+/// at the label's own size and sits on its baseline, so a row of chips shares one baseline.
 struct MedicalChip: View {
     let text: String
     let systemImage: String
 
     var body: some View {
-        HStack(spacing: Spacing.xs) {
+        HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
             Image(systemName: systemImage)
-                .font(.caption.weight(.semibold))
+                .font(.footnote.weight(.semibold))
+                .imageScale(.small)
                 .foregroundStyle(Color.rm.textTertiary)
                 .accessibilityHidden(true)
             Text(text)

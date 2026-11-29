@@ -158,35 +158,13 @@ struct CircleView: View {
     }
 
     private func row(_ contact: EmergencyContact, at index: Int) -> some View {
-        Button {
-            editing = .editing(contact)
-        } label: {
-            // ContactRow brings its own vertical padding when embedded.
-            GlassCard(padding: 0) {
-                HStack(spacing: Spacing.m) {
-                    Text("\(index + 1)")
-                        .textStyle(.telemetryLarge)
-                        .foregroundStyle(index == 0 ? Color.rm.textPrimary : Color.rm.textTertiary)
-                        .contentTransition(.numericText(value: Double(index)))
-                        .frame(minWidth: Spacing.l)
-                    ContactRow(name: contact.name, relationship: contact.relationship, isEmbedded: true)
-                    Spacer(minLength: 0)
-                    Image(systemName: "line.3.horizontal")
-                        .font(.body.weight(.medium))
-                        .foregroundStyle(Color.rm.textTertiary)
-                }
-                .padding(.horizontal, Spacing.l)
-            }
-            .contentShape(.dragPreview, RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
-        }
-        .buttonStyle(PressableCardStyle())
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(contact.name), \(contact.relationship)")
-        .accessibilityValue(index == 0 ? "Called first" : "Called number \(index + 1)")
-        .accessibilityHint("Double-tap to edit.")
-        .accessibilityAction(named: "Move up") { moveBy(contact, -1) }
-        .accessibilityAction(named: "Move down") { moveBy(contact, 1) }
-        .accessibilityAction(named: "Remove") { remove(contact) }
+        CircleContactRow(
+            contact: contact,
+            index: index,
+            onEdit: { editing = .editing(contact) },
+            onMove: { moveBy(contact, $0) },
+            onRemove: { remove(contact) }
+        )
     }
 
     @ViewBuilder private var footer: some View {
@@ -320,6 +298,47 @@ struct CircleView: View {
 }
 
 /// Press feedback for whole-card buttons: scale 0.97 on the press spring.
+/// One person in the call order, drawn the same on the Circle tab and in setup: position, who they are,
+/// and the drag handle. Tap edits; VoiceOver can move them up or down, or remove them.
+struct CircleContactRow: View {
+    let contact: EmergencyContact
+    let index: Int
+    let onEdit: () -> Void
+    /// -1 moves up one place, 1 moves down one.
+    let onMove: (Int) -> Void
+    let onRemove: () -> Void
+
+    var body: some View {
+        Button(action: onEdit) {
+            // ContactRow brings its own vertical padding when embedded.
+            GlassCard(padding: 0) {
+                HStack(spacing: Spacing.m) {
+                    Text("\(index + 1)")
+                        .textStyle(.telemetryLarge)
+                        .foregroundStyle(index == 0 ? Color.rm.textPrimary : Color.rm.textTertiary)
+                        .contentTransition(.numericText(value: Double(index)))
+                        .frame(minWidth: Spacing.l)
+                    ContactRow(name: contact.name, relationship: contact.relationship, isEmbedded: true)
+                    Spacer(minLength: 0)
+                    Image(systemName: "line.3.horizontal")
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(Color.rm.textTertiary)
+                }
+                .padding(.horizontal, Spacing.l)
+            }
+            .contentShape(.dragPreview, RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
+        }
+        .buttonStyle(PressableCardStyle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(contact.relationship.isEmpty ? contact.name : "\(contact.name), \(contact.relationship)")
+        .accessibilityValue(index == 0 ? "Called first" : "Called number \(index + 1)")
+        .accessibilityHint("Double-tap to edit.")
+        .accessibilityAction(named: "Move up") { onMove(-1) }
+        .accessibilityAction(named: "Move down") { onMove(1) }
+        .accessibilityAction(named: "Remove") { onRemove() }
+    }
+}
+
 struct PressableCardStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 

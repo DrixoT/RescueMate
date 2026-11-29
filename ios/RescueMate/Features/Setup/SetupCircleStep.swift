@@ -36,7 +36,9 @@ struct SetupCircleStep: View {
                     .accessibilityAddTraits(.isHeader)
 
                 if let firstName = firstContactGivenName {
-                    Text("\(firstName) is called first, then everyone gets your location by text.")
+                    Text(contacts.count > 1
+                         ? "\(firstName) is called first, then everyone gets your location by text. Hold and drag to change the order."
+                         : "\(firstName) is called first, then everyone gets your location by text.")
                         .textStyle(.callout)
                         .foregroundStyle(Color.rm.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -66,7 +68,7 @@ struct SetupCircleStep: View {
             draftContact = ContactDraft()
         }
         .sheet(item: $draftContact) { draft in
-            ContactEditor(draft: draft, circle: contacts) { contact in
+            ContactEditor(draft: draft, circle: contacts, onSave: { contact in
                 model.update { data in
                     if let index = data.contacts.firstIndex(where: { $0.id == contact.id }) {
                         data.contacts[index] = contact
@@ -74,7 +76,7 @@ struct SetupCircleStep: View {
                         data.contacts.append(contact)
                     }
                 }
-            }
+            }, onRemove: { removeContact(id: $0.id) })
         }
     }
 
@@ -122,72 +124,25 @@ struct SetupCircleStep: View {
         }
     }
 
+    /// The Circle tab's row: tap to edit (and remove, in the editor), hold and drag the row to reorder.
     private func contactCard(_ contact: EmergencyContact, index: Int) -> some View {
-        let subtitle: String = {
-            if contact.relationship.isEmpty {
-                return contact.phone
+        CircleContactRow(
+            contact: contact,
+            index: index,
+            onEdit: {
+                importError = nil
+                draftContact = .editing(contact)
+            },
+            onMove: { moveContact(at: index, by: $0) },
+            onRemove: { removeContact(id: contact.id) }
+        )
+        .draggable(contact.id)
+        .dropDestination(for: String.self) { ids, _ in
+            guard let id = ids.first, let from = contacts.firstIndex(where: { $0.id == id }), from != index else {
+                return false
             }
-            // The number is checked in the editor; the row says who they are, as the Circle tab does.
-            return contact.relationship
-        }()
-
-        return GlassCard(padding: Spacing.l) {
-            HStack(spacing: Spacing.m) {
-                Text("\(index + 1)")
-                    .textStyle(.telemetryLarge)
-                    .foregroundStyle(index == 0 ? Color.rm.textPrimary : Color.rm.textTertiary)
-                    .contentTransition(.numericText())
-                    .frame(minWidth: Spacing.xl, alignment: .center)
-                    .accessibilityHidden(true)
-
-                ContactRow(
-                    name: contact.name,
-                    relationship: subtitle,
-                    isEmbedded: true
-                )
-
-                Menu {
-                    if index > 0 {
-                        Button {
-                            moveContact(at: index, by: -1)
-                        } label: {
-                            Label("Move up", systemImage: "arrow.up")
-                        }
-                    }
-
-                    if index < contacts.count - 1 {
-                        Button {
-                            moveContact(at: index, by: 1)
-                        } label: {
-                            Label("Move down", systemImage: "arrow.down")
-                        }
-                    }
-
-                    Button(role: .destructive) {
-                        removeContact(id: contact.id)
-                    } label: {
-                        Label("Remove", systemImage: "trash")
-                    }
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(Color.rm.textSecondary)
-                        .frame(width: Metrics.minHitTarget, height: Metrics.minHitTarget)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityLabel("Options for \(contact.name)")
-                .accessibilityHint("Reorder or remove this contact")
-            }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityAction(named: "Move up") {
-            if index > 0 { moveContact(at: index, by: -1) }
-        }
-        .accessibilityAction(named: "Move down") {
-            if index < contacts.count - 1 { moveContact(at: index, by: 1) }
-        }
-        .accessibilityAction(named: "Remove \(contact.name)") {
-            removeContact(id: contact.id)
+            moveContact(at: from, by: index - from)
+            return true
         }
     }
 

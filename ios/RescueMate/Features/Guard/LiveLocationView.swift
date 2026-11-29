@@ -29,6 +29,9 @@ struct LiveLocationView: View {
     /// Share of the screen the map takes, and the smaller gap left when there's no map yet.
     private let mapShare: CGFloat = 0.46
     private let emptyMapShare: CGFloat = 0.2
+    /// How far the map's attribution is lifted, so it clears the bottom fade (the last 14% of the map) on
+    /// every iPhone height.
+    private let attributionLift: CGFloat = Spacing.hero + Spacing.s
 
     private var isCurrent: Bool { fix.map { Date.now.timeIntervalSince($0.timestamp) < staleAfter } ?? false }
 
@@ -77,8 +80,10 @@ struct LiveLocationView: View {
             }
             .mapStyle(.standard(elevation: .flat, emphasis: .muted, pointsOfInterest: .excludingAll))
             .mapControls {}
+            // Apple's logo and Legal link sit above the fade, fully legible; the map dissolves below them.
+            .safeAreaPadding(.bottom, attributionLift)
             .mask {
-                LinearGradient(stops: [.init(color: .black, location: 0.72), .init(color: .clear, location: 1)],
+                LinearGradient(stops: [.init(color: .black, location: 0.86), .init(color: .clear, location: 1)],
                                startPoint: .top, endPoint: .bottom)
             }
             .overlay(alignment: .bottomTrailing) {
@@ -89,7 +94,7 @@ struct LiveLocationView: View {
                     .frame(width: Metrics.minHitTarget, height: Metrics.minHitTarget)
                     .liquidGlassChrome(cornerRadius: Radius.chip, interactive: true)
                     .padding(.trailing, Spacing.gutter)
-                    .padding(.bottom, Spacing.hero)
+                    .padding(.bottom, attributionLift + Spacing.xxl)
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Map of your location")
@@ -247,7 +252,7 @@ struct LiveLocationView: View {
             .accessibilityHint("Sends a map link to someone you choose.")
             .padding(.horizontal, Spacing.gutter)
             .padding(.top, Spacing.xl)
-            .padding(.bottom, Spacing.s)
+            .padding(.bottom, Spacing.l)
             .frame(maxWidth: .infinity)
             .background(alignment: .bottom) {
                 BottomFade()
