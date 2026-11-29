@@ -16,7 +16,6 @@ struct CountdownView: View {
     @State private var alarm = EmergencyAlarmAudio()
     @State private var lastTickSecond: Int?
     @State private var hasAnnouncedStart = false
-    @State private var hasRevealedResolved = false
 
     private var eclipseState: EclipseState {
         switch model.emergency.state {
@@ -40,8 +39,8 @@ struct CountdownView: View {
             case .countdown(let event, let deadline, let remote):
                 activeCountdownView(event: event, deadline: deadline, remote: remote)
                     .transition(.opacity)
-            case .resolved(_, .cancelled, _, let remote):
-                cancelledView(remote: remote)
+            case .resolved(_, .cancelled, _, _):
+                cancelledView
                     .transition(.opacity)
             default:
                 EmptyView()
@@ -99,6 +98,7 @@ struct CountdownView: View {
             }
             .onAppear {
                 handleTickIfNeeded(remaining: remaining, total: total, event: event, hasNobodyToAlert: hasNobodyToAlert)
+                if ResolvedDemo.delivery != nil { model.emergency.imOK() }
             }
             .onChange(of: remaining) { _, next in
                 handleTickIfNeeded(remaining: next, total: total, event: event, hasNobodyToAlert: hasNobodyToAlert)
@@ -108,27 +108,47 @@ struct CountdownView: View {
 
     /// Aligns `CountdownNumerals` directly to the Eclipse countdown orb centre (`EclipseGeometry`)
     /// so the numerals stay centred inside the expanding 86%-width orb on every iPhone size.
-    /// The reader fills the screen, so its own size is the Eclipse's space. It never reads its global
-    /// frame: the layer arrives scaled, and a frame read mid-arrival would lay the screen out off its
-    /// resting place and then shift it, so only opacity and the Eclipse animate here.
+    /// The outer reader keeps the real safe-area insets (status bar, home indicator); the inner one fills the
+    /// screen, so its own size is the Eclipse's space. Neither reads a global frame, which moves while the
+    /// layer arrives: the screen lays out at rest from its first frame and only its opacity changes.
     private func orbAlignedCountdownLayout(
         event: EmergencyEvent,
         remaining: Int,
         remote: RemoteStatus,
         hasNobodyToAlert: Bool
     ) -> some View {
+        GeometryReader { safe in
+            let insets = safe.safeAreaInsets
+            orbAlignedContent(
+                event: event,
+                remote: remote,
+                remaining: remaining,
+                hasNobodyToAlert: hasNobodyToAlert,
+                topSafe: insets.top,
+                bottomSafe: insets.bottom
+            )
+        }
+    }
+
+    private func orbAlignedContent(
+        event: EmergencyEvent,
+        remote: RemoteStatus,
+        remaining: Int,
+        hasNobodyToAlert: Bool,
+        topSafe: CGFloat,
+        bottomSafe: CGFloat
+    ) -> some View {
         GeometryReader { screen in
             let orbCenter = EclipseGeometry.countdownOrbCenter(in: screen.size)
             let orbDiameter = EclipseGeometry.countdownOrbDiameter(in: screen.size)
             let orbTop = orbCenter.y - orbDiameter / 2
             let orbBottom = orbCenter.y + orbDiameter / 2
-            let topSafe = screen.safeAreaInsets.top
-            let bottomSafe = screen.safeAreaInsets.bottom
             // The title always clears the call control above it, whether or not that control shows.
             let titleFloor = topSafe + Spacing.s + Metrics.minHitTarget + Spacing.xxl
 
             ZStack(alignment: .top) {
-                // Emergency services stay one tap away; the countdown never has to be waited out.
+                // Emergency services stay one tap away; the countdown never has to be waited out. It sits
+                // below the status bar where Guard's status pill sits.
                 if !hasNobodyToAlert {
                     callControl
                         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -369,67 +389,20 @@ struct CountdownView: View {
 
     // MARK: - Resolved (Cancelled)
 
-    private func cancelledView(remote: RemoteStatus) -> some View {
-        VStack(spacing: 0) {
-            Spacer(minLength: Spacing.hero)
-
-            VStack(spacing: Spacing.l) {
-                StatusPill("Cancelled", tone: .signal, systemImage: "checkmark.circle.fill", isLive: false)
-
-                Text("Cancelled. Nobody was alerted.")
-                    .textStyle(.screenTitle)
-                    .foregroundStyle(Color.rm.textPrimary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isHeader)
-
-                Text(cancelledDetailText(remote: remote))
-                    .textStyle(.body)
-                    .foregroundStyle(Color.rm.textSecondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.horizontal, Spacing.gutter)
-            .eclipseScrim(.radial)
-            .opacity(hasRevealedResolved || reduceMotion ? 1 : 0)
-            .offset(y: hasRevealedResolved || reduceMotion ? 0 : Motion.staggerRise)
-
-            Spacer(minLength: Spacing.hero)
-
-            PrimaryButton("Return to Guard") {
-                Haptics.shared.selection()
-                model.emergency.dismiss()
-            }
-            .padding(.horizontal, Spacing.gutter)
-            .padding(.bottom, Spacing.l)
-            .background(alignment: .bottom) {
-                BottomFade()
-                    .ignoresSafeArea(edges: .bottom)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onAppear {
-            alarm.stop()
-            UIAccessibility.post(notification: .announcement, argument: "Cancelled. Nobody was alerted.")
-            withAnimation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion)) {
-                hasRevealedResolved = true
-            }
-        }
+    private var cancelledCopy: ResolvedCopy {
+        ResolvedCopy.cancelled(
+            ResolvedDemo.delivery ?? model.emergency.state.resolutionDelivery ?? .sending,
+            isProtectionOn: model.data.settings.isProtectionOn
+        )
     }
 
-    private func cancelledDetailText(remote: RemoteStatus) -> String {
-        switch remote {
-        case .confirmed, .noCircle:
-            return model.data.settings.isProtectionOn
-                ? "Protection is still on. Return to Guard whenever you're ready."
-                : "Return to Guard whenever you're ready."
-        case .pending:
-            return "Confirming cancellation with our servers so no alert goes out."
-        case .failing:
-            return "We'll finish confirming with our servers as soon as you're back online. You can return to Guard now."
-        case .refused(let refusal):
-            return refusal.message
+    private var cancelledView: some View {
+        ResolvedEmergencyView(copy: cancelledCopy) {
+            model.emergency.dismiss()
+        } actions: {
+            EmptyView()
         }
+        .onAppear { alarm.stop() }
     }
 }
 

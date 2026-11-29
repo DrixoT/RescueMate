@@ -3,6 +3,7 @@ import MapKit
 import MessageUI
 import RescueMateCore
 import SwiftUI
+import UIKit
 
 // MARK: - Coordinate Validation & Formatting
 
@@ -176,18 +177,6 @@ enum EmergencyHelpers {
         return URL(string: "tel://\(dialString)")
     }
 
-    /// Formats a list of names into natural English ("Maya", "Maya and Sam", "Maya, Sam and Jordan").
-    static func joinNames(_ names: [String]) -> String {
-        switch names.count {
-        case 0: return "your circle"
-        case 1: return names[0]
-        case 2: return "\(names[0]) and \(names[1])"
-        default:
-            let head = names.dropLast().joined(separator: ", ")
-            return "\(head) and \(names[names.count - 1])"
-        }
-    }
-
     /// Builds the short fallback SMS body pre-filled in the system message composer.
     static func fallbackMessageBody(
         senderName: String,
@@ -247,6 +236,230 @@ struct EmergencyCallButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityHint("Calls emergency services")
+    }
+}
+
+// MARK: - Resolved Emergency
+
+/// What a resolved emergency screen may say, chosen from the outcome and where its cancel or all-clear
+/// stands (`ResolutionDelivery`). Nothing here claims more than the server has confirmed.
+struct ResolvedCopy: Equatable {
+    enum Mark: Equatable {
+        /// A settled state: a still status pill.
+        case status(String, tone: StatusTone, systemImage: String)
+        /// Still being sent: a quiet progress mark instead of a pill.
+        case working
+    }
+
+    var mark: Mark
+    var title: String
+    var detail: String?
+    /// The outbox keeps sending after the screen closes; say so while it is.
+    var keepsTrying = false
+
+    static let keepsTryingNote = "RescueMate keeps trying after you close this screen."
+
+    /// A cancelled countdown: "nobody was alerted" only once the server has stopped it, or when nothing was
+    /// ever sent to it.
+    static func cancelled(_ delivery: ResolutionDelivery, isProtectionOn: Bool) -> ResolvedCopy {
+        switch delivery {
+        case .delivered, .notNeeded:
+            ResolvedCopy(
+                mark: .status("Cancelled", tone: .signal, systemImage: "checkmark.circle.fill"),
+                title: "Cancelled. Nobody was alerted.",
+                detail: isProtectionOn
+                    ? "Protection is still on. Return to Guard whenever you're ready."
+                    : "Return to Guard whenever you're ready."
+            )
+        case .sending:
+            ResolvedCopy(
+                mark: .working,
+                title: "Cancelling…",
+                detail: "Making sure our servers don't alert your circle.",
+                keepsTrying: true
+            )
+        case .retrying:
+            ResolvedCopy(
+                mark: .status("Not confirmed", tone: .amber, systemImage: "exclamationmark.triangle.fill"),
+                title: "We couldn't confirm the cancel yet. Still trying.",
+                detail: "If your circle is alerted, tell them you're OK.",
+                keepsTrying: true
+            )
+        case .refused(let refusal):
+            switch refusal.code {
+            case Refusal.alreadyEnded:
+                ResolvedCopy(
+                    mark: .status("Ended", tone: .neutral, systemImage: "checkmark.circle"),
+                    title: "This alert had already ended",
+                    detail: "Our servers have nothing more to send for it."
+                )
+            case Refusal.notFound:
+                ResolvedCopy(
+                    mark: .status("Cancelled", tone: .neutral, systemImage: "checkmark.circle"),
+                    title: "Cancelled on this iPhone",
+                    detail: "Our servers never received this alert, so they won't alert anyone."
+                )
+            default:
+                ResolvedCopy(
+                    mark: .status("Not cancelled", tone: .amber, systemImage: "exclamationmark.triangle.fill"),
+                    title: "We couldn't cancel on our servers",
+                    detail: "\(refusal.message) If your circle is alerted, tell them you're OK."
+                )
+            }
+        }
+    }
+
+    /// Marked safe: "your circle has been told" only once the server has the all-clear.
+    static func markedSafe(_ delivery: ResolutionDelivery) -> ResolvedCopy {
+        switch delivery {
+        case .delivered:
+            ResolvedCopy(
+                mark: .status("Marked safe", tone: .signal, systemImage: "checkmark.circle.fill"),
+                title: "Your circle has been told you're safe."
+            )
+        case .notNeeded:
+            ResolvedCopy(
+                mark: .status("Ended", tone: .signal, systemImage: "checkmark.circle.fill"),
+                title: "Alert ended",
+                detail: "Nobody had been alerted, so there's nobody to tell."
+            )
+        case .sending:
+            ResolvedCopy(mark: .working, title: "Telling your circle you're safe…", keepsTrying: true)
+        case .retrying:
+            ResolvedCopy(
+                mark: .status("Not sent yet", tone: .amber, systemImage: "exclamationmark.triangle.fill"),
+                title: "We haven't reached the server yet. Still trying to tell your circle.",
+                detail: "You can text them yourself in the meantime.",
+                keepsTrying: true
+            )
+        case .refused(let refusal):
+            switch refusal.code {
+            case Refusal.alreadyEnded:
+                ResolvedCopy(
+                    mark: .status("Ended", tone: .neutral, systemImage: "checkmark.circle"),
+                    title: "Alert ended",
+                    detail: "This alert had already ended, so there was nothing more to tell your circle."
+                )
+            case Refusal.notFound:
+                ResolvedCopy(
+                    mark: .status("Not sent", tone: .amber, systemImage: "exclamationmark.triangle.fill"),
+                    title: "The all-clear wasn't sent",
+                    detail: "Our servers never received this alert. If you reached anyone yourself, text them that you're safe."
+                )
+            default:
+                ResolvedCopy(
+                    mark: .status("Not sent", tone: .amber, systemImage: "exclamationmark.triangle.fill"),
+                    title: "The all-clear wasn't sent",
+                    detail: refusal.message
+                )
+            }
+        }
+    }
+
+    var announcement: String {
+        [title, detail, keepsTrying ? Self.keepsTryingNote : nil].compactMap(\.self).joined(separator: " ")
+    }
+}
+
+/// The resolved screen shared by the countdown (cancelled) and alerting (marked safe): one status, one
+/// headline, one line of detail, optional actions, and the way back to Guard in every case. It lays out at
+/// rest from its first frame; only opacity changes as it arrives. VoiceOver hears the copy on arrival and
+/// again whenever it changes (sending, then delivered).
+struct ResolvedEmergencyView<Actions: View>: View {
+    let copy: ResolvedCopy
+    let onDone: () -> Void
+    @ViewBuilder var actions: Actions
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Spacer(minLength: Spacing.hero)
+
+            VStack(spacing: Spacing.l) {
+                switch copy.mark {
+                case .status(let label, let tone, let systemImage):
+                    StatusPill(label, tone: tone, systemImage: systemImage, isLive: false)
+                case .working:
+                    ProgressView()
+                        .tint(Color.rm.textSecondary)
+                        .frame(minHeight: Metrics.minHitTarget)
+                        .accessibilityHidden(true)
+                }
+
+                Text(copy.title)
+                    .textStyle(.screenTitle)
+                    .foregroundStyle(Color.rm.textPrimary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+
+                if let detail = copy.detail {
+                    Text(detail)
+                        .textStyle(.body)
+                        .foregroundStyle(Color.rm.textSecondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                actions
+
+                if copy.keepsTrying {
+                    Text(ResolvedCopy.keepsTryingNote)
+                        .textStyle(.footnote)
+                        .foregroundStyle(Color.rm.textTertiary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.horizontal, Spacing.gutter)
+            .eclipseScrim(.radial)
+
+            Spacer(minLength: Spacing.hero)
+
+            PrimaryButton("Return to Guard") {
+                Haptics.shared.selection()
+                onDone()
+            }
+            .padding(.horizontal, Spacing.gutter)
+            .padding(.bottom, Spacing.l)
+            .background(alignment: .bottom) {
+                BottomFade()
+                    .ignoresSafeArea(edges: .bottom)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear { UIAccessibility.post(notification: .announcement, argument: copy.announcement) }
+        .onChange(of: copy) { _, updated in
+            UIAccessibility.post(notification: .announcement, argument: updated.announcement)
+        }
+    }
+}
+
+// MARK: - Resolved Demo
+
+/// Resolved screens for screenshots, Debug builds only. `-screen countdown -resolve <delivery>` cancels the
+/// countdown as it opens and `-screen alerting -resolve <delivery>` marks you safe, then the screen shows
+/// `<delivery>` instead of the real one: `sending`, `delivered`, `not-needed`, `retrying`, `refused`,
+/// `already-ended`, `not-found`. Release builds always return `nil`.
+enum ResolvedDemo {
+    static var delivery: ResolutionDelivery? {
+        #if DEBUG
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let index = arguments.firstIndex(of: "-resolve"), arguments.indices.contains(index + 1) else {
+            return nil
+        }
+        return switch arguments[index + 1] {
+        case "sending": .sending
+        case "delivered": .delivered
+        case "not-needed": .notNeeded
+        case "retrying": .retrying(attempts: 2)
+        case "refused": .refused(Refusal(code: "rate-limited", message: "Too many alerts were sent from this account. Try again in a few minutes."))
+        case "already-ended": .refused(Refusal(code: Refusal.alreadyEnded, message: "This alert had already ended."))
+        case "not-found": .refused(Refusal(code: Refusal.notFound, message: "This alert wasn't found."))
+        default: nil
+        }
+        #else
+        return nil
+        #endif
     }
 }
 

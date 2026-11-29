@@ -17,7 +17,6 @@ struct AlertingView: View {
     @State private var messageDraft: MessageDraft?
     @State private var messageFallbackNote: String?
     @State private var hasAnnouncedAlerting = false
-    @State private var hasRevealedResolved = false
 
     private var eclipseState: EclipseState {
         switch model.emergency.state {
@@ -56,8 +55,8 @@ struct AlertingView: View {
             case .alerting(let event, let attempts, let since, let remote):
                 activeAlertingView(event: event, attempts: attempts, since: since, remote: remote)
                     .transition(.opacity)
-            case .resolved(let event, .markedSafe, _, let remote):
-                markedSafeView(event: event, remote: remote)
+            case .resolved(_, .markedSafe, _, _):
+                markedSafeView
                     .transition(.opacity)
             default:
                 EmptyView()
@@ -66,7 +65,7 @@ struct AlertingView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .eclipse(eclipseState)
         .animation(Motion.resolved(Motion.morph, reduceMotion: reduceMotion), value: isResolved)
-        .task(id: activeLocation) {
+        .task(id: displayedLocation) {
             await resolveLocationName()
         }
         .sheet(item: $messageDraft) { draft in
@@ -126,6 +125,7 @@ struct AlertingView: View {
             }
         }
         .onAppear {
+            if ResolvedDemo.delivery != nil { model.emergency.markSafe() }
             syncReachedHaptics(attempts: attempts, announce: false)
             if !hasAnnouncedAlerting {
                 hasAnnouncedAlerting = true
@@ -303,7 +303,6 @@ struct AlertingView: View {
                             statusDetail: mapped.detail,
                             isEmbedded: true
                         )
-                        .staggerReveal(index: index)
 
                         if index < model.data.contacts.count - 1 {
                             Divider()
@@ -330,20 +329,32 @@ struct AlertingView: View {
 
     // MARK: - Location Card
 
-    /// Says the location is shared only once the backend has this emergency; until then it shows
-    /// what this iPhone knows and that it has not been sent.
+    /// The last fix the server acknowledged for this emergency: what the circle can actually see.
+    private var sharedLocation: SharedLocation? {
+        guard let shared = model.emergency.lastSharedLocation, shared.coordinate.isValidLocation else { return nil }
+        return shared
+    }
+
+    /// What the card names: the shared fix when there is one, otherwise what this iPhone knows.
+    private var displayedLocation: Coordinate? {
+        sharedLocation?.coordinate ?? activeLocation
+    }
+
+    /// Says "shared" only of a fix the server has acknowledged, and says when a newer local fix has not
+    /// reached it yet.
     private func locationCard(remote: RemoteStatus) -> some View {
-        let coordinate = activeLocation
-        let isShared = coordinate != nil && remote == .confirmed
+        let shared = sharedLocation
+        let local = activeLocation
         let isRefused: Bool = if case .refused = remote { true } else { false }
-        let tone: StatusTone = coordinate == nil || isRefused ? .amber : (isShared ? .signal : .neutral)
+        let hasUnsentNewerFix = if let shared, let local { local.timestamp > shared.coordinate.timestamp } else { false }
+        let tone: StatusTone = shared != nil ? .signal : (local == nil || isRefused ? .amber : .neutral)
 
         return GlassCard(padding: Spacing.l) {
             HStack(spacing: Spacing.m) {
                 ZStack {
                     Circle()
                         .fill(tone.softBackground)
-                    Image(systemName: coordinate == nil ? "location.slash.fill" : "location.fill")
+                    Image(systemName: shared == nil && local == nil ? "location.slash.fill" : "location.fill")
                         .font(.callout.weight(.semibold))
                         .foregroundStyle(tone.foreground)
                 }
@@ -351,17 +362,33 @@ struct AlertingView: View {
                 .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: Spacing.xs) {
-                    if let coordinate {
-                        let place = "\(placeName ?? coordinate.formattedCoordinates), \(coordinate.formattedAccuracy.lowercased())"
-                        Text(isShared ? "Sharing your live location" : "Your location: \(place)")
+                    if let shared {
+                        Text("Sharing your location")
+                            .textStyle(.headline)
+                            .foregroundStyle(Color.rm.textPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        TimelineView(.periodic(from: shared.acknowledgedAt, by: 15)) { context in
+                            Text("\(placeLine(for: shared.coordinate)), sent \(sentAgo(shared.acknowledgedAt, now: context.date))")
+                                .textStyle(.footnote)
+                                .foregroundStyle(Color.rm.textSecondary)
+                                .contentTransition(.numericText())
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        if hasUnsentNewerFix {
+                            Text("Your newer position hasn't been sent yet.")
+                                .textStyle(.footnote)
+                                .foregroundStyle(Color.rm.textSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    } else if let local {
+                        Text("Your location: \(placeLine(for: local))")
                             .textStyle(.headline)
                             .foregroundStyle(Color.rm.textPrimary)
                             .contentTransition(.numericText())
                             .fixedSize(horizontal: false, vertical: true)
-                        Text(isShared ? place : (isRefused ? "Could not be sent" : "Not sent yet"))
+                        Text(isRefused ? "Could not be sent" : "Not sent yet")
                             .textStyle(.footnote)
                             .foregroundStyle(isRefused ? Color.rm.amber : Color.rm.textSecondary)
-                            .contentTransition(.numericText())
                             .fixedSize(horizontal: false, vertical: true)
                     } else {
                         Text("Location unavailable")
@@ -377,6 +404,17 @@ struct AlertingView: View {
             }
         }
         .accessibilityElement(children: .combine)
+    }
+
+    /// The place name resolves for the displayed fix; any other fix is named by its coordinates.
+    private func placeLine(for coordinate: Coordinate) -> String {
+        let name = coordinate == displayedLocation ? placeName : nil
+        return "\(name ?? coordinate.formattedCoordinates), \(coordinate.formattedAccuracy.lowercased())"
+    }
+
+    private func sentAgo(_ date: Date, now: Date) -> String {
+        guard now.timeIntervalSince(date) >= 60 else { return "just now" }
+        return date.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated))
     }
 
     // MARK: - Bottom Action Bar
@@ -409,127 +447,44 @@ struct AlertingView: View {
 
     // MARK: - Resolved (Marked Safe)
 
-    private func markedSafeView(event: EmergencyEvent, remote: RemoteStatus) -> some View {
-        let record = model.data.history.first { $0.id == event.id }
-        let notifiedNames = notifiedFirstNames(from: record)
-        let isEmptyCircle = remote == .noCircle
+    private var delivery: ResolutionDelivery? {
+        ResolvedDemo.delivery ?? model.emergency.state.resolutionDelivery
+    }
 
-        return VStack(spacing: 0) {
-            Spacer(minLength: Spacing.hero)
+    private var markedSafeCopy: ResolvedCopy {
+        ResolvedCopy.markedSafe(delivery ?? .sending)
+    }
 
-            VStack(spacing: Spacing.l) {
-                StatusPill(
-                    isEmptyCircle ? "Ended" : "Marked safe",
-                    tone: .signal,
-                    systemImage: "checkmark.circle.fill",
-                    isLive: false
-                )
+    /// Texting the circle directly is offered whenever the all-clear may not reach them.
+    private var offersDirectText: Bool {
+        guard !model.data.contacts.isEmpty else { return false }
+        switch delivery {
+        case .retrying: return true
+        case .refused(let refusal): return refusal.code != Refusal.alreadyEnded
+        default: return false
+        }
+    }
 
-                Text(isEmptyCircle ? "Alert ended" : "You're marked safe")
-                    .textStyle(.screenTitle)
-                    .foregroundStyle(Color.rm.textPrimary)
+    private var markedSafeView: some View {
+        ResolvedEmergencyView(copy: markedSafeCopy) {
+            model.emergency.dismiss()
+        } actions: {
+            if offersDirectText {
+                SecondaryButton("Text your circle", systemImage: "message.fill") {
+                    openFallbackMessageComposer(
+                        body: EmergencyHelpers.safeMessageBody(senderName: model.data.user?.name ?? "")
+                    )
+                }
+                .padding(.top, Spacing.s)
+            }
+
+            if let messageFallbackNote {
+                Text(messageFallbackNote)
+                    .textStyle(.footnote)
+                    .foregroundStyle(Color.rm.amber)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isHeader)
-
-                Text(markedSafeSummary(notifiedNames: notifiedNames, remote: remote))
-                    .textStyle(.body)
-                    .foregroundStyle(Color.rm.textSecondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                if let deliveryNote = markedSafeDeliveryNote(remote: remote) {
-                    Text(deliveryNote)
-                        .textStyle(.footnote)
-                        .foregroundStyle(remote == .pending ? Color.rm.textTertiary : Color.rm.amber)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                if case .failing = remote, !model.data.contacts.isEmpty {
-                    SecondaryButton("Text your circle", systemImage: "message.fill") {
-                        openFallbackMessageComposer(
-                            body: EmergencyHelpers.safeMessageBody(senderName: model.data.user?.name ?? "")
-                        )
-                    }
-                    .padding(.top, Spacing.s)
-                }
-
-                if let messageFallbackNote {
-                    Text(messageFallbackNote)
-                        .textStyle(.footnote)
-                        .foregroundStyle(Color.rm.amber)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
             }
-            .padding(.horizontal, Spacing.gutter)
-            .eclipseScrim(.radial)
-            .opacity(hasRevealedResolved || reduceMotion ? 1 : 0)
-            .offset(y: hasRevealedResolved || reduceMotion ? 0 : Motion.staggerRise)
-
-            Spacer(minLength: Spacing.hero)
-
-            PrimaryButton("Return to Guard") {
-                Haptics.shared.selection()
-                model.emergency.dismiss()
-            }
-            .padding(.horizontal, Spacing.gutter)
-            .padding(.bottom, Spacing.l)
-            .background(alignment: .bottom) {
-                BottomFade()
-                    .ignoresSafeArea(edges: .bottom)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onAppear {
-            let announcement = isEmptyCircle
-                ? "Alert ended."
-                : markedSafeSummary(notifiedNames: notifiedNames, remote: remote)
-            UIAccessibility.post(notification: .announcement, argument: announcement)
-            withAnimation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion)) {
-                hasRevealedResolved = true
-            }
-        }
-    }
-
-    private func notifiedFirstNames(from record: EmergencyRecord?) -> [String] {
-        guard let record, !record.attempts.isEmpty else { return [] }
-        let contactedIDs = Set(
-            record.attempts.compactMap { attempt -> String? in
-                switch attempt.status {
-                case .reached, .texted, .calling: return attempt.contactID
-                case .queued, .failed: return nil
-                }
-            }
-        )
-        let matched = model.data.contacts
-            .filter { contactedIDs.contains($0.id) }
-            .map { EmergencyHelpers.firstName(of: $0.name) }
-        return matched
-    }
-
-    private func markedSafeSummary(notifiedNames: [String], remote: RemoteStatus) -> String {
-        if remote == .noCircle {
-            return "No one was in your circle to notify."
-        }
-        if notifiedNames.isEmpty {
-            // Covers a cancel that arrived after alerting began as well as marking safe immediately.
-            return "Your circle had already been alerted and has now been told you're safe."
-        }
-        return "We've told \(EmergencyHelpers.joinNames(notifiedNames)) that you're safe."
-    }
-
-    private func markedSafeDeliveryNote(remote: RemoteStatus) -> String? {
-        switch remote {
-        case .confirmed, .noCircle:
-            return nil
-        case .pending:
-            return "Sending the all-clear to your circle now."
-        case .failing:
-            return "We'll finish sending the all-clear as soon as you're back online, or you can text your circle directly."
-        case .refused(let refusal):
-            return refusal.message
         }
     }
 
@@ -580,7 +535,7 @@ struct AlertingView: View {
     }
 
     private func resolveLocationName() async {
-        guard let coordinate = activeLocation else {
+        guard let coordinate = displayedLocation else {
             placeName = nil
             return
         }
