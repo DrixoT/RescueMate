@@ -2,7 +2,8 @@ import SwiftUI
 
 // MARK: - SecondaryButtonStyle (DESIGN.md §4, §6)
 
-/// Full-width 56 pt smoked-glass secondary action with a 1 px `lineStrong` border.
+/// Full-width 56 pt glass capsule, the secondary action. The press is one scale on `Motion.press`; the
+/// glass is not interactive, because its own press response would scale the button a second time.
 struct SecondaryButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -28,9 +29,10 @@ struct SecondaryButtonStyle: ButtonStyle {
         .padding(.horizontal, Spacing.xl)
         .padding(.vertical, Spacing.l)
         .frame(maxWidth: .infinity, minHeight: Metrics.buttonHeight)
-        .glassCapsule(interactive: true)
+        .glassCapsule()
         .scaleEffect(isPressed && !reduceMotion ? Motion.pressScale : 1.0)
-        .opacity(isEnabled ? 1.0 : Metrics.disabledOpacity)
+        // The dim still says "pressed" when Reduce Motion takes the scale away.
+        .opacity(isEnabled ? (isPressed ? Metrics.pressedOpacity : 1.0) : Metrics.disabledOpacity)
         .animation(Motion.resolved(Motion.press, reduceMotion: reduceMotion), value: isPressed)
         .animation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion), value: isLoading)
         .contentShape(Capsule(style: .continuous))
