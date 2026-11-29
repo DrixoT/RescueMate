@@ -2,8 +2,10 @@ import SwiftUI
 
 /// The app-wide state of the Eclipse (DESIGN.md §1). Screens set it; one background renders it.
 enum EclipseState: Equatable, Sendable {
-    /// Onboarding and sign-in: a wide arc rising from the bottom edge.
+    /// A wide arc rising from the bottom edge.
     case horizon
+    /// Onboarding and sign-in: the ticked orb high on the screen, breathing slowly, words below it.
+    case hero
     /// Home with protection on. The pulse ring beats at `heartRate` (and the heartbeat line runs) only when a
     /// sensor is delivering readings; nil breathes once every 5 s with no line.
     case guarding(heartRate: Double?)
@@ -78,6 +80,19 @@ nonisolated enum EclipseGeometry {
     /// bright cap cropped by the top edge, and content starts below it.
     static let alertingRimBottomY: Double = 0.13
     static let alertingDiameterInWidth: Double = 0.92
+
+    static let heroCenterX: Double = 0.50
+    static let heroCenterY: Double = 0.26
+    static let heroDiameterInWidth: Double = 0.48
+
+    /// Hero orb diameter and centre in full-screen points, for laying words out below its rim.
+    static func heroOrbDiameter(in screenSize: CGSize) -> CGFloat {
+        screenSize.width * heroDiameterInWidth
+    }
+
+    static func heroOrbCenter(in screenSize: CGSize) -> CGPoint {
+        CGPoint(x: screenSize.width * heroCenterX, y: screenSize.height * heroCenterY)
+    }
 
     static let voiceCenterX: Double = 0.50
     static let voiceCenterY: Double = 0.38

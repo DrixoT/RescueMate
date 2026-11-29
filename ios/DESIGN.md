@@ -42,7 +42,8 @@ the rim to the screen edge with one beat travelling outward per measured beat. N
 
 | State | Where | Shape | Hue and behaviour |
 |---|---|---|---|
-| `horizon` | Onboarding, sign-in | Wide arc rising from the bottom edge, rim ticks along the crest | Pink. Slow corona drift, rises on appear |
+| `hero` | Onboarding, sign-in | Orb, diameter 48% of width, centre at 26% of height; words start below its rim | Pink. Rises into place on first appearance; pulse ring breathes every 5 s |
+| `horizon` | Spare: a wide arc rising from the bottom edge, rim ticks along the crest | — | Pink. Slow corona drift, rises on appear |
 | `guarding` | Home, protection on, nothing open | Orb, diameter 52% of width, centre at 40% of height | Pink. Bright corona; pulse ring at the measured heart rate, else every 5 s; heartbeat line only with live readings |
 | `attention` | Home, protection on, a readiness item open | Same orb | Amber corona, ticks and pulse ring at 70% energy; same heart-rate rules |
 | `paused` | Home, protection off | Same orb | Corona at 30%, no pulse ring, no heartbeat line, ticks dim |
@@ -232,10 +233,10 @@ state (a spinner inside the button), never a full-screen blocker, except while a
 Structure: four tabs in the system Liquid Glass tab bar, **Guard · Circle · Assist · You**. The emergency
 flow covers the tab bar entirely; nothing else is reachable until it resolves.
 
-1. **Onboarding** (3 pages, `horizon`): what it does ("When seconds matter"), how it works (Speak · Locate ·
-   Alert), what it needs. One `PrimaryButton`: "Get protected". The horizon's ticked crest is the hero; the
-   page words sit below it on clean dark.
-2. **Sign in** (`horizon`, the Eclipse hero): the wordmark as a tracked telemetry line, "Sign in to stay
+1. **Onboarding** (3 pages, `hero`): what it does ("When seconds matter"), how it works (Speak · Locate ·
+   Alert), what it needs. One `PrimaryButton`: "Get protected". The orb is the hero; the page words sit below
+   its rim on clean dark.
+2. **Sign in** (`hero`): the wordmark as a tracked telemetry line, "Sign in to stay
    protected" and one sentence of why, then Sign in with Apple (the system white button), Continue with
    Google and Continue with email as glass capsules, then Terms and Privacy. Errors keep their existing copy
    and place.

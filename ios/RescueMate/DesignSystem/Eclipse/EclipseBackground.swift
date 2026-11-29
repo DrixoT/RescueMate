@@ -182,7 +182,7 @@ struct EclipseSignals: Equatable {
     var ringPeriod: Double? {
         if let beatPeriod { return beatPeriod }
         switch state {
-        case .guarding, .attention, .safe: return Motion.pulseRingBreathPeriod
+        case .guarding, .attention, .safe, .hero: return Motion.pulseRingBreathPeriod
         default: return nil
         }
     }
@@ -472,6 +472,17 @@ nonisolated struct EclipseMorphParameters: Equatable, Sendable, VectorArithmetic
                 tickAlpha: 0.22
             )
 
+        case .hero:
+            // The ticked orb high on the screen; it rises into place on first appearance.
+            let r = EclipseGeometry.heroDiameterInWidth / 2.0
+            return EclipseMorphParameters(
+                centerX: EclipseGeometry.heroCenterX,
+                centerY: introSettled ? EclipseGeometry.heroCenterY : EclipseGeometry.heroCenterY + 0.12,
+                radiusXInWidth: r, radiusYInWidth: r,
+                baseEnergy: 0.2, baseFill: 0.0, baseCorona: 1.15, emberMix: 0.0,
+                tickAlpha: 0.24, ringStrength: 0.5
+            )
+
         case .guarding(let heartRate):
             // Bright corona; the pulse ring beats; the heartbeat line only with live readings.
             return orb(energy: 0.28, corona: 1.15, ticks: 0.24, ring: 0.7, trace: heartRate == nil ? 0 : 1)
@@ -551,6 +562,7 @@ extension EclipseState {
     fileprivate var reduceMotionKey: String {
         switch self {
         case .horizon: "horizon"
+        case .hero: "hero"
         case .guarding: "guarding"
         case .attention: "attention"
         case .paused: "paused"
