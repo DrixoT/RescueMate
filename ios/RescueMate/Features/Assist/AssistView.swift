@@ -125,20 +125,7 @@ struct AssistScreen: View {
     }
 
     private var callButton: some View {
-        Button {
-            if let url = URL(string: "tel:\(emergencyNumber)") { openURL(url) }
-        } label: {
-            Label("Call \(emergencyNumber)", systemImage: "phone.fill")
-                .textStyle(.headline)
-                .foregroundStyle(Color.rm.textPrimary)
-                .fixedSize()
-                .padding(.horizontal, Spacing.l)
-                .frame(minHeight: Metrics.minHitTarget)
-                .liquidGlassChrome(cornerRadius: Radius.chip, interactive: true)
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityHint("Calls emergency services")
+        EmergencyCallButton(number: emergencyNumber)
     }
 
     // MARK: Orb

@@ -108,6 +108,9 @@ struct CountdownView: View {
 
     /// Aligns `CountdownNumerals` directly to the Eclipse countdown orb centre (`EclipseGeometry`)
     /// so the numerals stay centred inside the expanding 86%-width orb on every iPhone size.
+    /// The reader fills the screen, so its own size is the Eclipse's space. It never reads its global
+    /// frame: the layer arrives scaled, and a frame read mid-arrival would lay the screen out off its
+    /// resting place and then shift it, so only opacity and the Eclipse animate here.
     private func orbAlignedCountdownLayout(
         event: EmergencyEvent,
         remaining: Int,
@@ -115,23 +118,24 @@ struct CountdownView: View {
         hasNobodyToAlert: Bool
     ) -> some View {
         GeometryReader { screen in
-            let globalOriginY = screen.frame(in: .global).minY
-            let fullSize = CGSize(
-                width: screen.size.width,
-                height: screen.size.height + globalOriginY
-            )
-            let orbCenterGlobal = EclipseGeometry.countdownOrbCenter(in: fullSize)
-            let orbCenter = CGPoint(
-                x: orbCenterGlobal.x,
-                y: orbCenterGlobal.y - globalOriginY
-            )
-            let orbDiameter = EclipseGeometry.countdownOrbDiameter(in: fullSize)
+            let orbCenter = EclipseGeometry.countdownOrbCenter(in: screen.size)
+            let orbDiameter = EclipseGeometry.countdownOrbDiameter(in: screen.size)
             let orbTop = orbCenter.y - orbDiameter / 2
             let orbBottom = orbCenter.y + orbDiameter / 2
             let topSafe = screen.safeAreaInsets.top
             let bottomSafe = screen.safeAreaInsets.bottom
+            // The title always clears the call control above it, whether or not that control shows.
+            let titleFloor = topSafe + Spacing.s + Metrics.minHitTarget + Spacing.xxl
 
             ZStack(alignment: .top) {
+                // Emergency services stay one tap away; the countdown never has to be waited out.
+                if !hasNobodyToAlert {
+                    callControl
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .padding(.horizontal, Spacing.gutter)
+                        .padding(.top, topSafe + Spacing.s)
+                }
+
                 // Header positioned cleanly above the countdown orb rim.
                 VStack(spacing: Spacing.xs) {
                     Text(hasNobodyToAlert ? "Emergency countdown" : "Alerting your circle in")
@@ -145,13 +149,8 @@ struct CountdownView: View {
                 .frame(maxWidth: .infinity)
                 .position(
                     x: screen.size.width / 2,
-                    y: max(topSafe + Spacing.xxl, orbTop - Spacing.section)
+                    y: max(titleFloor, orbTop - Spacing.section)
                 )
-                .background(alignment: .top) {
-                    EclipseScrim(placement: .top)
-                        .frame(height: topSafe + Metrics.scrimEdgeHeight)
-                        .ignoresSafeArea(edges: .top)
-                }
 
                 // Numerals centred strictly inside the Eclipse countdown orb.
                 CountdownNumerals(
@@ -184,6 +183,10 @@ struct CountdownView: View {
                 }
             }
             .frame(width: screen.size.width, height: screen.size.height)
+            .background(alignment: .top) {
+                EclipseScrim(placement: .top)
+                    .frame(height: topSafe + Metrics.scrimEdgeHeight)
+            }
         }
         .ignoresSafeArea()
     }
@@ -197,6 +200,11 @@ struct CountdownView: View {
     ) -> some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(spacing: Spacing.xl) {
+                if !hasNobodyToAlert {
+                    callControl
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                }
+
                 Text(hasNobodyToAlert ? "Emergency countdown" : "Alerting your circle in")
                     .textStyle(.sectionTitle)
                     .foregroundStyle(Color.rm.textPrimary)
@@ -299,6 +307,13 @@ struct CountdownView: View {
         .padding(.horizontal, Spacing.m)
         .padding(.vertical, Spacing.s)
         .eclipseScrim(.radial)
+    }
+
+    /// Calling emergency services silences the countdown's tone; the countdown itself keeps running.
+    private var callControl: some View {
+        EmergencyCallButton(number: model.emergencyNumber) {
+            alarm.stop()
+        }
     }
 
     @ViewBuilder
