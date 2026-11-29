@@ -21,6 +21,10 @@ enum Motion {
     static let reduceMotionCrossFade = Animation.easeInOut(duration: 0.22)
 
     /// Returns `animation` normally, or a gentle cross-fade when Reduce Motion is active.
+    /// The pause between one screen's chrome leaving and the next arriving during an Eclipse morph, so
+    /// the two are never on screen together.
+    static let handOffDelay: Double = 0.2
+
     static func resolved(_ animation: Animation, reduceMotion: Bool) -> Animation {
         reduceMotion ? reduceMotionCrossFade : animation
     }

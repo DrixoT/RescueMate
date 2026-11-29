@@ -8,11 +8,6 @@ struct RootView: View {
     /// What covers the flow. Its changes drive the one morph between Guard and the emergency screens.
     private enum Layer: Equatable { case incoming, countdown, alerting }
 
-    /// How far the chrome behind recedes while the emergency layer takes over, and how far the layer
-    /// starts beyond its resting size, so the two read as one move with the Eclipse's own morph.
-    private static let recededScale: CGFloat = 0.96
-    private static let arrivingScale: CGFloat = 1.04
-
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -25,19 +20,22 @@ struct RootView: View {
             if showsGallery {
                 DesignSystemGallery()
             } else {
+                // A hand-off, not a cross-fade: the screen behind leaves first and quickly, the Eclipse
+                // carries the move by growing or shrinking, and the next screen's chrome arrives after
+                // a beat. Nothing scales; two screens are never legible at once.
                 flow
                     .opacity(isCovered ? 0 : 1)
-                    .scaleEffect(isCovered && !reduceMotion ? Self.recededScale : 1)
+                    .animation(isCovered ? leaving : arriving, value: isCovered)
                     .allowsHitTesting(!isCovered)
                     .accessibilityHidden(isCovered)
                 if let layer {
                     emergencyLayer(layer)
-                        .transition(reduceMotion
-                            ? .opacity : .opacity.combined(with: .scale(scale: Self.arrivingScale)))
+                        .transition(.asymmetric(insertion: .opacity.animation(arriving),
+                                                removal: .opacity.animation(leaving)))
                 }
             }
         }
-        // Reduce Motion: an opacity-only cross-fade, no scaling.
+        // Between emergency screens (countdown to alerting) the chrome cross-fades with the Eclipse.
         .animation(Motion.resolved(Motion.morph, reduceMotion: reduceMotion), value: layer)
         .task { await model.start() }
         .onChange(of: scenePhase) { _, phase in
@@ -56,6 +54,11 @@ struct RootView: View {
     }
 
     private var isCovered: Bool { layer != nil }
+
+    private var leaving: Animation { Motion.resolved(Motion.press, reduceMotion: reduceMotion) }
+    private var arriving: Animation {
+        Motion.resolved(Motion.fluid.delay(Motion.handOffDelay), reduceMotion: reduceMotion)
+    }
 
     private var layer: Layer? {
         switch model.emergency.state {
