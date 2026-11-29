@@ -25,7 +25,7 @@ struct MyCodeSheet: View {
             ScreenScaffold(title: "My code") {
                 VStack(alignment: .leading, spacing: Spacing.xxl) {
                     if let code {
-                        Text("Let someone scan this to add you to their circle. It holds only your name and number.")
+                        Text("Others scan this to add you to their circle. It holds only your name and number.")
                             .textStyle(.callout)
                             .foregroundStyle(Color.rm.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -78,7 +78,7 @@ struct MyCodeSheet: View {
 
     private var addNumber: some View {
         VStack(alignment: .leading, spacing: Spacing.xl) {
-            Text("Add your mobile number to make your code. It's how the people who add you can call you.")
+            Text("Others scan your code to add you to their circle. Add your mobile number to make it: it's how the people who add you can call you.")
                 .textStyle(.callout)
                 .foregroundStyle(Color.rm.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
