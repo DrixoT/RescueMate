@@ -65,7 +65,7 @@ In SwiftUI previews, wrap a screen with `.previewApp(.guard)` (any `DemoScreen`)
 5. Cancels and all-clears wait in a saved outbox that survives dismissing the screen, a new emergency and a relaunch; they are re-sent at launch and when the network returns, for up to 24 hours. With nobody in the circle nothing is sent, and the screens offer the local emergency number (`EmergencyNumber`: 911, 112, 999…).
 6. "Shared" means acknowledged: `EmergencyCoordinator.lastSharedLocation` is the last fix the backend accepted for the active emergency (in the arm or a location update) and when; the phone's latest fix may be newer.
 7. "I'm OK" on the countdown notification needs the phone unlocked and cancels only while that countdown is still running. Once alerting has begun no notification marks the person safe; tapping it opens the alerting screen.
-8. "You're marked safe" means the backend accepted the all-clear. The resolved screen shows each all-clear text's live status. "Texted" means the carrier accepted the message. If a text fails, the screen names the contact and offers to call or text them directly.
+8. "You're marked safe" means the backend accepted the all-clear. The resolved screen follows the all-clear texts live: it says they are being sent, then who has been texted (the carrier accepted the message; nothing claims it was read). If a text fails, the screen names that person and offers to call or text them directly.
 
 The full policy is the comment at the top of `Core/Sources/RescueMateCore/EmergencyMachine.swift`.
 
