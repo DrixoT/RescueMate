@@ -11,6 +11,7 @@ struct IncomingAlertView: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     let alert: IncomingAlert
 
@@ -160,7 +161,8 @@ struct IncomingAlertView: View {
                         }
                     }
                     .mapStyle(.standard(elevation: .flat, emphasis: .muted, pointsOfInterest: .excludingAll))
-                    .frame(height: Metrics.incomingMapHeight)
+                    // The map gives room to the Medical ID so both are in view above the pinned actions.
+                    .frame(height: alert.medical == nil ? Metrics.incomingMapHeight : Metrics.incomingMapCompactHeight)
                     .clipShape(RoundedRectangle(cornerRadius: mapCorner, style: .continuous))
                     .overlay {
                         RoundedRectangle(cornerRadius: mapCorner, style: .continuous)
@@ -242,30 +244,47 @@ struct IncomingAlertView: View {
     @ViewBuilder
     private var medicalSection: some View {
         if let medical = alert.medical {
+            let isStacked = dynamicTypeSize.isAccessibilitySize
             VStack(alignment: .leading, spacing: Spacing.m) {
-                GlassCard(padding: Spacing.xl) {
-                    VStack(alignment: .leading, spacing: Spacing.l) {
-                        MedicalIDCard.eyebrow
-                        if let bloodType = medical.bloodType {
-                            BloodReading(value: bloodType)
-                        }
-                        ForEach([MedicalKind.condition, .allergy, .medication], id: \.self) { kind in
-                            let values = Self.values(kind, in: medical)
-                            if !values.isEmpty {
-                                VStack(alignment: .leading, spacing: Spacing.s) {
-                                    TelemetryLabel(kind.pluralName)
-                                    RMFlowLayout {
-                                        ForEach(values.indices, id: \.self) { index in
-                                            MedicalChip(text: values[index], systemImage: kind.systemImage)
-                                        }
-                                    }
+                GlassCard(padding: Spacing.l) {
+                    VStack(alignment: .leading, spacing: Spacing.m) {
+                        let header = isStacked
+                            ? AnyLayout(VStackLayout(alignment: .leading, spacing: Spacing.s))
+                            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: Spacing.s))
+                        header {
+                            MedicalIDCard.eyebrow
+                            if !isStacked { Spacer(minLength: Spacing.s) }
+                            if let bloodType = medical.bloodType {
+                                HStack(alignment: .firstTextBaseline, spacing: Spacing.s) {
+                                    TelemetryLabel("Blood")
+                                    Text(bloodType)
+                                        .textStyle(.sectionTitle)
+                                        .foregroundStyle(Color.rm.textPrimary)
                                 }
                                 .accessibilityElement(children: .ignore)
-                                .accessibilityLabel(kind.pluralName)
-                                .accessibilityValue(values.formatted(.list(type: .and)))
+                                .accessibilityLabel("Blood type")
+                                .accessibilityValue(BloodReading.spoken(bloodType))
+                            }
+                        }
+                        // One line per kind, the label beside its values, so nothing waits behind a scroll.
+                        let kinds = [MedicalKind.condition, .allergy, .medication]
+                            .filter { !Self.values($0, in: medical).isEmpty }
+                        if isStacked {
+                            ForEach(kinds, id: \.self) { kind in
+                                VStack(alignment: .leading, spacing: Spacing.xs) { medicalLine(kind, in: medical) }
+                                    .accessibilityElement(children: .combine)
+                            }
+                        } else {
+                            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: Spacing.l,
+                                 verticalSpacing: Spacing.s) {
+                                ForEach(kinds, id: \.self) { kind in
+                                    GridRow { medicalLine(kind, in: medical) }
+                                        .accessibilityElement(children: .combine)
+                                }
                             }
                         }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
                 Text("Shared by \(senderFirstName) for this alert.")
@@ -276,6 +295,15 @@ struct IncomingAlertView: View {
             }
             .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: Motion.staggerRise)))
         }
+    }
+
+    @ViewBuilder
+    private func medicalLine(_ kind: MedicalKind, in medical: IncomingMedical) -> some View {
+        TelemetryLabel(kind.pluralName)
+        Text(Self.values(kind, in: medical).joined(separator: ", "))
+            .textStyle(.headline)
+            .foregroundStyle(Color.rm.textPrimary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private static func values(_ kind: MedicalKind, in medical: IncomingMedical) -> [String] {
@@ -308,7 +336,12 @@ struct IncomingAlertView: View {
     // MARK: - Bottom Bar
 
     private var bottomBar: some View {
-        VStack(spacing: Spacing.m) {
+        // Side by side, so the map and the Medical ID keep the height; stacked at accessibility sizes.
+        let buttons = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(spacing: Spacing.m))
+            : AnyLayout(HStackLayout(spacing: Spacing.m))
+        return VStack(spacing: Spacing.m) {
+          buttons {
             PrimaryButton(
                 "Call \(senderFirstName)",
                 systemImage: "phone.fill",
@@ -328,6 +361,7 @@ struct IncomingAlertView: View {
                 Haptics.shared.selection()
                 validatedCoordinate?.openDirectionsInMaps(destinationName: senderDisplayName)
             }
+          }
 
             if vettedPhoneURL == nil {
                 VStack(spacing: Spacing.xs) {
@@ -350,7 +384,7 @@ struct IncomingAlertView: View {
         .padding(.top, Spacing.xl)
         .padding(.bottom, Spacing.l)
         .background(alignment: .bottom) {
-            BottomFade()
+            BottomFade(feather: Spacing.xl)
                 .ignoresSafeArea(edges: .bottom)
         }
     }

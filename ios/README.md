@@ -35,8 +35,9 @@ Release only together with `-demo`.
 | `-demo` | Preview services and the sample persona (Alex Rivera, a circle of three), setup already done. |
 | `-screen <name>` | Opens straight into a state (implies `-demo`): `onboarding`, `signin`, `setup`, `guard`, `guard-paused`, `guard-attention`, `countdown`, `alerting`, `incoming`, `circle`, `assist`, `you`, `location`, `gallery`. |
 | `-attention` | With `-demo`: the sample persona has open readiness items (location and notifications off) on any screen. |
-| `-resolve delivered` | With `-demo -screen alerting`: opens the marked-safe screen and shows all three contacts as texted once the scripted texts finish. |
-| `-resolve partial` | With `-demo -screen alerting`: opens the marked-safe screen with a text failure for Jordan and direct call and text actions. |
+| `-setup-step <step>` | With `-screen setup`: opens at `you`, `medical`, `circle`, `permissions` or `done`. |
+| `-assist <state>` | With `-screen assist`: `intro`, `intro-online`, `denied`, `scripted`, `stopped` or `long` instead of the scripted exchange. |
+| `-resolve <delivery>` | With `-screen countdown` (cancelled) or `-screen alerting` (marked safe): opens the resolved screen as `sending`, `delivered`, `not-needed`, `retrying`, `refused`, `already-ended` or `not-found`. On `alerting`, `delivered` shows all three contacts as texted once the scripted texts finish, and `partial` shows a failed text for Jordan with direct call and text actions. |
 
 In SwiftUI previews, wrap a screen with `.previewApp(.guard)` (any `DemoScreen`).
 
@@ -47,7 +48,7 @@ In SwiftUI previews, wrap a screen with `.previewApp(.guard)` (any `DemoScreen`)
 | `Core/` | `RescueMateCore`, Foundation only: models shared with Android's Firestore documents, `Validation`, `EmergencyMachine`, `HeartRateAnalyzer`, `FallDetector`, `LocalStore`. |
 | `RescueMate/App/` | `RescueMateApp`, `AppModel` (session, data, readiness, navigation), `EmergencyCoordinator` (runs the machine), `RootView`, `MainTabs`, `LaunchOptions`. |
 | `RescueMate/Services/` | The service protocols (`Services.swift`), `AppEnvironment` (`.live()` / `.preview()`), `Unavailable…` stand-ins, and `Preview/` (sample persona and deterministic fakes). |
-| `RescueMate/Features/` | One folder per screen area. Today each root view is a placeholder. |
+| `RescueMate/Features/` | One folder per screen area: onboarding, sign-in, setup, Guard, the emergency flow, Circle, Assist, You and live location. |
 | `RescueMate/DesignSystem/` | Tokens, type, motion, haptics, the Eclipse and the shared components. |
 | `RescueMate/Resources/` | Asset catalog and fonts. |
 | `RescueMateTests/` | App-level tests (Swift Testing). |

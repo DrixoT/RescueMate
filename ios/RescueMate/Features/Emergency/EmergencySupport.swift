@@ -448,8 +448,9 @@ struct ResolvedEmergencyView<Actions: View, FailedActions: View>: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
 
-                        if !receipts.isEmpty {
-                            receiptRows.transition(.opacity)
+                        // The detail names who was texted; only a failed text adds something to do.
+                        ForEach(failedContacts) { contact in
+                            failedActions(contact).transition(receiptTransition)
                         }
 
                         actions
@@ -469,7 +470,7 @@ struct ResolvedEmergencyView<Actions: View, FailedActions: View>: View {
                     .animation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion), value: receipts)
                 }
                 .scrollBounceBehavior(.basedOnSize)
-                .scrollIndicators(receipts.isEmpty ? .hidden : .visible)
+                .scrollIndicators(.hidden)
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     PrimaryButton("Return to Guard") {
                         Haptics.shared.selection()
@@ -479,7 +480,7 @@ struct ResolvedEmergencyView<Actions: View, FailedActions: View>: View {
                     .padding(.top, Spacing.xl)
                     .padding(.bottom, Spacing.l)
                     .background(alignment: .bottom) {
-                        BottomFade()
+                        BottomFade(feather: Spacing.xl)
                             .ignoresSafeArea(edges: .bottom)
                     }
                 }
@@ -497,41 +498,10 @@ struct ResolvedEmergencyView<Actions: View, FailedActions: View>: View {
         reduceMotion ? .opacity : .opacity.combined(with: .offset(y: Motion.staggerRise))
     }
 
-    private var receiptRows: some View {
-        GlassCard(padding: Spacing.l) {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(receipts.enumerated()), id: \.element.contactID) { index, receipt in
-                    VStack(alignment: .leading, spacing: Spacing.s) {
-                        if index > 0 {
-                            Divider().overlay(Color.rm.line)
-                        }
-                        receiptRow(receipt)
-                        if case .failed = receipt.state, let contact = receipt.contact {
-                            failedActions(contact)
-                                .padding(.bottom, Spacing.m)
-                                .transition(receiptTransition)
-                        }
-                    }
-                    .staggerReveal(index: index)
-                    .transition(.opacity)
-                }
-            }
+    private var failedContacts: [EmergencyContact] {
+        receipts.compactMap { receipt in
+            if case .failed = receipt.state { receipt.contact } else { nil }
         }
-    }
-
-    private func receiptRow(_ receipt: AllClearReceipt) -> some View {
-        let name = receipt.contact?.name ?? "A contact"
-        let status: ContactAlertStatus?
-        let word: String
-        switch receipt.state {
-        case .sending: (status, word) = (nil, "Sending")
-        case .sent: (status, word) = (.texted, "Texted")
-        case .failed: (status, word) = (.failed, "Failed")
-        }
-        let firstName = receipt.contact.map { EmergencyHelpers.firstName(of: $0.name) } ?? name
-        let detail = status == nil ? word : receipt.contact?.relationship ?? ""
-        return ContactRow(name: name, relationship: detail, status: status, isEmbedded: true)
-            .accessibilityLabel("\(firstName), \(word.lowercased())")
     }
 }
 

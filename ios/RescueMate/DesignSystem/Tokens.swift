@@ -196,6 +196,8 @@ nonisolated enum Metrics {
     static let bottomFadeMidOpacity: Double = 0.85
     static let scrimEdgeHeight: CGFloat = 140
     static let incomingMapHeight: CGFloat = 240
+    /// The incoming alert's map once a Medical ID shares the screen with it.
+    static let incomingMapCompactHeight: CGFloat = 112
 }
 
 // MARK: - Smoked Glass Surface Modifier (DESIGN.md §4)

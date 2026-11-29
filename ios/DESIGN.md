@@ -216,14 +216,15 @@ flow covers the tab bar entirely; nothing else is reachable until it resolves.
    Detection (60 seconds by default).
 6. **Alerting** (`alerting`): "Your circle is being alerted", `ContactRow`s with live status, the location
    (said to be shared only once the server has it), "Call <local emergency number>" as the `PrimaryButton`,
-   and a slide to tell the circle "I'm safe". After the all-clear is accepted, "You're marked safe" lists
-   the people with an all-clear text in progress or completed. A failed text puts Call and Text actions
-   under that contact's row. The rows reflow through AX5 and fade in under Reduce Motion.
+   and a slide to tell the circle "I'm safe". After the all-clear is accepted, "You're marked safe" says in
+   one sentence who has been texted (§8). There is no list: only a failed text adds something, "Call <name>"
+   and "Text <name>" for that person, directly under the sentence and above the fold.
 7. **Incoming alert** (`alerting`, for a contact who has the app): "<Name> needs help", the reason, a map
    with their live position and the address (street and city; the country only when it is not the viewer's),
-   Call and Directions. When the sender shares medical details, a Medical ID card sits under the map: blood
-   type as the large reading, then conditions, allergies, medications (allergies before medications), and
-   "Shared by <first name> for this alert." under it. It loads after the alert is on screen, never in front
+   Call and Directions side by side (stacked at accessibility sizes). When the sender shares medical details,
+   the map shortens (`Metrics.incomingMapCompactHeight`) and a compact Medical ID card sits under it, so
+   both are in view above the pinned actions: the eyebrow with the blood type beside it, then one line each
+   for conditions, allergies and medications, and "Shared by <first name> for this alert." under it. It loads after the alert is on screen, never in front
    of it, appears with `fluid` (opacity only under Reduce Motion), and is simply absent when nothing was
    shared or the alert is over: no placeholder.
 8. **Circle** (`ambient`): ordered list of contacts (drag to reorder; order is call order), add from Contacts,
