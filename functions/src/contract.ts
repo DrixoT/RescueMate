@@ -37,7 +37,9 @@
  * | not-alerted      | failed-precondition | yes       | resolveEmergency while still armed: send cancelEmergency instead. |
  * | too-old          | failed-precondition | yes       | armEmergency with a deadline over 6 hours old. Start a new one. |
  * | rate-limited     | resource-exhausted  | yes       | A limit was hit. Tell the user to call their contacts or emergency services directly. |
- * | unavailable      | unavailable         | no        | A provider is down (voice assistant). Retry later. |
+ * | unavailable      | unavailable         | no        | A provider is down (voice assistant), or the account could not be |
+ * |                  |                     |           | checked (registerDevice, getConversationToken, deleteMyData; arm and |
+ * |                  |                     |           | alertNow never wait on that check). Retry later. |
  * | internal         | internal            | no        | A server fault. Retry with the same id. |
  */
 export type ErrorReason =

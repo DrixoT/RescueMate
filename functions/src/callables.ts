@@ -1,4 +1,4 @@
-import { FieldValue } from "firebase-admin/firestore";
+import { DocumentSnapshot, FieldValue, Timestamp } from "firebase-admin/firestore";
 import { logger } from "firebase-functions/v2";
 import { HttpsError } from "firebase-functions/v2/https";
 import type {
@@ -6,7 +6,7 @@ import type {
   RegisterDeviceResponse,
 } from "./contract";
 import {
-  ARM_LIMITS, DAY, EmergencyAction, LATE_ARM_LIMIT, Limit, RETENTION, TOKEN_LIMITS, admit, transition,
+  ARM_LIMITS, DAY, EmergencyAction, LATE_ARM_LIMIT, Limit, MINUTE, RETENTION, TOKEN_LIMITS, admit, transition,
 } from "./state";
 import {
   Deps, StoredEmergency, deletedUserRef, emergencyRef, endedEarlyRef, limitsRef, privateRef, sha256, sharedMedicalRef, ts,
@@ -24,22 +24,25 @@ const SIGNED_OUT = "Your session has ended. Sign in again to continue.";
  * Auth, App Check and error hygiene around every callable: any refusal has a
  * contract reason, and anything unexpected becomes a transient "internal".
  * With `live`, a deleted, disabled or revoked account is refused even though
- * its unexpired JWT still verifies. An Auth outage lets the call through: the
- * JWT itself was verified, and an alarm must not wait on Auth.
+ * its unexpired JWT still verifies. When Auth cannot answer, only an `alarm`
+ * goes through (the JWT itself was verified, and an alarm must not wait on
+ * Auth); anything else is refused as transient.
  */
 export async function guarded<T>(
   request: { auth?: { uid: string; token?: { auth_time?: number } }; app?: unknown; data: unknown },
-  enforceAppCheck: boolean, handler: (uid: string, data: unknown) => Promise<T>, live?: AccountCheck,
+  enforceAppCheck: boolean, handler: (uid: string, data: unknown) => Promise<T>, live?: AccountCheck, alarm = false,
 ): Promise<T> {
   if (!request.auth) refuse("unauthenticated", "unauthenticated", "Sign in to continue.");
   if (enforceAppCheck && !request.app) refuse("unauthenticated", "app-check", "This app could not be verified.");
   const { uid } = request.auth;
   if (live) {
-    let ok = true;
+    let ok: boolean;
     try {
       ok = await live(uid, request.auth.token?.auth_time);
     } catch (error) {
       logger.warn("account check unavailable", { code: (error as { code?: unknown }).code ?? "unknown" });
+      if (!alarm) refuse("unavailable", "unavailable", "We could not check your account just now. Try again shortly.");
+      ok = true;
     }
     if (!ok) refuse("unauthenticated", "unauthenticated", SIGNED_OUT);
   }
@@ -71,10 +74,26 @@ async function kick(d: Deps, uid: string, id: string, name: string, at?: number)
   }
 }
 
+/**
+ * How long the deletion barrier refuses the account: it guards the erase,
+ * which takes seconds. After that the live-account check is the guard, so a
+ * deletion that failed halfway never locks a still-existing account out.
+ */
+const ERASING = 10 * MINUTE;
+
+/** Refuses while `deletedUsers/{uid}` says the account's data is being erased. */
+function refuseIfErasing(barrier: DocumentSnapshot, now: number): void {
+  const at = barrier.get("at") as Timestamp | undefined;
+  if (at && now - at.toMillis() < ERASING) refuse("unauthenticated", "unauthenticated", SIGNED_OUT);
+}
+
 async function takeSlot(d: Deps, uid: string, field: "arms" | "tokens", limits: Limit[], message: string) {
   const ref = limitsRef(d.db, uid);
   await d.db.runTransaction(async (tx) => {
-    const times = ((await tx.get(ref)).get(field) as number[] | undefined) ?? [];
+    const [limitSnap, barrier] = await tx.getAll(ref, deletedUserRef(d.db, uid));
+    // Read in this transaction, so a slot racing deleteMyData is either taken first or refused here.
+    refuseIfErasing(barrier!, d.now());
+    const times = (limitSnap!.get(field) as number[] | undefined) ?? [];
     const next = admit(times, d.now(), limits);
     if (!next) refuse("resource-exhausted", "rate-limited", message);
     tx.set(ref, { [field]: next, expiresAt: ts(d.now() + DAY) }, { merge: true });
@@ -90,7 +109,7 @@ export async function armEmergency(d: Deps, uid: string, data: unknown): Promise
     const [existing, limitSnap, endedEarly, deleted] =
       await tx.getAll(ref, limits, endedEarlyRef(d.db, uid, request.id), deletedUserRef(d.db, uid));
     // Read in this transaction, so an arm racing deleteMyData is either erased by it or refused here.
-    if (deleted!.exists) refuse("unauthenticated", "unauthenticated", SIGNED_OUT);
+    refuseIfErasing(deleted!, now);
     if (existing!.exists) {
       const stored = existing!.data() as StoredEmergency;
       // A repeat whose deadline has passed is the phone saying "alert now" after the first arm's reply was
@@ -243,7 +262,7 @@ export async function registerDevice(d: Deps, uid: string, data: unknown): Promi
   const elsewhere = await d.db.collectionGroup("devices").where("token", "==", token).get();
   await d.db.runTransaction(async (tx) => {
     // Read in this transaction, so a registration racing deleteMyData is either erased by it or refused here.
-    if ((await tx.get(deletedUserRef(d.db, uid))).exists) refuse("unauthenticated", "unauthenticated", SIGNED_OUT);
+    refuseIfErasing(await tx.get(deletedUserRef(d.db, uid)), d.now());
     for (const doc of elsewhere.docs) if (doc.ref.path !== mine.path) tx.delete(doc.ref);
     tx.set(mine, { platform, token, updatedAt: ts(d.now()) });
   });

@@ -394,7 +394,10 @@ test("deletedOrDisabledUserCannotSpendWithAnUnexpiredJWT", async () => {
   assert.equal(ran, 0, "nothing runs for a deleted, disabled or revoked account");
   assert.equal(await callables.guarded({ auth, app: {}, data: {} }, true, spend, async () => true), "sent");
   const down = async () => { throw new Error("auth backend unavailable"); };
-  assert.equal(await callables.guarded({ auth, app: {}, data: {} }, true, spend, down), "sent",
+  await assert.rejects(callables.guarded({ auth, app: {}, data: {} }, true, spend, down),
+    refused("unavailable", "unavailable"));
+  assert.equal(ran, 1, "voice, devices and deletion need a confirmed live account");
+  assert.equal(await callables.guarded({ auth, app: {}, data: {} }, true, spend, down, true), "sent",
     "an Auth outage never blocks an alarm; the JWT itself was verified");
 
   // Deleting the data neither resets the budget nor lets a still-valid token arm again.
@@ -403,6 +406,8 @@ test("deletedOrDisabledUserCannotSpendWithAnUnexpiredJWT", async () => {
   for (let i = 0; i < 3; i++) await callables.armEmergency(w.deps, owner, armRequest(w.clock));
   await callables.deleteUserData(w.deps, owner, {});
   await assert.rejects(callables.armEmergency(w.deps, owner, armRequest(w.clock)), refused("unauthenticated", "unauthenticated"));
+  await assert.rejects(callables.takeConversationSlot(w.deps, owner, {}), refused("unauthenticated", "unauthenticated"),
+    "no voice spending while the account is being erased");
   assert.equal((await db.doc(`limits/${owner}`).get()).data()?.arms.length, 3, "the budget outlives the account data");
   assert.equal((await db.collection(`users/${owner}/emergencies`).get()).size, 0);
 
@@ -579,4 +584,19 @@ test("lateRegisterCommitCannotResurrectSignedOutDevice: not after the account is
     ]);
     assert.equal((await db.collection(`users/${racer}/devices`).get()).size, 0, "no device outlives the account");
   }
+});
+
+test("aHalfFailedDeletionBlocksTheStillLiveAccountOnlyWhileItCouldBeErasing", async () => {
+  const w = world();
+  const owner = uid();
+  const token = `fcm-${"z".repeat(40)}`;
+  // The barrier is written, then erasing fails: the Auth account is still there and the person is told so.
+  const broken = { ...w.deps, db: dbWith({ recursiveDelete: async () => { throw new Error("erase failed"); } }) };
+  await assert.rejects(callables.deleteUserData(broken, owner, {}));
+  await assert.rejects(callables.armEmergency(w.deps, owner, armRequest(w.clock)), refused("unauthenticated", "unauthenticated"));
+  w.clock.tick(11 * MINUTE);
+  assert.equal((await callables.armEmergency(w.deps, owner, armRequest(w.clock))).status, "armed",
+    "the live-account check, not the barrier, guards a deleted account from here on");
+  await callables.registerDevice(w.deps, owner, { platform: "ios", token });
+  await callables.takeConversationSlot(w.deps, owner, {});
 });
