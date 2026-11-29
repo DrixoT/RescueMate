@@ -135,7 +135,7 @@ struct DesignSystemGallery: View {
                 }
             }
             .padding(Spacing.m)
-            .liquidGlassChrome(cornerRadius: Radius.card)
+            .glassSurface(cornerRadius: Radius.card)
         }
         .padding(.horizontal, Spacing.gutter)
         .padding(.top, Spacing.s)
@@ -210,7 +210,6 @@ struct DesignSystemGallery: View {
             .eclipseScrim(.radial)
 
             SOSCore(
-                isPaused: sosDemoMode == .paused || selectedPreset == .paused,
                 isLoading: sosDemoMode == .loading,
                 isDisabled: sosDemoMode == .disabled,
                 onProgressChange: { progress in
@@ -578,7 +577,7 @@ struct DesignSystemGallery: View {
                     }
                     .padding(Spacing.l)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .liquidGlassChrome(cornerRadius: Radius.card)
+                    .glassSurface(cornerRadius: Radius.card)
                 }
             }
         }
@@ -816,7 +815,7 @@ struct DesignSystemGallery: View {
         case .charging:
             eclipse.state = .charging(progress: chargeProgress)
         case .countdown:
-            eclipse.state = .countdown
+            eclipse.state = .countdown(start: .now, deadline: .now.addingTimeInterval(10))
         case .alerting:
             eclipse.state = .alerting
         case .voice:

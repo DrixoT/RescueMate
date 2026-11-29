@@ -28,16 +28,12 @@ struct SecondaryButtonStyle: ButtonStyle {
         .padding(.horizontal, Spacing.xl)
         .padding(.vertical, Spacing.l)
         .frame(maxWidth: .infinity, minHeight: Metrics.buttonHeight)
-        .smokedGlass(
-            cornerRadius: Radius.control,
-            borderColor: isPressed ? Color.rm.lineHighContrast : Color.rm.lineStrong,
-            elevated: true
-        )
+        .glassCapsule(interactive: true)
         .scaleEffect(isPressed && !reduceMotion ? Motion.pressScale : 1.0)
         .opacity(isEnabled ? 1.0 : Metrics.disabledOpacity)
         .animation(Motion.resolved(Motion.press, reduceMotion: reduceMotion), value: isPressed)
         .animation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion), value: isLoading)
-        .contentShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+        .contentShape(Capsule(style: .continuous))
     }
 }
 

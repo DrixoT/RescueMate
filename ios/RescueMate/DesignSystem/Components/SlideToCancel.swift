@@ -102,7 +102,7 @@ struct SlideToCancel: View {
                 shape.fill(Color.rm.ink)
             } else {
                 shape.fill(.thinMaterial)
-                shape.fill(Color.rm.inkElevated)
+                shape.fill(Color.rm.glassTint)
             }
 
             // Subtle confirmation tint grows as the user commits across the track.

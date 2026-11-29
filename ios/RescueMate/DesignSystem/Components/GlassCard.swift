@@ -1,26 +1,26 @@
 import SwiftUI
 
-/// Quiet smoked-glass content card (`DESIGN.md` §4, §6).
-/// Uses `ink` at 55% over thin material, 1 px `line` border, and 1 px top highlight.
-/// Never Liquid Glass, never glows, never drop shadows.
+/// A glass content surface (`DESIGN.md` §4, §6): Liquid Glass tinted with `ink`, a lit edge, no shadow.
+/// `edgeTint` rings the edge with a state colour (amber for needs attention); `interactive` is for a card
+/// that is itself pressed.
 struct GlassCard<Content: View>: View {
     let padding: CGFloat
     let cornerRadius: CGFloat
-    let borderColor: Color
-    let elevated: Bool
+    let edgeTint: Color?
+    let interactive: Bool
     @ViewBuilder let content: () -> Content
 
     init(
         padding: CGFloat = Spacing.l,
         cornerRadius: CGFloat = Radius.card,
-        borderColor: Color = Color.rm.line,
-        elevated: Bool = false,
+        edgeTint: Color? = nil,
+        interactive: Bool = false,
         @ViewBuilder content: @escaping () -> Content
     ) {
         self.padding = padding
         self.cornerRadius = cornerRadius
-        self.borderColor = borderColor
-        self.elevated = elevated
+        self.edgeTint = edgeTint
+        self.interactive = interactive
         self.content = content
     }
 
@@ -28,11 +28,7 @@ struct GlassCard<Content: View>: View {
         content()
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(padding)
-            .smokedGlass(
-                cornerRadius: cornerRadius,
-                borderColor: borderColor,
-                elevated: elevated
-            )
+            .glassSurface(cornerRadius: cornerRadius, edgeTint: edgeTint, interactive: interactive)
     }
 }
 

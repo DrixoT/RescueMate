@@ -4,7 +4,6 @@ import SwiftUI
 /// Never uses placeholder text as a substitute for a visible label (DESIGN.md §6, §8, §9).
 struct Field<TrailingAccessory: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorSchemeContrast) private var contrast
     @FocusState private var isFocused: Bool
 
     let label: String
@@ -61,16 +60,6 @@ struct Field<TrailingAccessory: View>: View {
             return !error.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
         return false
-    }
-
-    private var borderColor: Color {
-        if hasError { return Color.rm.amber }
-        if isFocused { return contrast == .increased ? Color.rm.textPrimary : Color.rm.lineStrong }
-        return Color.rm.line
-    }
-
-    private var borderWidth: CGFloat {
-        (isFocused || hasError) ? Stroke.focus : Stroke.hairline
     }
 
     var body: some View {
@@ -131,11 +120,9 @@ struct Field<TrailingAccessory: View>: View {
                     : Spacing.l
             )
             .frame(minHeight: Metrics.fieldHeight)
-            .smokedGlass(
+            .glassSurface(
                 cornerRadius: Radius.control,
-                borderColor: borderColor,
-                borderWidth: borderWidth,
-                elevated: isFocused
+                edgeTint: hasError ? Color.rm.amber : (isFocused ? Color.rm.textPrimary : nil)
             )
             .opacity(isDisabled ? Metrics.disabledOpacity : 1.0)
             .animation(Motion.resolved(Motion.press, reduceMotion: reduceMotion), value: isFocused)

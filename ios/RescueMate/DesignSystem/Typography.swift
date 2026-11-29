@@ -22,9 +22,9 @@ enum RMTextStyle: Sendable {
     case callout
     /// SF Pro regular, 13 pt, scales with `.footnote`.
     case footnote
-    /// SF Mono medium, 11 pt, uppercase, tracking +1.6, scales with `.caption2`.
+    /// SF Mono medium, 11 pt, uppercase, tracking +2.2, scales with `.caption2`.
     case telemetry
-    /// SF Mono medium, 13 pt, uppercase, tracking +2, scales with `.footnote`.
+    /// SF Mono medium, 13 pt, uppercase, tracking +2.8, scales with `.footnote`.
     case telemetryLarge
 
     static let orbitronFamilyName = "Orbitron"
@@ -74,8 +74,8 @@ enum RMTextStyle: Sendable {
         switch self {
         case .wordmark: 3.0
         case .screenTitle: -0.4
-        case .telemetry: 1.6
-        case .telemetryLarge: 2.0
+        case .telemetry: 2.2
+        case .telemetryLarge: 2.8
         default: 0.0
         }
     }

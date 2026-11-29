@@ -104,7 +104,7 @@ struct ContactRow: View {
         } else {
             GlassCard(
                 padding: Spacing.l,
-                borderColor: status == .calling ? Color.rm.pink.opacity(Metrics.wordmarkInnerGlowOpacity) : Color.rm.line
+                edgeTint: status == .calling ? Color.rm.pink : nil
             ) {
                 rowLayout
             }

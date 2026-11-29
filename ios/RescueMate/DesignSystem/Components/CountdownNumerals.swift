@@ -2,9 +2,11 @@ import SwiftUI
 import UIKit
 
 /// Large countdown display centred inside the countdown Eclipse orb (DESIGN.md §3, §5, §9).
-/// Digits change at once, with no roll or blur: this is the one value that must read instantly. It
-/// announces VoiceOver milestones automatically.
+/// The digits count down with the system's numeric transition (a short roll downward that keeps every
+/// frame legible); under Reduce Motion they change at once. It announces VoiceOver milestones automatically.
 struct CountdownNumerals: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     let seconds: Int
     var showScrim: Bool = true
     var announceMilestones: Bool = true
@@ -22,6 +24,8 @@ struct CountdownNumerals: View {
             .textStyle(.countdown)
             // Always white: over the countdown's own plasma, any tint costs contrast at the worst moment.
             .foregroundStyle(Color.rm.textPrimary)
+            .contentTransition(reduceMotion ? .identity : .numericText(countsDown: true))
+            .animation(reduceMotion ? nil : Motion.press, value: clampedSeconds)
             .lineLimit(1)
             .minimumScaleFactor(0.6)
             .padding(.horizontal, Spacing.xl)

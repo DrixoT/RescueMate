@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Compact vital readout tile: telemetry label, hero Orbitron value, and optional live `HeartTrace`.
+/// Compact vital readout tile in glass: telemetry label, hero SF Pro value, and optional live `HeartTrace`.
 /// Displays an explicit empty state (`—` and a plain status note) when no live value exists.
 struct VitalTile: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -74,7 +74,7 @@ struct VitalTile: View {
     }
 
     private var tileContent: some View {
-        GlassCard {
+        GlassCard(interactive: action != nil) {
             VStack(alignment: .leading, spacing: Spacing.m) {
                 HStack(spacing: Spacing.xs) {
                     Image(systemName: systemImage)

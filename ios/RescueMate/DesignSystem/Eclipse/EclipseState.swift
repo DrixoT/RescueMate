@@ -4,16 +4,23 @@ import SwiftUI
 enum EclipseState: Equatable, Sendable {
     /// Onboarding and sign-in: a wide arc rising from the bottom edge.
     case horizon
-    /// Home with protection on. The corona breathes at `heartRate` beats per minute when known.
+    /// Home with protection on. The pulse ring beats at `heartRate` (and the heartbeat line runs) only when a
+    /// sensor is delivering readings; nil breathes once every 5 s with no line.
     case guarding(heartRate: Double?)
+    /// Home with protection on and a readiness item open: the amber orb, same heart-rate rules.
+    case attention(heartRate: Double?)
     /// Home with protection off.
     case paused
-    /// SOS is being held. `progress` runs 0...1.
+    /// SOS is being held. `progress` runs 0...1 and lights the rim ticks.
     case charging(progress: Double)
-    /// Phase 1: the user has time to say they are OK.
-    case countdown
+    /// Phase 1: the user has time to say they are OK. The lit ticks are the time left, read from the same
+    /// absolute deadline as the numerals.
+    case countdown(start: Date, deadline: Date)
     /// Phase 2: contacts are being alerted.
     case alerting
+    /// A cancelled or marked-safe screen. `confirmed` (the cancel or all-clear was delivered or was not
+    /// needed) turns the ticks and pulse ring green; otherwise they stay neutral.
+    case safe(confirmed: Bool)
     /// Assist. `level` is the current audio level, 0...1.
     case voice(level: Double)
     /// Every other screen: a low arc under the bottom edge.

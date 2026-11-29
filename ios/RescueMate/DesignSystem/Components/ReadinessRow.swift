@@ -1,10 +1,12 @@
 import SwiftUI
 
 /// Single attention item on Guard or Setup with the direct action that resolves it (DESIGN.md §6).
-/// Uses `amber` paired with an SF Symbol; the action is a sentence-case line under the text.
+/// Amber glass edge and an SF Symbol. The action is an amber capsule beside the words; at accessibility
+/// sizes it moves under them so the title keeps the full width. On Guard it is the one needs-attention
+/// banner, and `counter` ("1 of 3") says more are open.
 struct ReadinessRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     let title: String
     let detail: String
@@ -12,6 +14,7 @@ struct ReadinessRow: View {
     var systemImage: String = "exclamationmark.triangle.fill"
     var isLoading: Bool = false
     var isDisabled: Bool = false
+    var counter: String?
     let action: (() -> Void)?
 
     init(
@@ -21,8 +24,10 @@ struct ReadinessRow: View {
         systemImage: String = "exclamationmark.triangle.fill",
         isLoading: Bool = false,
         isDisabled: Bool = false,
+        counter: String? = nil,
         action: @escaping () -> Void
     ) {
+        self.counter = counter
         self.title = title
         self.detail = detail
         self.actionLabel = actionLabel
@@ -60,7 +65,7 @@ struct ReadinessRow: View {
                 .disabled(isDisabled || isLoading)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("\(title). \(detail)")
-                .accessibilityValue(isLoading ? "Loading" : "")
+                .accessibilityValue(isLoading ? "Loading" : (counter ?? ""))
                 .accessibilityHint("Double-tap to \(actionLabel.lowercased())")
                 .accessibilityAddTraits(.isButton)
             } else {
@@ -75,26 +80,52 @@ struct ReadinessRow: View {
     private var card: some View {
         GlassCard(
             padding: Spacing.l,
-            borderColor: contrast == .increased
-                ? Color.rm.amber
-                : Color.rm.amber.opacity(Metrics.wordmarkInnerGlowOpacity)
+            edgeTint: Color.rm.amber
         ) {
             rowContent
         }
     }
 
-    /// One layout at every text size: the action sits under the words it belongs to, so the title keeps
-    /// the full width and stays on one line.
+    /// Beside the words at reading sizes; under them at accessibility sizes, where the title needs the width.
+    @ViewBuilder
     private var rowContent: some View {
-        HStack(alignment: .top, spacing: Spacing.m) {
-            statusIcon
-            VStack(alignment: .leading, spacing: Spacing.s) {
+        if action != nil, !dynamicTypeSize.isAccessibilitySize {
+            HStack(alignment: .center, spacing: Spacing.m) {
+                statusIcon
                 textBlock
-                if action != nil {
-                    inlineAction
-                }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                actionCapsule
+                    .fixedSize()
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            HStack(alignment: .top, spacing: Spacing.m) {
+                statusIcon
+                VStack(alignment: .leading, spacing: Spacing.s) {
+                    textBlock
+                    if action != nil {
+                        inlineAction
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    /// The fix, as one amber capsule: dark label on amber (well above 4.5:1).
+    @ViewBuilder
+    private var actionCapsule: some View {
+        if isLoading {
+            ProgressView()
+                .tint(Color.rm.amber)
+                .frame(minWidth: Metrics.minHitTarget, minHeight: Metrics.minHitTarget)
+        } else if let actionLabel {
+            Text(actionLabel)
+                .textStyle(.headline)
+                .foregroundStyle(Color.rm.void)
+                .lineLimit(1)
+                .padding(.horizontal, Spacing.l)
+                .frame(minHeight: Metrics.minHitTarget - Spacing.s)
+                .background(Capsule(style: .continuous).fill(Color.rm.amber))
         }
     }
 
@@ -112,10 +143,18 @@ struct ReadinessRow: View {
 
     private var textBlock: some View {
         VStack(alignment: .leading, spacing: Spacing.xs) {
-            Text(title)
-                .textStyle(.headline)
-                .foregroundStyle(Color.rm.textPrimary)
-                .fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .firstTextBaseline, spacing: Spacing.s) {
+                Text(title)
+                    .textStyle(.headline)
+                    .foregroundStyle(Color.rm.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let counter {
+                    Text(counter)
+                        .textStyle(.telemetry)
+                        .foregroundStyle(Color.rm.amber)
+                        .fixedSize()
+                }
+            }
             Text(detail)
                 .textStyle(.footnote)
                 .foregroundStyle(Color.rm.textSecondary)

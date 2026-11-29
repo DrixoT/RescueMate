@@ -1,16 +1,14 @@
 import SwiftUI
 
 /// Finger-driven 1.5 s hold target centred over the Home Eclipse orb (DESIGN.md §1, §5, §6, §9).
-/// Reports live hold progress (0...1) so the Eclipse tracks the finger without lag,
-/// ramps Core Haptics continuously, and springs back with `Motion.fluid` on early release.
+/// Reports live hold progress (0...1) so the Eclipse lights its rim ticks under the finger without lag,
+/// and ramps Core Haptics with it. The ticks, and their spring back on an early release, are the Eclipse's;
+/// this control draws only the word and the prompt.
 struct SOSCore: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.scenePhase) private var scenePhase
 
     let diameter: CGFloat
-    let isPaused: Bool
     let isLoading: Bool
     let isDisabled: Bool
     /// False while another screen covers this one. Unlike `isDisabled` it does not dim the control;
@@ -31,7 +29,6 @@ struct SOSCore: View {
 
     init(
         diameter: CGFloat = Metrics.sosDefaultDiameter,
-        isPaused: Bool = false,
         isLoading: Bool = false,
         isDisabled: Bool = false,
         isActive: Bool = true,
@@ -41,7 +38,6 @@ struct SOSCore: View {
         onTrigger: @escaping () -> Void
     ) {
         self.diameter = max(diameter, Metrics.sosMinDiameter)
-        self.isPaused = isPaused
         self.isLoading = isLoading
         self.isDisabled = isDisabled
         self.isActive = isActive
@@ -73,19 +69,9 @@ struct SOSCore: View {
     }
 
     var body: some View {
-        ZStack {
-            SOSRingVisual(
-                diameter: diameter,
-                progress: visualProgress,
-                isHolding: isHolding,
-                isPaused: isPaused,
-                highContrast: contrast == .increased
-            )
-
-            centerContent
-                .padding(.horizontal, Spacing.xxl)
-        }
-        .frame(width: diameter, height: diameter)
+        centerContent
+            .padding(.horizontal, Spacing.xxl)
+            .frame(width: diameter, height: diameter)
         .scaleEffect(isHolding && !reduceMotion ? Motion.pressScale : 1.0)
         .animation(Motion.resolved(Motion.press, reduceMotion: reduceMotion), value: isHolding)
         .contentShape(Circle())
@@ -265,95 +251,6 @@ struct SOSCore: View {
     private func reportProgress(_ value: Double) {
         progressBinding?.wrappedValue = value
         onProgressChange?(value)
-    }
-}
-
-// MARK: - Animatable Tick Ring & Progress Arc
-
-private struct SOSRingVisual: View, Animatable {
-    let diameter: CGFloat
-    var progress: Double
-    let isHolding: Bool
-    let isPaused: Bool
-    let highContrast: Bool
-
-    nonisolated var animatableData: Double {
-        get { progress }
-        set { progress = newValue }
-    }
-
-    var body: some View {
-        ZStack {
-            // Precision 60-tick radial ring derived from the website's voice core.
-            Canvas { context, size in
-                let center = CGPoint(x: size.width / 2, y: size.height / 2)
-                let outerRadius = min(size.width, size.height) / 2 - Metrics.sosTickInset
-                let total = Metrics.sosTickCount
-
-                for index in 0..<total {
-                    let fraction = Double(index) / Double(total)
-                    let angle = (fraction * 2.0 * .pi) - (.pi / 2.0)
-                    let isLit = progress > 0 && fraction <= progress
-                    let isLeading = isLit && (progress - fraction) < (3.0 / Double(total))
-
-                    let length = isLit ? Metrics.sosTickActiveLength : Metrics.sosTickLength
-                    let innerRadius = outerRadius - length
-
-                    var path = Path()
-                    path.move(
-                        to: CGPoint(
-                            x: center.x + cos(angle) * innerRadius,
-                            y: center.y + sin(angle) * innerRadius
-                        )
-                    )
-                    path.addLine(
-                        to: CGPoint(
-                            x: center.x + cos(angle) * outerRadius,
-                            y: center.y + sin(angle) * outerRadius
-                        )
-                    )
-
-                    let color: Color
-                    if isLeading {
-                        color = Color.rm.ember
-                    } else if isLit {
-                        color = Color.rm.pink.opacity(Metrics.tickActiveOpacity)
-                    } else if isPaused {
-                        color = Color.rm.textTertiary.opacity(Metrics.tickIdleOpacity)
-                    } else {
-                        color = Color.rm.textPrimary.opacity(
-                            highContrast ? Metrics.pressedOpacity : Metrics.tickIdleOpacity
-                        )
-                    }
-
-                    context.stroke(
-                        path,
-                        with: .color(color),
-                        style: StrokeStyle(lineWidth: Stroke.tick, lineCap: .round)
-                    )
-                }
-            }
-            .accessibilityHidden(true)
-
-            // Hairline track circle framing the progress arc.
-            Circle()
-                .inset(by: Metrics.sosArcInset)
-                .stroke(
-                    highContrast ? Color.rm.lineHighContrast : Color.rm.line,
-                    lineWidth: Stroke.hairline
-                )
-
-            // Finger-driven progress arc.
-            Circle()
-                .inset(by: Metrics.sosArcInset)
-                .trim(from: 0, to: progress)
-                .stroke(
-                    progress > 0.85 ? Color.rm.ember : Color.rm.pink,
-                    style: StrokeStyle(lineWidth: Stroke.progress, lineCap: .round)
-                )
-                .rotationEffect(.degrees(-90))
-        }
-        .frame(width: diameter, height: diameter)
     }
 }
 

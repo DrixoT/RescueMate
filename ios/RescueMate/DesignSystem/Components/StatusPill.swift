@@ -128,7 +128,7 @@ struct StatusPill: View {
             } else {
                 ZStack {
                     shape.fill(.thinMaterial)
-                    shape.fill(Color.rm.inkSurface)
+                    shape.fill(Color.rm.glassTint)
                     shape.fill(tone.softBackground)
                 }
             }

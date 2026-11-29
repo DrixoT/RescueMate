@@ -183,7 +183,7 @@ struct TagPicker: View {
         } else {
             ZStack {
                 shape.fill(.thinMaterial)
-                shape.fill(Color.rm.inkSurface)
+                shape.fill(Color.rm.glassTint)
                 if isSelected {
                     shape.fill(Color.rm.pinkSoft)
                 }
