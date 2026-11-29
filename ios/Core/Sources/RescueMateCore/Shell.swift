@@ -106,3 +106,15 @@ extension [EmergencyContact] {
         filter { (try? Validation.phone($0.phone)) == nil }
     }
 }
+
+// MARK: - Automatic triggers
+
+extension AppSnapshot {
+    /// Falls and heart rate start an emergency only for the signed-in account these details are bound to,
+    /// once its setup is complete and protection is on: never over the sign-in screen, and never from the
+    /// defaults a sign-out leaves (protection on, nobody's circle).
+    public func triggersAutomatically(signedIn uid: String?) -> Bool {
+        guard let uid, account == uid, hasSeenOnboarding, isSetupComplete else { return false }
+        return settings.isProtectionOn
+    }
+}

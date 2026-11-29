@@ -250,6 +250,8 @@ final class AppModel {
     /// shown as signed in over them.
     private func sessionChanged(_ state: AuthState) {
         guard state != session else { return }
+        // Automatic triggers follow who is signed in (`triggersAutomatically`).
+        defer { applySettings() }
         guard case .signedIn(let user) = state else {
             session = state
             return
@@ -380,7 +382,7 @@ final class AppModel {
         try requireNoActiveEmergency()
         try await env.push.unregister()
         try await env.auth.signOut()
-        clearAccountData()
+        await clearAccountData().value
     }
 
     /// The server deletes the account and everything stored with it (and the device's registration), then
@@ -388,7 +390,7 @@ final class AppModel {
     func deleteAccount() async throws {
         try requireNoActiveEmergency()
         try await env.auth.deleteAccount()
-        clearAccountData()
+        await clearAccountData().value
     }
 
     /// An active emergency or an undelivered "I'm OK" belongs to this account; ending the session would strand it.
@@ -405,8 +407,12 @@ final class AppModel {
         }
     }
 
-    /// Not through `update`: nothing of this must reach the server as an edit.
-    private func clearAccountData() {
+    /// The account leaves this phone: automatic triggers stop at once, the incoming alert and its watch go,
+    /// the paired sensor is forgotten (the next account must not be alerted from this person's heart rate),
+    /// and the store is erased, set-aside copies included, before the fresh details are written. Not through
+    /// `update`: nothing of this must reach the server as an edit. Done when the returned task is.
+    @discardableResult
+    private func clearAccountData() -> Task<Void, Never> {
         syncing?.cancel()
         syncing = nil
         incomingAlert = nil
@@ -414,19 +420,35 @@ final class AppModel {
         data = AppSnapshot(hasSeenOnboarding: true)
         data.emergencySnapshot = EmergencySnapshot(current: emergency.state, outbox: emergency.outbox)
         applySettings()
-        Task { await save() }
+        let erased = enqueueSave(erasingFirst: true)
+        return Task { [heartRate = env.heartRate] in
+            await heartRate.forget()
+            await erased.value
+        }
     }
 
     private func applySettings() {
-        emergency.monitor(protection: data.settings.isProtectionOn, fallDetection: data.settings.isFallDetectionOn)
+        var signedIn: String?
+        if case .signedIn(let user) = session { signedIn = user.id }
+        emergency.monitor(protection: isLoaded && data.triggersAutomatically(signedIn: signedIn),
+                          fallDetection: data.settings.isFallDetectionOn)
     }
 
-    /// Saves in order: each save waits for the one before it.
-    private func save() async {
+    private func save() async { await enqueueSave().value }
+
+    /// Saves in order: each save waits for the one before it. `erasingFirst` removes everything the store
+    /// holds before writing; if that fails the screen says so rather than letting the erasure pass as done.
+    private func enqueueSave(erasingFirst: Bool = false) -> Task<Void, Never> {
         let snapshot = data
         let previous = saving
         let task = Task { [weak self, store = env.store] in
             await previous?.value
+            if erasingFirst {
+                do { try await store.erase() } catch {
+                    self?.storageProblem = "Some of your details couldn't be erased from this iPhone. "
+                        + "Delete RescueMate to remove them."
+                }
+            }
             do {
                 try await store.save(snapshot)
             } catch {
@@ -434,6 +456,6 @@ final class AppModel {
             }
         }
         saving = task
-        await task.value
+        return task
     }
 }

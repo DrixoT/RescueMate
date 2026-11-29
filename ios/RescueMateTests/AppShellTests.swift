@@ -256,3 +256,72 @@ private final class ScriptedAuth: AuthService {
         #expect(model.data.contacts == contacts)
     }
 }
+
+/// Motion that counts who is listening, so a test sees fall detection start and stop.
+private final class CountingMotion: MotionService {
+    private(set) var listening = 0
+    var isAvailable: Bool { true }
+    func accelerations() -> AsyncStream<AccelerationSample> {
+        listening += 1
+        return AsyncStream { continuation in
+            continuation.onTermination = { _ in Task { @MainActor in self.listening -= 1 } }
+        }
+    }
+}
+
+/// A sensor that stays paired until it is forgotten.
+private final class PairedHeartRate: HeartRateService {
+    let state = Broadcast<SensorConnection>(.connected(PreviewHeartRate.sensor))
+    private(set) var forgotten = 0
+    func scan() -> AsyncStream<[HeartRateSensor]> { AsyncStream { $0.finish() } }
+    func connect(_ sensor: HeartRateSensor) async throws { state.send(.connected(sensor)) }
+    func forget() async {
+        forgotten += 1
+        state.send(.none)
+    }
+    func connection() -> AsyncStream<SensorConnection> { state.stream() }
+    func radio() -> AsyncStream<BluetoothRadio> { AsyncStream { $0.yield(.ready) } }
+    func heartRates() -> AsyncStream<HeartRateSample?> { AsyncStream { _ in } }
+}
+
+@MainActor
+@Suite struct LeavingThePhone {
+    @Test func signOutStopsAutomaticTriggersAndNextAccountDoesNotInheritSensor() async throws {
+        var env = AppEnvironment.preview()
+        let auth = ScriptedAuth()
+        let motion = CountingMotion()
+        let sensor = PairedHeartRate()
+        env.auth = auth
+        env.motion = motion
+        env.heartRate = sensor
+        let model = AppModel(env: env)
+        await model.start()
+        #expect(await eventually { model.phase == .main && motion.listening == 1 })
+        #expect(await eventually { model.sensor == .connected(PreviewHeartRate.sensor) })
+
+        try await model.signOut()
+        #expect(await eventually { model.phase == .signIn })
+        #expect(await eventually { motion.listening == 0 })
+        #expect(sensor.forgotten == 1)
+
+        auth.state.send(.signedIn(AuthUser(id: "someone-else", email: nil, name: nil)))
+        #expect(await eventually { model.phase == .setup })
+        #expect(model.sensor == .none)
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(motion.listening == 0, "nobody's setup is complete, so nothing triggers")
+    }
+
+    @Test func accountDeletionErasesQuarantinedSnapshots() async throws {
+        let env = AppEnvironment.preview()
+        let folder = env.store.fileURL.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let aside = folder.appending(path: "rescuemate.unreadable-1.json")
+        try Data("{\"user\":{\"name\":\"Alex\"}}".utf8).write(to: aside)
+        let model = AppModel(env: env)
+        await model.start()
+        try await model.deleteAccount()
+        #expect(!FileManager.default.fileExists(atPath: aside.path))
+        #expect(try await env.store.load()?.user == nil)
+        #expect(model.storageProblem == nil)
+    }
+}

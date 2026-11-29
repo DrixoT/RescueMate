@@ -114,3 +114,26 @@ import Testing
         #expect(circle.unalertable.map(\.id) == ["b", "c"])
     }
 }
+
+@Suite struct AutomaticTriggers {
+    var owned: AppSnapshot {
+        var data = AppSnapshot(hasSeenOnboarding: true, isSetupComplete: true)
+        data.account = "alex"
+        return data
+    }
+
+    @Test func runOnlyForTheSignedInOwnerOnceSetUp() {
+        #expect(owned.triggersAutomatically(signedIn: "alex"))
+        // Signed out, or someone else signed in: never over the sign-in screen.
+        #expect(!owned.triggersAutomatically(signedIn: nil))
+        #expect(!owned.triggersAutomatically(signedIn: "sam"))
+        // The fresh details a sign-out leaves have protection on by default and nobody's setup.
+        #expect(!AppSnapshot(hasSeenOnboarding: true).triggersAutomatically(signedIn: "alex"))
+        var paused = owned
+        paused.settings.isProtectionOn = false
+        #expect(!paused.triggersAutomatically(signedIn: "alex"))
+        var unfinished = owned
+        unfinished.isSetupComplete = false
+        #expect(!unfinished.triggersAutomatically(signedIn: "alex"))
+    }
+}
