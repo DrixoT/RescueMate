@@ -11,6 +11,7 @@ import {
   Deps, StoredAttempt, StoredEmergency, Task, attemptRef, emergencyRef, newToken, privateRef, sha256,
   smsRouteRef, ts, unconfirmed,
 } from "./store";
+import { isDialable } from "./validation";
 
 // The dispatcher. Every run reads the emergency and its attempts and does
 // whatever is still owed: it is safe to run any number of times, from the
@@ -137,10 +138,28 @@ function webhookUrl(run: Run, fn: string, attemptId: string, token: string): str
   return `${run.d.baseUrl}/${fn}?${query}`;
 }
 
+const NOT_DIALABLE = failureReason("sms", 21211);
+
+/** Records that this contact's number cannot be called or texted; nothing is sent to it. */
+async function undialable(run: Run, attemptId: string, meta: Meta): Promise<false> {
+  if (run.attempts.has(attemptId)) return false;
+  const attempt = {
+    ...meta, status: "failed", failureReason: NOT_DIALABLE, updatedAt: ts(run.d.now()),
+    tokenHash: "", claimedAt: 0, sends: 0, submitted: true, uncertain: false,
+  };
+  await attemptRef(run.ref, attemptId).create(attempt).catch((error: { code?: unknown }) => {
+    if (error.code !== 6) throw error; // ALREADY_EXISTS: another run recorded it
+  });
+  run.attempts.set(attemptId, attempt as StoredAttempt);
+  return false;
+}
+
 function alertContacts(run: Run): Promise<boolean>[] {
   const { emergency, dispatch } = run;
   return dispatch.contacts.flatMap((contact, contactIndex) => {
-    const sms = ensureSent(run, `sms-${contactIndex}`, { contactIndex, channel: "sms", purpose: "alert" },
+    const sms = !isDialable(contact.phone)
+      ? undialable(run, `sms-${contactIndex}`, { contactIndex, channel: "sms", purpose: "alert" })
+      : ensureSent(run, `sms-${contactIndex}`, { contactIndex, channel: "sms", purpose: "alert" },
       "alerting",
       (token) => run.d.telephony.sms(contact.phone, alertText(emergency.person.name, emergency.trigger, emergency.location),
         webhookUrl(run, "twilioMessageStatus", `sms-${contactIndex}`, token)),
@@ -169,6 +188,10 @@ async function callNext(run: Run): Promise<boolean> {
     }
     if (!attempt && run.emergency.firstResponseAt) return false;
     const phone = contacts[i]!.phone;
+    if (!isDialable(phone)) {
+      await undialable(run, id, { contactIndex: i, channel: "call", purpose: "alert" });
+      continue;
+    }
     const previous = i === 0 ? undefined : attemptRef(run.ref, `call-${i - 1}`);
     const guard: Guard = async (tx, emergency) => {
       if (emergency.firstResponseAt) return false;
@@ -208,7 +231,7 @@ function allClear(run: Run): Promise<boolean>[] {
     const alerts = ["sms", "call", "push"].flatMap((channel) => run.attempts.get(`${channel}-${contactIndex}`) ?? []);
     if (alerts.some((attempt) => inFlight(attempt, now))) return [Promise.resolve(true)];
     const alerted = alerts.some((attempt) => (attempt.submitted && attempt.status !== "failed") || mayHaveSent(attempt));
-    if (!alerted) return [];
+    if (!alerted || !isDialable(contact.phone)) return [];
     const id = `clear-${contactIndex}`;
     return [ensureSent(run, id, { contactIndex, channel: "sms", purpose: "allClear" }, "resolved",
       (token) => run.d.telephony.sms(contact.phone, allClearText(run.emergency.person.name),

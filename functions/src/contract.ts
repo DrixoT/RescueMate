@@ -69,9 +69,12 @@ export interface EmergencyContact {
   /** 1–100 characters. */
   name: string;
   /**
-   * E.164 (`+` and up to 15 digits) of a landline, mobile or VoIP number.
-   * Premium-rate, shared-cost, toll-free, personal, pager and short-code
-   * numbers are rejected.
+   * E.164 (`+` and up to 15 digits) of a landline, mobile or VoIP number,
+   * at most 32 characters. Premium-rate, shared-cost, toll-free, personal,
+   * pager, short-code and invalid numbers are not dialable: such a contact
+   * keeps its place, nothing is sent to it, and once alerting its `sms-{i}`
+   * and `call-{i}` attempts are failed with "This phone number is not
+   * valid." The arm is refused (invalid) only when no contact is dialable.
    */
   phone: string;
   /** 1–80 characters, for example "Mother". */
@@ -310,8 +313,8 @@ export type AttemptStatus =
  * - texted: the carrier took the text. delivered: the handset confirmed it.
  * - reached: the contact pressed 1 on the call or replied to the text.
  * - noAnswer: the call ended (busy, unanswered, voicemail, hung up) without 1.
- * - failed: the provider refused or lost it, or it was never sent because the
- *   owner marked safe first; see failureReason.
+ * - failed: the provider refused or lost it, or it was never sent (the owner
+ *   marked safe first, or the number is not dialable); see failureReason.
  * Calls go one contact at a time and stop once any contact responds. Texts
  * go to everyone at once.
  */

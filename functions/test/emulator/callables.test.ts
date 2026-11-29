@@ -7,7 +7,8 @@ import { assertFails, assertSucceeds, initializeTestEnvironment } from "@firebas
 import { doc, getDoc } from "firebase/firestore";
 import { HttpsError } from "firebase-functions/v2/https";
 import { HOUR, MINUTE } from "../../src/state";
-import { armRequest, attempts, db, emergency, uid, world } from "./helpers";
+import { callStatusWebhook } from "../../src/webhooks";
+import { PHONES, armRequest, attempts, db, emergency, twilioRequest, uid, world } from "./helpers";
 
 /** Checks a refusal's code, contract reason and, optionally, its message and status. */
 const refused = (code: string, reason: string, message?: RegExp | string, status?: string) =>
@@ -474,4 +475,52 @@ test("failedEmergencyCanBeResolvedAndSharedMedicalAccessEnds", async () => {
   assert.equal(stored?.nextCheckAt, undefined, "nothing more to do");
   assert.equal(w.telephony.sent.filter((s) => /safe/.test(s.body ?? "")).length, 0,
     "no alert could have reached anyone, so nobody is told it is over");
+});
+
+test("oneUnsupportedSavedContactDoesNotSilenceTheValidCircle", async () => {
+  const w = world();
+  const owner = uid();
+  const contacts = [
+    { name: "Ana", phone: PHONES[0], relationship: "Friend" },
+    { name: "Short", phone: "+1234567", relationship: "Friend" }, // passes the app's shape check only
+    { name: "Hotline", phone: "+18005551234", relationship: "Work" }, // toll-free
+    { name: "Ben", phone: PHONES[1], relationship: "Brother" },
+  ];
+  const request = armRequest(w.clock, { contacts });
+  assert.equal((await callables.armEmergency(w.deps, owner, request)).status, "armed");
+  const snapshot = (await db.doc(`users/${owner}/emergencies/${request.id}/private/dispatch`).get()).data();
+  assert.deepEqual(snapshot?.contacts.map((c: { phone: string }) => c.phone), contacts.map((c) => c.phone),
+    "every contact keeps its place, so attempts line up with the app's circle");
+  assert.deepEqual(await attempts(owner, request.id), {}, "nothing shows during the countdown");
+
+  w.clock.tick(2 * MINUTE);
+  const task = { uid: owner, id: request.id };
+  await advance(w.deps, task);
+  const failedAsInvalid = async (channel: string) => {
+    const a = await attempts(owner, request.id);
+    for (const i of [1, 2]) {
+      assert.equal(a[`${channel}-${i}`]?.status, "failed", `${channel}-${i}`);
+      assert.equal(a[`${channel}-${i}`]?.failureReason, "This phone number is not valid.");
+      assert.equal(a[`${channel}-${i}`]?.contactIndex, i);
+    }
+  };
+  await failedAsInvalid("sms");
+  assert.equal(w.telephony.to(PHONES[0]!, "sms").length, 1);
+  assert.equal(w.telephony.to(PHONES[1]!, "sms").length, 1, "the valid circle is alerted");
+  assert.ok(w.telephony.sent.every((s) => s.to === PHONES[0] || s.to === PHONES[1]), "no request to a bad number");
+  const call = w.telephony.to(PHONES[0]!, "call")[0]!;
+  const { req, res } = twilioRequest(call.urls[1]!, { CallSid: call.sid, CallStatus: "no-answer" });
+  await callStatusWebhook(w.webhooks, req, res);
+  await advance(w.deps, task);
+  assert.equal(w.telephony.to(PHONES[1]!, "call").length, 1, "the call chain skips the bad numbers");
+  await failedAsInvalid("call");
+  assert.equal((await emergency(owner, request.id))?.status, "alerting");
+
+  await callables.resolveEmergency(w.deps, owner, { id: request.id, outcome: "safe" });
+  await advance(w.deps, task);
+  assert.ok(w.telephony.sent.every((s) => s.to === PHONES[0] || s.to === PHONES[1]), "no all-clear to a bad number");
+
+  // Refused only when nobody in the circle can be reached.
+  await assert.rejects(callables.armEmergency(w.deps, uid(), armRequest(w.clock, { contacts: contacts.slice(1, 3) })),
+    refused("invalid-argument", "invalid", "Invalid contact phone."));
 });
