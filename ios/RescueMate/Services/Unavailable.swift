@@ -40,19 +40,26 @@ struct UnavailableAlertDispatcher: AlertDispatcher {
     private var error: ServiceUnavailable {
         unavailable("Alerts can't reach your circle from this build. Call them directly.")
     }
-    func arm(_ request: ArmRequest, senderName: String, circle: [EmergencyContact], medical: MedicalProfile?) async throws {
+    func arm(_ request: ArmRequest, senderName: String, circle: [EmergencyContact],
+             medical: MedicalProfile?) async throws -> EmergencyReply {
         throw error
     }
-    func cancel(eventID: String) async throws { throw error }
-    func alertNow(eventID: String) async throws { throw error }
-    func updateLocation(eventID: String, _ location: Coordinate) async throws { throw error }
-    func resolve(eventID: String, outcome: EmergencyOutcome) async throws { throw error }
-    func status(eventID: String, circle: [EmergencyContact]) -> AsyncStream<[ContactAttempt]> { finished() }
+    func cancel(eventID: String, owner: String?) async throws -> EmergencyReply { throw error }
+    func alertNow(eventID: String, owner: String?) async throws -> EmergencyReply { throw error }
+    func updateLocation(eventID: String, owner: String?, _ location: Coordinate) async throws { throw error }
+    func resolve(eventID: String, owner: String?, outcome: EmergencyOutcome) async throws -> EmergencyReply {
+        throw error
+    }
+    func status(eventID: String, owner: String?, circle: [EmergencyContact]) -> AsyncStream<EmergencyProgress.Update> {
+        finished()
+    }
 }
 
 extension AlertDispatcher {
     /// The unavailable dispatcher and offline test doubles have no receipt progress to report.
-    func allClear(eventID: String, circle: [EmergencyContact]) -> AsyncStream<AllClearProgress> { finished() }
+    func allClear(eventID: String, owner: String?, circle: [EmergencyContact]) -> AsyncStream<AllClearProgress> {
+        finished()
+    }
 }
 
 struct UnavailablePush: CloudPush {

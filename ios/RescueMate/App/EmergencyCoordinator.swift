@@ -10,6 +10,8 @@ struct AlertContext {
     /// `nil` when the person does not share their medical details.
     var medical: MedicalProfile?
     var countdownSeconds: Int
+    /// The account these details are bound to; `nil` before any account has signed in on them.
+    var account: String? = nil
 }
 
 /// Runs `EmergencyMachine` against the real world: one input at a time, persisting before the screen
@@ -126,8 +128,9 @@ final class EmergencyCoordinator {
     private func send(_ input: EmergencyMachine.Input) { inbox.yield(input) }
 
     private func trigger(_ kind: TriggerKind) {
+        let context = context()
         send(.trigger(kind, id: UUID().uuidString, at: env.clock.now(), location: lastKnownLocation(),
-                      hasCircle: !context().circle.isEmpty))
+                      hasCircle: !context.circle.isEmpty, owner: context.account))
     }
 
     /// The sensor dropped or lost skin contact: no number on screen is current, and the analyzer starts over
@@ -159,23 +162,23 @@ final class EmergencyCoordinator {
             let context = context()
             // A retry minutes later must not tell the circle the person is where they were at the trigger.
             if let location = request.location, !location.isFresh(at: env.clock.now()) { request.location = nil }
-            call(request.eventID, ok: { .armed(eventID: $0, deadline: request.deadline) },
-                 failed: EmergencyMachine.Input.armFailed) { [weak self] in
-                try await alerts.arm(request, senderName: context.senderName, circle: context.circle,
-                                     medical: context.medical)
+            request.ownerUID = EmergencyAccount.sender(owner: request.ownerUID, holder: context.account)
+            call(request.eventID, .arm, armedFor: request.deadline) { [weak self] in
+                let reply = try await alerts.arm(request, senderName: context.senderName, circle: context.circle,
+                                                 medical: context.medical)
                 if let location = request.location { self?.shared(location, eventID: request.eventID) }
+                return reply
             }
         case .alertNowRemote(let id):
-            call(id, ok: { .armed(eventID: $0) }, failed: EmergencyMachine.Input.dispatchFailed) {
-                try await alerts.alertNow(eventID: id)
-            }
+            let owner = sender(of: id)
+            call(id, .alertNow) { try await alerts.alertNow(eventID: id, owner: owner) }
         case .cancelRemote(let id):
-            call(id, ok: EmergencyMachine.Input.resolutionDelivered, failed: EmergencyMachine.Input.dispatchFailed) {
-                try await alerts.cancel(eventID: id)
-            }
+            let owner = sender(of: id)
+            call(id, .cancel) { try await alerts.cancel(eventID: id, owner: owner) }
         case .resolveRemote(let id, let outcome):
-            call(id, ok: EmergencyMachine.Input.resolutionDelivered, failed: EmergencyMachine.Input.dispatchFailed) {
-                try await alerts.resolve(eventID: id, outcome: outcome)
+            let owner = sender(of: id)
+            call(id, outcome == .cancelled ? .cancel : .resolve) {
+                try await alerts.resolve(eventID: id, owner: owner, outcome: outcome)
             }
         case .scheduleDeadlineNotification(let date):
             guard let id = state.event?.id else { return }
@@ -199,8 +202,9 @@ final class EmergencyCoordinator {
             jobs[.location] = Task { [weak self, alerts] in
                 for await location in updates {
                     guard let id = self?.state.event?.id else { continue }
+                    let owner = self?.sender(of: id)
                     do {
-                        try await alerts.updateLocation(eventID: id, location)
+                        try await alerts.updateLocation(eventID: id, owner: owner, location)
                         self?.shared(location, eventID: id)
                     } catch {}
                 }
@@ -225,21 +229,31 @@ final class EmergencyCoordinator {
         }
     }
 
-    /// Runs a backend call off the loop and reports its answer as an input: a refusal is permanent,
-    /// anything else is a transient failure the machine retries.
-    private func call(_ id: String, ok: @escaping (String) -> EmergencyMachine.Input,
-                      failed: @escaping (String, String) -> EmergencyMachine.Input,
-                      _ work: @escaping () async throws -> Void) {
-        Task { [weak self] in
+    /// Runs a backend call off the loop and reports its answer as an input naming the call: the reply is
+    /// checked against what that call can return (`Input.reply`), a refusal is permanent, anything else is a
+    /// transient failure the machine retries.
+    private func call(_ id: String, _ remote: RemoteCall, armedFor deadline: Date? = nil,
+                      _ work: @escaping () async throws -> EmergencyReply) {
+        Task { [weak self, clock = env.clock] in
             do {
-                try await work()
-                self?.send(ok(id))
+                let reply = try await work()
+                self?.send(.reply(reply, to: remote, eventID: id, armedFor: deadline, at: clock.now()))
             } catch AlertDispatchError.refused(let code, let message) {
-                self?.send(.refused(eventID: id, Refusal(code: code, message: message)))
+                self?.send(.refused(eventID: id, Refusal(code: code, message: message), call: remote))
             } catch {
-                self?.send(failed(id, error.localizedDescription))
+                let reason = error.localizedDescription
+                self?.send(remote == .arm ? .armFailed(eventID: id, reason: reason)
+                                          : .dispatchFailed(eventID: id, reason: reason, call: remote))
             }
         }
+    }
+
+    /// The account an emergency's calls go out as (`EmergencyAccount.sender`), for the current emergency or
+    /// an outbox entry.
+    private func sender(of id: String) -> String? {
+        let event = snapshot.outbox.first { $0.id == id }?.record.event
+            ?? snapshot.current.event.flatMap { $0.id == id ? $0 : nil }
+        return EmergencyAccount.sender(owner: event?.ownerUID, holder: context().account)
     }
 
     private func shared(_ location: Coordinate, eventID: String) {
@@ -280,12 +294,18 @@ final class EmergencyCoordinator {
             guard statusEventID != event.id else { break }
             statusEventID = event.id
             jobs[.status]?.cancel()
-            let updates = env.alerts.status(eventID: event.id, circle: context().circle)
+            let updates = env.alerts.status(eventID: event.id, owner: sender(of: event.id), circle: context().circle)
             jobs[.status] = Task { [weak self, clock = env.clock] in
-                for await attempts in updates {
+                for await update in updates {
                     guard let self, !Task.isCancelled else { return }
-                    if activeEventID == event.id {
-                        send(.attemptsUpdated(eventID: event.id, attempts, at: clock.now()))
+                    switch update {
+                    case .attempts(let attempts):
+                        if activeEventID == event.id {
+                            send(.attemptsUpdated(eventID: event.id, attempts, at: clock.now()))
+                        }
+                    case .ended(let outcome):
+                        // Also while this phone's all-clear is waiting: the machine matches it by id.
+                        send(.endedRemotely(eventID: event.id, outcome, at: clock.now()))
                     }
                 }
             }
@@ -309,7 +329,7 @@ final class EmergencyCoordinator {
             return
         }
         guard jobs[.allClear] == nil else { return }
-        let updates = env.alerts.allClear(eventID: event.id, circle: context().circle)
+        let updates = env.alerts.allClear(eventID: event.id, owner: sender(of: event.id), circle: context().circle)
         jobs[.allClear] = Task { [weak self] in
             for await progress in updates {
                 guard let self, !Task.isCancelled else { return }

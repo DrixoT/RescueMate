@@ -4,61 +4,67 @@ import RescueMateCore
 
 /// The real dead-man switch: each machine effect is one callable in `functions/`, and progress is a live read
 /// of the emergency the server writes. Every mutating call is idempotent per event id, so a retry re-sends
-/// the same id and nothing goes out twice.
+/// the same id and nothing goes out twice. Every call and read goes out only as the emergency's owner.
 final class FirebaseAlertDispatcher: AlertDispatcher {
     nonisolated private struct IDRequest: Encodable, Sendable { var id: String }
     nonisolated private struct LocationRequest: Encodable, Sendable { var id: String; var location: ArmPayload.Location }
     nonisolated private struct ResolveRequest: Encodable, Sendable { var id: String; var outcome = "safe" }
-    /// `EmergencyResponse`; the app only needs to know the call was accepted.
-    nonisolated private struct Reply: Decodable, Sendable { var status: String }
 
     private let backend = Backend()
     private var watches: [String: ProgressWatch] = [:]
 
-    func arm(_ request: ArmRequest, senderName: String, circle: [EmergencyContact], medical: MedicalProfile?) async throws {
+    func arm(_ request: ArmRequest, senderName: String, circle: [EmergencyContact],
+             medical: MedicalProfile?) async throws -> EmergencyReply {
         guard let payload = ArmPayload(request, senderName: senderName, circle: circle, medical: medical,
                                        locale: Locale.current.identifier(.bcp47)) else {
             throw AlertDispatchError.refused(code: "invalid", message: "This kind of alert can't be sent.")
         }
-        let _: Reply = try await backend.call("armEmergency", payload)
+        return try await backend.call("armEmergency", payload, sendsAs: Self.only(request.ownerUID))
     }
 
-    func cancel(eventID: String) async throws {
-        let _: Reply = try await backend.call("cancelEmergency", IDRequest(id: eventID.lowercased()))
+    func cancel(eventID: String, owner: String?) async throws -> EmergencyReply {
+        try await backend.call("cancelEmergency", IDRequest(id: eventID.lowercased()), sendsAs: Self.only(owner))
     }
 
-    func alertNow(eventID: String) async throws {
-        let _: Reply = try await backend.call("alertNow", IDRequest(id: eventID.lowercased()))
+    func alertNow(eventID: String, owner: String?) async throws -> EmergencyReply {
+        try await backend.call("alertNow", IDRequest(id: eventID.lowercased()), sendsAs: Self.only(owner))
     }
 
-    func updateLocation(eventID: String, _ location: Coordinate) async throws {
+    func updateLocation(eventID: String, owner: String?, _ location: Coordinate) async throws {
         let fix = ArmPayload.Location(latitude: location.latitude, longitude: location.longitude,
                                       accuracy: location.accuracy >= 0 ? location.accuracy : nil)
-        let _: Reply = try await backend.call("updateEmergencyLocation",
-                                              LocationRequest(id: eventID.lowercased(), location: fix))
+        let _: EmergencyReply = try await backend.call("updateEmergencyLocation",
+                                                       LocationRequest(id: eventID.lowercased(), location: fix),
+                                                       sendsAs: Self.only(owner))
     }
 
-    func resolve(eventID: String, outcome: EmergencyOutcome) async throws {
+    func resolve(eventID: String, owner: String?, outcome: EmergencyOutcome) async throws -> EmergencyReply {
         switch outcome {
-        case .cancelled: try await cancel(eventID: eventID)
+        case .cancelled:
+            return try await cancel(eventID: eventID, owner: owner)
         case .markedSafe:
-            let _: Reply = try await backend.call("resolveEmergency", ResolveRequest(id: eventID.lowercased()))
+            return try await backend.call("resolveEmergency", ResolveRequest(id: eventID.lowercased()),
+                                          sendsAs: Self.only(owner))
         }
     }
 
-    func status(eventID: String, circle: [EmergencyContact]) -> AsyncStream<[ContactAttempt]> {
-        progress(eventID) { $0.alertProgress(circle: circle) }
+    func status(eventID: String, owner: String?, circle: [EmergencyContact]) -> AsyncStream<EmergencyProgress.Update> {
+        progress(eventID, owner: owner) { $0.alertProgress(circle: circle) }
     }
 
-    func allClear(eventID: String, circle: [EmergencyContact]) -> AsyncStream<AllClearProgress> {
-        progress(eventID) { $0.allClearProgress(circle: circle) }
+    func allClear(eventID: String, owner: String?, circle: [EmergencyContact]) -> AsyncStream<AllClearProgress> {
+        progress(eventID, owner: owner) { $0.allClearProgress(circle: circle) }
+    }
+
+    nonisolated private static func only(_ owner: String?) -> @Sendable (String) -> Bool {
+        { EmergencyAccount.maySend(as: owner, signedIn: $0) }
     }
 
     private func progress<Value: Equatable & Sendable>(
-        _ eventID: String, project: @escaping (ProgressWatch) -> Value?
+        _ eventID: String, owner: String?, project: @escaping (ProgressWatch) -> Value?
     ) -> AsyncStream<Value> {
         let id = eventID.lowercased()
-        let watch = watches[id] ?? ProgressWatch(eventID: id)
+        let watch = watches[id] ?? ProgressWatch(eventID: id, owner: owner)
         watches[id] = watch
         return watch.stream(project: project) { [weak self] in self?.watches[id] = nil }
     }
@@ -66,9 +72,11 @@ final class FirebaseAlertDispatcher: AlertDispatcher {
 
 /// Listens to `users/{uid}/emergencies/{id}`, its `attempts` and its `private/dispatch` snapshot (the armed
 /// contacts, whose order the attempts refer to), and yields the joined progress whenever it changes.
-/// A listener error is logged by its code and every listener restarts after a growing pause.
+/// A listener error is logged by its code and every listener restarts after a growing pause. It listens only
+/// while signed in as the emergency's owner, and waits (restarting) otherwise.
 private final class ProgressWatch {
     private let eventID: String
+    private let owner: String?
     private var observers: [UUID: (ProgressWatch) -> Void] = [:]
     private var listeners: [any ListenerRegistration] = []
     private var restart: Task<Void, Never>?
@@ -81,8 +89,9 @@ private final class ProgressWatch {
     private var attempts: [RemoteAttempt] = []
     private var attemptsLoaded = false
 
-    init(eventID: String) {
+    init(eventID: String, owner: String?) {
         self.eventID = eventID
+        self.owner = owner
     }
 
     func stream<Value: Equatable & Sendable>(project: @escaping (ProgressWatch) -> Value?,
@@ -114,7 +123,9 @@ private final class ProgressWatch {
 
     private func start() {
         guard !isStopped else { return }
-        guard let uid = try? FirebaseCloud.uid() else { return scheduleRestart() }
+        guard let uid = try? FirebaseCloud.uid(), EmergencyAccount.maySend(as: owner, signedIn: uid) else {
+            return scheduleRestart()
+        }
         let emergency = Firestore.firestore().document("users/\(uid)/emergencies/\(eventID)")
         listeners = [
             emergency.addSnapshotListener { [weak self] snapshot, error in
@@ -183,10 +194,10 @@ private final class ProgressWatch {
         for observe in observers.values { observe(self) }
     }
 
-    func alertProgress(circle: [EmergencyContact]) -> [ContactAttempt]? {
-        guard let status, let armedContacts else { return nil }
-        return EmergencyProgress.attempts(status: status, armedPhones: armedContacts.map(\.phone), circle: circle,
-                                          attempts: attempts, failureReason: failureReason, at: .now)
+    func alertProgress(circle: [EmergencyContact]) -> EmergencyProgress.Update? {
+        guard let status else { return nil }
+        return EmergencyProgress.update(status: status, armedPhones: armedContacts?.map(\.phone), circle: circle,
+                                        attempts: attempts, failureReason: failureReason, at: .now)
     }
 
     func allClearProgress(circle: [EmergencyContact]) -> AllClearProgress? {

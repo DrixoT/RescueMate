@@ -84,26 +84,45 @@ final class PreviewAlertDispatcher: AlertDispatcher {
     private let allClearPartiallyFails: Bool
     private var circles: [String: [EmergencyContact]] = [:]
     private var runs: [String: Task<Void, Never>] = [:]
-    private var statuses: [String: Broadcast<[ContactAttempt]>] = [:]
+    private var statuses: [String: Broadcast<EmergencyProgress.Update>] = [:]
 
     init(allClearPartiallyFails: Bool) {
         self.allClearPartiallyFails = allClearPartiallyFails
     }
 
-    func arm(_ request: ArmRequest, senderName: String, circle: [EmergencyContact], medical: MedicalProfile?) async throws {
+    func arm(_ request: ArmRequest, senderName: String, circle: [EmergencyContact],
+             medical: MedicalProfile?) async throws -> EmergencyReply {
         circles[request.eventID] = circle
         start(request.eventID, at: request.deadline)
+        return reply(request.eventID, request.deadline <= .now ? "alerting" : "armed")
     }
 
-    func cancel(eventID: String) async throws { runs[eventID]?.cancel() }
-    func alertNow(eventID: String) async throws { start(eventID, at: .now) }
-    func updateLocation(eventID: String, _ location: Coordinate) async throws {}
-    func resolve(eventID: String, outcome: EmergencyOutcome) async throws { runs[eventID]?.cancel() }
-    func status(eventID: String, circle: [EmergencyContact]) -> AsyncStream<[ContactAttempt]> {
+    func cancel(eventID: String, owner: String?) async throws -> EmergencyReply {
+        runs[eventID]?.cancel()
+        return reply(eventID, "cancelled")
+    }
+
+    func alertNow(eventID: String, owner: String?) async throws -> EmergencyReply {
+        start(eventID, at: .now)
+        return reply(eventID, "alerting")
+    }
+
+    func updateLocation(eventID: String, owner: String?, _ location: Coordinate) async throws {}
+
+    func resolve(eventID: String, owner: String?, outcome: EmergencyOutcome) async throws -> EmergencyReply {
+        runs[eventID]?.cancel()
+        return reply(eventID, outcome == .cancelled ? "cancelled" : "resolved")
+    }
+
+    func status(eventID: String, owner: String?, circle: [EmergencyContact]) -> AsyncStream<EmergencyProgress.Update> {
         broadcast(eventID).stream()
     }
 
-    func allClear(eventID: String, circle: [EmergencyContact]) -> AsyncStream<AllClearProgress> {
+    private func reply(_ eventID: String, _ status: String) -> EmergencyReply {
+        EmergencyReply(id: eventID.lowercased(), status: status)
+    }
+
+    func allClear(eventID: String, owner: String?, circle: [EmergencyContact]) -> AsyncStream<AllClearProgress> {
         let contacts = circles[eventID] ?? circle
         let failedID = allClearPartiallyFails ? contacts.last?.id : nil
         return AsyncStream { continuation in
@@ -125,9 +144,9 @@ final class PreviewAlertDispatcher: AlertDispatcher {
         }
     }
 
-    private func broadcast(_ eventID: String) -> Broadcast<[ContactAttempt]> {
+    private func broadcast(_ eventID: String) -> Broadcast<EmergencyProgress.Update> {
         if let existing = statuses[eventID] { return existing }
-        let created = Broadcast<[ContactAttempt]>(replaysLatest: true)
+        let created = Broadcast<EmergencyProgress.Update>(replaysLatest: true)
         statuses[eventID] = created
         return created
     }
@@ -148,11 +167,13 @@ final class PreviewAlertDispatcher: AlertDispatcher {
     }
 
     /// Waits, then sends everyone's status. `false` when the run was cancelled meanwhile.
-    private func publish(_ status: Broadcast<[ContactAttempt]>, _ circle: [EmergencyContact], after seconds: Double,
-                         _ statusFor: (Int) -> ContactAttempt.Status) async -> Bool {
+    private func publish(_ status: Broadcast<EmergencyProgress.Update>, _ circle: [EmergencyContact],
+                         after seconds: Double, _ statusFor: (Int) -> ContactAttempt.Status) async -> Bool {
         try? await Task.sleep(for: .seconds(seconds))
         guard !Task.isCancelled else { return false }
-        status.send(circle.indices.map { ContactAttempt(contactID: circle[$0].id, status: statusFor($0), updatedAt: .now) })
+        status.send(.attempts(circle.indices.map {
+            ContactAttempt(contactID: circle[$0].id, status: statusFor($0), updatedAt: .now)
+        }))
         return true
     }
 }
