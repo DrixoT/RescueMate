@@ -271,7 +271,7 @@ struct SOSCore: View {
                         },
                         onTrigger: {
                             triggered = true
-                            eclipse.state = .countdown
+                            eclipse.state = .countdown(start: .now, deadline: .now.addingTimeInterval(10))
                         }
                     )
                     if triggered {

@@ -266,6 +266,8 @@ struct GuardView: View {
                 .padding(.horizontal, Spacing.gutter)
                 .padding(.top, Spacing.s)
                 .padding(.bottom, Spacing.xxl)
+                // Fixing the banner's item brings up the next on a spring; the tiles move with it.
+                .animation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion), value: model.readiness.first?.id)
                 .id(Self.cardsAnchor)
             }
             .scrollContentBackground(.hidden)
