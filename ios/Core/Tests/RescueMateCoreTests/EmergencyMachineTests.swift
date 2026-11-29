@@ -204,7 +204,7 @@ private let trigger = Input.trigger(.fallDetected, id: "e1", at: t0, location: h
     private func expectAllClear(_ inputs: Input..., at resolvedAt: Date) {
         var snapshot = EmergencySnapshot(current: countdown(.confirmed))
         var effects: [Effect] = []
-        for input in [.userIsOK(at: resolvedAt)] + inputs + [.refused(eventID: "e1", alreadyAlerting)] {
+        for input in [.userIsOK(at: resolvedAt)] + inputs + [.refused(eventID: "e1", alreadyAlerting, call: .cancel)] {
             let result = machine.reduce(snapshot, input)
             snapshot = result.snapshot
             effects = result.effects
@@ -221,20 +221,20 @@ private let trigger = Input.trigger(.fallDetected, id: "e1", at: t0, location: h
 
     @Test func rejectedAfterTheLocalDeadline() {
         // The rejection arrives a minute later, after failures and a retry.
-        expectAllClear(.dispatchFailed(eventID: "e1", reason: "timeout"), .retryDue(eventID: "e1", at: after(90)),
+        expectAllClear(.dispatchFailed(eventID: "e1", reason: "timeout", call: .cancel), .retryDue(eventID: "e1", at: after(90)),
                        at: after(55))
     }
 
     @Test func rejectedAfterTheScreenWasDismissed() {
         let (result, effects) = run(countdown(.confirmed), .userIsOK(at: after(30)), .dismiss,
-                                    .refused(eventID: "e1", alreadyAlerting))
+                                    .refused(eventID: "e1", alreadyAlerting, call: .cancel))
         #expect(result == snapshot(.idle, [pending(.markedSafe, at: after(30))]))
         #expect(effects.suffix(2) == [.resolveRemote(eventID: "e1", .markedSafe), .archive(record(.markedSafe, at: after(30)))])
     }
 
     @Test func anAllClearRefusedAsAlreadyAlertingIsNotRewrittenAndLeavesTheOutbox() {
         let outbox = [pending(.markedSafe, at: after(90))]
-        let (result, effects) = run(.idle, outbox: outbox, .refused(eventID: "e1", alreadyAlerting))
+        let (result, effects) = run(.idle, outbox: outbox, .refused(eventID: "e1", alreadyAlerting, call: .resolve))
         #expect(result == snapshot(.idle))
         #expect(!effects.contains { if case .archive = $0 { true } else { false } })
     }
@@ -242,12 +242,12 @@ private let trigger = Input.trigger(.fallDetected, id: "e1", at: t0, location: h
     @Test func anAllClearRefusedAsNotAlertedBecomesACancel() {
         // The local deadline passed but the backend is still counting down: it would alert, so stop it.
         let notAlerted = Refusal(code: Refusal.notAlerted, message: "Contacts have not been alerted.")
-        let (result, effects) = run(alerting(.confirmed), .markSafe(at: after(61)), .refused(eventID: "e1", notAlerted))
+        let (result, effects) = run(alerting(.confirmed), .markSafe(at: after(61)), .refused(eventID: "e1", notAlerted, call: .resolve))
         #expect(result == snapshot(.resolved(event, outcome: .cancelled, at: after(61), remote: .pending),
                                    [pending(.cancelled, at: after(61))]))
         #expect(effects.suffix(2) == [.cancelRemote(eventID: "e1"), .archive(record(.cancelled, at: after(61)))])
 
-        let (delivered, _) = run(result.current, outbox: result.outbox, .resolutionDelivered(eventID: "e1"))
+        let (delivered, _) = run(result.current, outbox: result.outbox, .resolutionDelivered(eventID: "e1", call: .cancel))
         #expect(delivered.current.resolutionDelivery == .delivered)
     }
 }
@@ -258,20 +258,20 @@ private let trigger = Input.trigger(.fallDetected, id: "e1", at: t0, location: h
     private let cancel = [pending(.cancelled, at: after(10))]
 
     @Test func deliveryClearsTheEntryAndConfirmsTheScreen() {
-        #expect(run(resolved, outbox: cancel, .resolutionDelivered(eventID: "e1")).0 ==
+        #expect(run(resolved, outbox: cancel, .resolutionDelivered(eventID: "e1", call: .cancel)).0 ==
                 snapshot(.resolved(event, outcome: .cancelled, at: after(10), remote: .confirmed)))
     }
 
     @Test func aFailedCancelIsRetriedUntilDelivered() {
-        let (result, effects) = run(resolved, outbox: cancel, .dispatchFailed(eventID: "e1", reason: "offline"),
-                                    .retryDue(eventID: "e1", at: after(12)), .resolutionDelivered(eventID: "e1"))
+        let (result, effects) = run(resolved, outbox: cancel, .dispatchFailed(eventID: "e1", reason: "offline", call: .cancel),
+                                    .retryDue(eventID: "e1", at: after(12)), .resolutionDelivered(eventID: "e1", call: .cancel))
         #expect(result == snapshot(.resolved(event, outcome: .cancelled, at: after(10), remote: .confirmed)))
         #expect(effects.contains(.retryDispatch(eventID: "e1", after: .seconds(2))))
         #expect(effects.contains(.cancelRemote(eventID: "e1")))
     }
 
     @Test func survivesDismiss() {
-        let (result, effects) = run(resolved, outbox: cancel, .dismiss, .dispatchFailed(eventID: "e1", reason: "offline"),
+        let (result, effects) = run(resolved, outbox: cancel, .dismiss, .dispatchFailed(eventID: "e1", reason: "offline", call: .cancel),
                                     .retryDue(eventID: "e1", at: after(20)))
         #expect(result == snapshot(.idle, [pending(.cancelled, at: after(10), failures: 1)]))
         #expect(effects.last == .cancelRemote(eventID: "e1"))
@@ -281,7 +281,7 @@ private let trigger = Input.trigger(.fallDetected, id: "e1", at: t0, location: h
         let second = EmergencyEvent(id: "e2", kind: .fallDetected, triggeredAt: after(30), location: nil)
         let (result, effects) = run(resolved, outbox: cancel,
                                     .trigger(.fallDetected, id: "e2", at: after(30), location: nil, hasCircle: true),
-                                    .retryDue(eventID: "e1", at: after(31)), .resolutionDelivered(eventID: "e1"))
+                                    .retryDue(eventID: "e1", at: after(31)), .resolutionDelivered(eventID: "e1", call: .cancel))
         #expect(result == snapshot(.countdown(second, deadline: after(90), remote: .pending)))
         #expect(effects.contains(.cancelRemote(eventID: "e1")))
     }
@@ -328,7 +328,7 @@ private let trigger = Input.trigger(.fallDetected, id: "e1", at: t0, location: h
     @Test func aRefusedArmInTheCountdownStopsRetryingAndOffersTheDirectCallAtTheDeadline() {
         for refusal in permanentRefusals {
             let (refused, effects) = run(countdown(.failing(attempts: 2, reason: "offline")),
-                                         .refused(eventID: "e1", refusal), .retryDue(eventID: "e1", at: after(10)),
+                                         .refused(eventID: "e1", refusal, call: .arm), .retryDue(eventID: "e1", at: after(10)),
                                          .connectivityRestored(at: after(11)), .armFailed(eventID: "e1", reason: "late"),
                                          .deadlineReached(at: deadline))
             #expect(refused.current == alerting(.refused(refusal)), "\(refusal.code)")
@@ -340,8 +340,8 @@ private let trigger = Input.trigger(.fallDetected, id: "e1", at: t0, location: h
 
     @Test func aRefusedAlertNowInAlertingStopsRetrying() {
         for refusal in permanentRefusals {
-            let (result, effects) = run(countdown(.confirmed), .alertNow(at: after(10)), .refused(eventID: "e1", refusal),
-                                        .dispatchFailed(eventID: "e1", reason: "late"),
+            let (result, effects) = run(countdown(.confirmed), .alertNow(at: after(10)), .refused(eventID: "e1", refusal, call: .alertNow),
+                                        .dispatchFailed(eventID: "e1", reason: "late", call: .alertNow),
                                         .retryDue(eventID: "e1", at: after(20)), .connectivityRestored(at: after(21)))
             #expect(result.current == alerting(.refused(refusal), since: after(10)), "\(refusal.code)")
             #expect(result.current.canFallBackToDirectCall)
@@ -353,7 +353,7 @@ private let trigger = Input.trigger(.fallDetected, id: "e1", at: t0, location: h
         for refusal in permanentRefusals.filter({ $0.code != Refusal.notAlerted }) + [alreadyAlerting] {
             let resolved = EmergencyState.resolved(event, outcome: .markedSafe, at: after(90), remote: .failing(attempts: 1, reason: "x"))
             let (result, effects) = run(resolved, outbox: [pending(.markedSafe, at: after(90), failures: 1)],
-                                        .refused(eventID: "e1", refusal), .retryDue(eventID: "e1", at: after(95)))
+                                        .refused(eventID: "e1", refusal, call: .resolve), .retryDue(eventID: "e1", at: after(95)))
             #expect(result == snapshot(.resolved(event, outcome: .markedSafe, at: after(90), remote: .refused(refusal))),
                     "\(refusal.code)")
             #expect(result.current.resolutionDelivery == .refused(refusal))
@@ -364,10 +364,10 @@ private let trigger = Input.trigger(.fallDetected, id: "e1", at: t0, location: h
     @Test func aRefusedCancelLeavesTheOutboxAndKeepsItsReason() {
         for refusal in permanentRefusals {
             let resolved = EmergencyState.resolved(event, outcome: .cancelled, at: after(10), remote: .pending)
-            let (shown, _) = run(resolved, outbox: [pending(.cancelled, at: after(10))], .refused(eventID: "e1", refusal))
+            let (shown, _) = run(resolved, outbox: [pending(.cancelled, at: after(10))], .refused(eventID: "e1", refusal, call: .cancel))
             #expect(shown == snapshot(.resolved(event, outcome: .cancelled, at: after(10), remote: .refused(refusal))),
                     "\(refusal.code)")
-            let (dismissed, _) = run(.idle, outbox: [pending(.cancelled, at: after(10))], .refused(eventID: "e1", refusal))
+            let (dismissed, _) = run(.idle, outbox: [pending(.cancelled, at: after(10))], .refused(eventID: "e1", refusal, call: .cancel))
             #expect(dismissed == snapshot(.idle), "\(refusal.code)")
         }
     }
@@ -417,7 +417,7 @@ private let trigger = Input.trigger(.fallDetected, id: "e1", at: t0, location: h
 
     @Test func noRetryIsEverScheduled() {
         let (_, effects) = run(.idle, lonely, .armFailed(eventID: "e1", reason: "x"),
-                               .dispatchFailed(eventID: "e1", reason: "x"), .retryDue(eventID: "e1", at: after(5)),
+                               .dispatchFailed(eventID: "e1", reason: "x", call: .alertNow), .retryDue(eventID: "e1", at: after(5)),
                                .connectivityRestored(at: after(6)), .deadlineReached(at: deadline),
                                .armFailed(eventID: "e1", reason: "x"), .markSafe(at: after(70)))
         #expect(!effects.contains { if case .retryDispatch = $0 { true } else { false } })
@@ -479,7 +479,7 @@ private let trigger = Input.trigger(.fallDetected, id: "e1", at: t0, location: h
 
     @Test func alertNowFailureIsRetriedAsArmWithTheEarlierDeadline() {
         let (result, effects) = run(countdown(.confirmed), .alertNow(at: after(10)),
-                                    .dispatchFailed(eventID: "e1", reason: "timeout"), .retryDue(eventID: "e1", at: after(12)))
+                                    .dispatchFailed(eventID: "e1", reason: "timeout", call: .alertNow), .retryDue(eventID: "e1", at: after(12)))
         #expect(result.current == alerting(.failing(attempts: 1, reason: "timeout"), since: after(10)))
         #expect(effects.last == .arm(ArmRequest(event: event, deadline: after(10))))
     }
@@ -491,7 +491,7 @@ private let trigger = Input.trigger(.fallDetected, id: "e1", at: t0, location: h
     @Test func answersAboutAnotherEventAreIgnored() {
         for input: Input in [.armed(eventID: "old"), .armFailed(eventID: "old", reason: "x"),
                              .retryDue(eventID: "old", at: t0), .attemptsUpdated(eventID: "old", [], at: t0),
-                             .refused(eventID: "old", alreadyAlerting), .resolutionDelivered(eventID: "old")] {
+                             .refused(eventID: "old", alreadyAlerting, call: .cancel), .resolutionDelivered(eventID: "old", call: .cancel)] {
             #expect(run(countdown(), input) == (snapshot(countdown()), []))
         }
     }
@@ -617,25 +617,25 @@ private let trigger = Input.trigger(.fallDetected, id: "e1", at: t0, location: h
 
     @Test func aCancelIsSendingThenDelivered() {
         #expect(resolvedDelivery(countdown(.confirmed), .userIsOK(at: after(10))) == .sending)
-        #expect(resolvedDelivery(countdown(.confirmed), .userIsOK(at: after(10)), .resolutionDelivered(eventID: "e1"))
+        #expect(resolvedDelivery(countdown(.confirmed), .userIsOK(at: after(10)), .resolutionDelivered(eventID: "e1", call: .cancel))
                 == .delivered)
     }
 
     @Test func aFailingAllClearIsRetryingUntilDelivered() {
-        let failed = [Input.markSafe(at: after(90)), .dispatchFailed(eventID: "e1", reason: "offline"),
-                      .retryDue(eventID: "e1", at: after(92)), .dispatchFailed(eventID: "e1", reason: "offline")]
+        let failed = [Input.markSafe(at: after(90)), .dispatchFailed(eventID: "e1", reason: "offline", call: .resolve),
+                      .retryDue(eventID: "e1", at: after(92)), .dispatchFailed(eventID: "e1", reason: "offline", call: .resolve)]
         var snapshot = EmergencySnapshot(current: alerting(.confirmed))
         for input in failed { snapshot = machine.reduce(snapshot, input).snapshot }
         #expect(snapshot.current.resolutionDelivery == .retrying(attempts: 2))
         #expect(snapshot.outbox.map(\.delivery) == [.retrying(attempts: 2)])
-        snapshot = machine.reduce(snapshot, .resolutionDelivered(eventID: "e1")).snapshot
+        snapshot = machine.reduce(snapshot, .resolutionDelivered(eventID: "e1", call: .resolve)).snapshot
         #expect(snapshot.current.resolutionDelivery == .delivered)
         #expect(snapshot.outbox.isEmpty)
     }
 
     @Test func aRefusalIsKeptWithItsReason() {
         let ended = Refusal(code: Refusal.alreadyEnded, message: "No contact was reached, so there is nobody to tell.")
-        #expect(resolvedDelivery(alerting(.confirmed), .markSafe(at: after(90)), .refused(eventID: "e1", ended))
+        #expect(resolvedDelivery(alerting(.confirmed), .markSafe(at: after(90)), .refused(eventID: "e1", ended, call: .resolve))
                 == .refused(ended))
     }
 

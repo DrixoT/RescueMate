@@ -98,14 +98,19 @@ private struct FixedHeartRate: HeartRateService {
 /// The backend is unreachable: every call fails and can be retried.
 private struct OfflineDispatcher: AlertDispatcher {
     struct Offline: Error {}
-    func arm(_ request: ArmRequest, senderName: String, circle: [EmergencyContact], medical: MedicalProfile?) async throws {
+    func arm(_ request: ArmRequest, senderName: String, circle: [EmergencyContact],
+             medical: MedicalProfile?) async throws -> EmergencyReply {
         throw Offline()
     }
-    func cancel(eventID: String) async throws { throw Offline() }
-    func alertNow(eventID: String) async throws { throw Offline() }
-    func updateLocation(eventID: String, _ location: Coordinate) async throws { throw Offline() }
-    func resolve(eventID: String, outcome: EmergencyOutcome) async throws { throw Offline() }
-    func status(eventID: String, circle: [EmergencyContact]) -> AsyncStream<[ContactAttempt]> { AsyncStream { _ in } }
+    func cancel(eventID: String, owner: String?) async throws -> EmergencyReply { throw Offline() }
+    func alertNow(eventID: String, owner: String?) async throws -> EmergencyReply { throw Offline() }
+    func updateLocation(eventID: String, owner: String?, _ location: Coordinate) async throws { throw Offline() }
+    func resolve(eventID: String, owner: String?, outcome: EmergencyOutcome) async throws -> EmergencyReply {
+        throw Offline()
+    }
+    func status(eventID: String, owner: String?, circle: [EmergencyContact]) -> AsyncStream<EmergencyProgress.Update> {
+        AsyncStream { _ in }
+    }
 }
 
 @MainActor
@@ -209,5 +214,45 @@ private struct OfflineDispatcher: AlertDispatcher {
     @Test func onlineSpeechLeavesThePhoneAndOnDeviceSpeechDoesNot() {
         #expect(AssistantMode.onDevice.speechDestination == .staysOnDevice)
         #expect(AssistantMode.online.speechDestination == .voiceProvider(name: "ElevenLabs"))
+    }
+}
+
+/// An auth stream the test drives, as Firebase's listener would.
+private final class ScriptedAuth: AuthService {
+    let state = Broadcast<AuthState>(.signedIn(PreviewPersona.authUser))
+    func states() -> AsyncStream<AuthState> { state.stream() }
+    func signInWithApple() async throws {}
+    func signInWithGoogle() async throws {}
+    func signIn(email: String, password: String) async throws {}
+    func signUp(email: String, password: String) async throws {}
+    func sendPasswordReset(email: String) async throws {}
+    func signOut() async throws { state.send(.signedOut) }
+    func deleteAccount() async throws { state.send(.signedOut) }
+}
+
+@MainActor
+@Suite struct AccountSwitch {
+    @Test func anotherAccountSigningInOverAnEmergencyLeavesItAndItsDetailsWithItsOwnAccount() async {
+        var env = AppEnvironment.preview()
+        let auth = ScriptedAuth()
+        env.auth = auth
+        env.alerts = OfflineDispatcher()
+        let model = AppModel(env: env)
+        await model.start()
+        let owner = PreviewPersona.authUser.id
+        #expect(await eventually { model.data.account == owner })
+        let contacts = model.data.contacts
+        model.emergency.triggerSOS()
+        #expect(await eventually { model.emergency.state.event?.ownerUID == owner })
+
+        auth.state.send(.signedIn(AuthUser(id: "someone-else", email: nil, name: nil)))
+        #expect(await eventually { model.session == .signedOut })
+        #expect(model.data.account == owner)
+        #expect(model.data.contacts == contacts)
+        #expect(model.emergency.state.event?.ownerUID == owner)
+
+        auth.state.send(.signedIn(PreviewPersona.authUser))
+        #expect(await eventually { model.session == .signedIn(PreviewPersona.authUser) })
+        #expect(model.data.contacts == contacts)
     }
 }

@@ -132,6 +132,46 @@ public struct ArmPayload: Encodable, Equatable, Sendable {
     }
 }
 
+// MARK: - Replies
+
+/// `EmergencyResponse`: the emergency's state on the server after an accepted call.
+public struct EmergencyReply: Decodable, Equatable, Sendable {
+    public var id: String
+    /// "armed", "alerting", "resolved", "cancelled" or "failed".
+    public var status: String
+
+    public init(id: String, status: String) {
+        self.id = id
+        self.status = status
+    }
+}
+
+extension EmergencyMachine.Input {
+    /// What an accepted reply to `call` means for `eventID`, checked against what that callable can answer
+    /// (`functions/src/callables.ts`). Each call is a step of the server's machine (armed → alerting →
+    /// resolved or failed, armed → cancelled), and a repeat answers with the state it finds:
+    /// - `armEmergency`: any state. Cancelled or resolved means it already ended, never that it is armed.
+    /// - `alertNow`: alerting, failed, or resolved when it already ended.
+    /// - `cancelEmergency`: cancelled. `resolveEmergency`: resolved.
+    /// Anything else, or a reply about another emergency, is a transient failure: never success.
+    public static func reply(_ reply: EmergencyReply, to call: RemoteCall, eventID: String, armedFor deadline: Date?,
+                             at now: Date) -> Self {
+        guard reply.id == eventID.lowercased() else { return failed(call, eventID, "The server answered about another emergency.") }
+        switch (call, reply.status) {
+        case (.arm, "armed"), (.arm, "alerting"), (.arm, "failed"): return .armed(eventID: eventID, deadline: deadline)
+        case (.alertNow, "alerting"), (.alertNow, "failed"): return .armed(eventID: eventID)
+        case (.cancel, "cancelled"), (.resolve, "resolved"): return .resolutionDelivered(eventID: eventID, call: call)
+        case (.arm, "cancelled"): return .endedRemotely(eventID: eventID, .cancelled, at: now)
+        case (.arm, "resolved"), (.alertNow, "resolved"): return .endedRemotely(eventID: eventID, .markedSafe, at: now)
+        default: return failed(call, eventID, "The server answered \(reply.status).")
+        }
+    }
+
+    private static func failed(_ call: RemoteCall, _ eventID: String, _ reason: String) -> Self {
+        call == .arm ? .armFailed(eventID: eventID, reason: reason) : .dispatchFailed(eventID: eventID, reason: reason, call: call)
+    }
+}
+
 // MARK: - Progress
 
 /// One `users/{uid}/emergencies/{id}/attempts/{attemptId}` document, as read.
@@ -164,6 +204,29 @@ public struct RemoteAttempt: Equatable, Sendable {
 }
 
 public enum EmergencyProgress {
+    /// What a watched emergency says.
+    public enum Update: Equatable, Sendable {
+        /// Each armed contact's state (`attempts(status:…)`).
+        case attempts([ContactAttempt])
+        /// The emergency ended on the server: cancelled, or resolved (`.markedSafe`), here or on another device.
+        case ended(EmergencyOutcome)
+    }
+
+    /// The update for the emergency document's `status` and its attempts; `nil` while there is nothing to
+    /// report. `failed` stays attempts: the screen offers the direct call. `armedPhones` is `nil` until the
+    /// arm-time snapshot has been read: only an ending can be reported before then.
+    public static func update(status: String, armedPhones: [String]?, circle: [EmergencyContact],
+                              attempts: [RemoteAttempt], failureReason: String?, at now: Date) -> Update? {
+        switch status {
+        case "cancelled": .ended(.cancelled)
+        case "resolved": .ended(.markedSafe)
+        default: armedPhones.flatMap {
+            Self.attempts(status: status, armedPhones: $0, circle: circle, attempts: attempts,
+                          failureReason: failureReason, at: now)
+        }.map(Update.attempts)
+        }
+    }
+
     /// Each armed contact's state, in call order, or `nil` while there is nothing to report yet (the
     /// emergency is still armed with no attempt, or it was cancelled).
     ///

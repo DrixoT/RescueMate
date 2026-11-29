@@ -87,7 +87,8 @@ final class AppModel {
             AlertContext(senderName: data.user?.name ?? "",
                          circle: data.contacts,
                          medical: data.settings.sharesMedicalDetails ? data.medical : nil,
-                         countdownSeconds: data.settings.countdownSeconds)
+                         countdownSeconds: data.settings.countdownSeconds,
+                         account: data.account)
         }
         emergency.persist = { [unowned self] snapshot in
             data.emergencySnapshot = snapshot
@@ -258,17 +259,35 @@ final class AppModel {
         ]
     }
 
-    /// A newly signed-in account registers this device and syncs. A different account than the one whose
-    /// details this phone holds never sees them: they are cleared first.
+    /// A newly signed-in account registers this device and syncs. Decided before the session is installed:
+    /// the details on this phone are bound to their account at sign-in, synced or not, and a different
+    /// account never sees them (they are cleared first). While that account still has an emergency or an
+    /// undelivered cancel or all-clear here, its details and work stay untouched and nothing syncs: each call
+    /// goes out only as that account, so it waits for it to sign in again, and the other account is not
+    /// shown as signed in over them.
     private func sessionChanged(_ state: AuthState) {
-        let previous = session
-        session = state
-        guard case .signedIn(let user) = state, previous != state else { return }
-        if let holder = data.syncedAccount, holder != user.id {
-            // Never merge one person's circle into another's account; that waits until the emergency is over.
-            guard activeEmergencyProblem == nil else { return }
-            clearAccountData()
+        guard state != session else { return }
+        guard case .signedIn(let user) = state else {
+            session = state
+            return
         }
+        let unfinished = data.emergencySnapshot.unfinished
+            + EmergencySnapshot(current: emergency.state, outbox: emergency.outbox).unfinished
+        switch data.signIn(as: user.id, unfinished: unfinished) {
+        case .hold:
+            log.notice("Another account signed in while this phone holds an emergency that is not theirs.")
+            session = .signedOut
+            return
+        case .replace:
+            clearAccountData()
+        case .adopt:
+            break
+        }
+        if data.account != user.id {
+            data.account = user.id
+            Task { await save() }
+        }
+        session = state
         env.push.register()
         scheduleSync(after: .zero)
     }
@@ -328,7 +347,7 @@ final class AppModel {
     /// Downloads, reconciles (`CloudMerge`), uploads what the server lacks and keeps the result. A local
     /// edit meanwhile cancels this run and starts another, so it is never overwritten.
     private func sync() async {
-        guard case .signedIn(let user) = session else { return }
+        guard case .signedIn(let user) = session, data.account == user.id else { return }
         let local = data.cloudRecord
         do {
             let remote = try await env.cloud.download()
@@ -337,7 +356,8 @@ final class AppModel {
                                                         isFirstSync: data.syncedAccount != user.id,
                                                         hasLocalChanges: data.hasUnsyncedChanges)
             if upload { try await env.cloud.upload(record) }
-            guard !Task.isCancelled, session == .signedIn(user), data.cloudRecord == local else { return }
+            guard !Task.isCancelled, session == .signedIn(user), data.account == user.id,
+                  data.cloudRecord == local else { return }
             data.cloudRecord = record
             data.syncedAccount = user.id
             data.hasUnsyncedChanges = false

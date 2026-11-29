@@ -80,22 +80,26 @@ enum AlertDispatchError: Error, Equatable {
 }
 
 /// Every call throws `AlertDispatchError.refused` for a permanent refusal and any other error for a
-/// transient failure.
+/// transient failure, and returns the server's state after it (`EmergencyReply`), which the caller checks.
+/// Each goes out only as `owner` (`request.ownerUID` for an arm), the account the emergency belongs to
+/// (`EmergencyAccount`): signed in as anyone else, or with no owner known, it throws a transient error.
 protocol AlertDispatcher: Sendable {
     /// Hands the emergency to the backend, which alerts `circle` at `request.deadline` unless cancelled.
     /// Idempotent per `request.eventID`; a deadline in the past means now. `medical` is `nil` when the
     /// person does not share their medical details.
-    func arm(_ request: ArmRequest, senderName: String, circle: [EmergencyContact], medical: MedicalProfile?) async throws
+    func arm(_ request: ArmRequest, senderName: String, circle: [EmergencyContact],
+             medical: MedicalProfile?) async throws -> EmergencyReply
     /// Refused as "already-alerting" when the circle is already being alerted.
-    func cancel(eventID: String) async throws
-    func alertNow(eventID: String) async throws
-    func updateLocation(eventID: String, _ location: Coordinate) async throws
-    func resolve(eventID: String, outcome: EmergencyOutcome) async throws
-    /// Live progress of each person in the circle, named from `circle`. Yields once the backend is alerting
-    /// (also when its clock reached the deadline first) and when it gave up; ends when the consumer stops.
-    func status(eventID: String, circle: [EmergencyContact]) -> AsyncStream<[ContactAttempt]>
+    func cancel(eventID: String, owner: String?) async throws -> EmergencyReply
+    func alertNow(eventID: String, owner: String?) async throws -> EmergencyReply
+    func updateLocation(eventID: String, owner: String?, _ location: Coordinate) async throws
+    func resolve(eventID: String, owner: String?, outcome: EmergencyOutcome) async throws -> EmergencyReply
+    /// Live progress of each person in the circle, named from `circle`, and the emergency's end once the
+    /// server cancels or resolves it (here or on another device). Yields once the backend is alerting (also
+    /// when its clock reached the deadline first) and when it gave up; ends when the consumer stops.
+    func status(eventID: String, owner: String?, circle: [EmergencyContact]) -> AsyncStream<EmergencyProgress.Update>
     /// Live progress of the all-clear texts after the backend accepts marking the emergency safe.
-    func allClear(eventID: String, circle: [EmergencyContact]) -> AsyncStream<AllClearProgress>
+    func allClear(eventID: String, owner: String?, circle: [EmergencyContact]) -> AsyncStream<AllClearProgress>
 }
 
 // MARK: - Sensors
