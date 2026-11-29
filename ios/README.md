@@ -35,6 +35,8 @@ Release only together with `-demo`.
 | `-demo` | Preview services and the sample persona (Alex Rivera, a circle of three), setup already done. |
 | `-screen <name>` | Opens straight into a state (implies `-demo`): `onboarding`, `signin`, `setup`, `guard`, `guard-paused`, `guard-attention`, `countdown`, `alerting`, `incoming`, `circle`, `assist`, `you`, `location`, `gallery`. |
 | `-attention` | With `-demo`: the sample persona has open readiness items (location and notifications off) on any screen. |
+| `-resolve delivered` | With `-demo -screen alerting`: opens the marked-safe screen and shows all three contacts as texted once the scripted texts finish. |
+| `-resolve partial` | With `-demo -screen alerting`: opens the marked-safe screen with a text failure for Jordan and direct call and text actions. |
 
 In SwiftUI previews, wrap a screen with `.previewApp(.guard)` (any `DemoScreen`).
 
@@ -62,6 +64,7 @@ In SwiftUI previews, wrap a screen with `.previewApp(.guard)` (any `DemoScreen`)
 5. Cancels and all-clears wait in a saved outbox that survives dismissing the screen, a new emergency and a relaunch; they are re-sent at launch and when the network returns, for up to 24 hours. With nobody in the circle nothing is sent, and the screens offer the local emergency number (`EmergencyNumber`: 911, 112, 999…).
 6. "Shared" means acknowledged: `EmergencyCoordinator.lastSharedLocation` is the last fix the backend accepted for the active emergency (in the arm or a location update) and when; the phone's latest fix may be newer.
 7. "I'm OK" on the countdown notification needs the phone unlocked and cancels only while that countdown is still running. Once alerting has begun no notification marks the person safe; tapping it opens the alerting screen.
+8. "You're marked safe" means the backend accepted the all-clear. The resolved screen shows each all-clear text's live status. "Texted" means the carrier accepted the message. If a text fails, the screen names the contact and offers to call or text them directly.
 
 The full policy is the comment at the top of `Core/Sources/RescueMateCore/EmergencyMachine.swift`.
 

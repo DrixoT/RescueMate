@@ -244,24 +244,16 @@ struct AlertingView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
-                if let firstContact, let phoneURL = EmergencyHelpers.phoneURL(for: firstContact.phone) {
-                    SecondaryButton(
-                        "Call \(EmergencyHelpers.firstName(of: firstContact.name))",
-                        systemImage: "phone.fill"
-                    ) {
-                        Haptics.shared.selection()
-                        openURL(phoneURL)
-                    }
+                if let firstContact {
+                    directCallButton(for: firstContact)
                 }
 
-                SecondaryButton("Text your circle", systemImage: "message.fill") {
-                    openFallbackMessageComposer(
-                        body: EmergencyHelpers.fallbackMessageBody(
-                            senderName: model.data.user?.name ?? "",
-                            kind: event.kind,
-                            location: activeLocation,
-                            medicalSummary: model.data.settings.sharesMedicalDetails ? model.data.medical.summary : nil
-                        )
+                directTextButton {
+                    EmergencyHelpers.fallbackMessageBody(
+                        senderName: model.data.user?.name ?? "",
+                        kind: event.kind,
+                        location: activeLocation,
+                        medicalSummary: model.data.settings.sharesMedicalDetails ? model.data.medical.summary : nil
                     )
                 }
 
@@ -448,7 +440,16 @@ struct AlertingView: View {
     }
 
     private var markedSafeCopy: ResolvedCopy {
-        ResolvedCopy.markedSafe(delivery ?? .sending)
+        ResolvedCopy.markedSafe(delivery ?? .sending, receipts: allClearReceipts,
+                                awaitsRecipients: model.emergency.allClearAwaitsRecipients)
+    }
+
+    private var allClearReceipts: [AllClearReceipt] {
+        delivery == .delivered ? model.emergency.allClearReceipts : []
+    }
+
+    private var safeMessageBody: String {
+        EmergencyHelpers.safeMessageBody(senderName: model.data.user?.name ?? "")
     }
 
     /// Texting the circle directly is offered whenever the all-clear may not reach them.
@@ -462,16 +463,17 @@ struct AlertingView: View {
     }
 
     private var markedSafeView: some View {
-        ResolvedEmergencyView(copy: markedSafeCopy) {
+        ResolvedEmergencyView(copy: markedSafeCopy, receipts: allClearReceipts) {
             model.emergency.dismiss()
+        } failedActions: { contact in
+            VStack(spacing: Spacing.s) {
+                directCallButton(for: contact)
+                directTextButton(to: contact) { safeMessageBody }
+            }
         } actions: {
             if offersDirectText {
-                SecondaryButton("Text your circle", systemImage: "message.fill") {
-                    openFallbackMessageComposer(
-                        body: EmergencyHelpers.safeMessageBody(senderName: model.data.user?.name ?? "")
-                    )
-                }
-                .padding(.top, Spacing.s)
+                directTextButton { safeMessageBody }
+                    .padding(.top, Spacing.s)
             }
 
             if let messageFallbackNote {
@@ -502,10 +504,28 @@ struct AlertingView: View {
         }
     }
 
-    private func openFallbackMessageComposer(body: String) {
+    @ViewBuilder
+    private func directCallButton(for contact: EmergencyContact) -> some View {
+        if let phoneURL = EmergencyHelpers.phoneURL(for: contact.phone) {
+            SecondaryButton("Call \(EmergencyHelpers.firstName(of: contact.name))", systemImage: "phone.fill") {
+                Haptics.shared.selection()
+                openURL(phoneURL)
+            }
+        }
+    }
+
+    private func directTextButton(to contact: EmergencyContact? = nil, body: @escaping () -> String) -> some View {
+        let title = contact.map { "Text \(EmergencyHelpers.firstName(of: $0.name))" } ?? "Text your circle"
+        return SecondaryButton(title, systemImage: "message.fill") {
+            let recipients = contact.map { [$0.phone] } ?? model.data.contacts.map(\.phone)
+            openFallbackMessageComposer(body: body(), recipients: recipients)
+        }
+    }
+
+    private func openFallbackMessageComposer(body: String, recipients: [String]) {
         Haptics.shared.selection()
         messageFallbackNote = nil
-        let recipients = model.data.contacts.map(\.phone).filter { !$0.isEmpty }
+        let recipients = recipients.filter { !$0.isEmpty }
         guard !recipients.isEmpty else {
             messageFallbackNote = "No phone numbers are saved in your circle."
             Haptics.shared.error()
@@ -516,7 +536,7 @@ struct AlertingView: View {
             messageDraft = MessageDraft(recipients: recipients, body: body)
         } else {
             UIPasteboard.general.string = body
-            messageFallbackNote = "Messages isn't set up on this device. Your alert message was copied so you can paste it into any app."
+            messageFallbackNote = "Messages isn't set up on this device. Your message was copied so you can paste it into any app."
             Haptics.shared.error()
         }
     }

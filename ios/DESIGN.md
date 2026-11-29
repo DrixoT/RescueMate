@@ -216,7 +216,9 @@ flow covers the tab bar entirely; nothing else is reachable until it resolves.
    Detection (60 seconds by default).
 6. **Alerting** (`alerting`): "Your circle is being alerted", `ContactRow`s with live status, the location
    (said to be shared only once the server has it), "Call <local emergency number>" as the `PrimaryButton`,
-   and a slide to tell the circle "I'm safe".
+   and a slide to tell the circle "I'm safe". After the all-clear is accepted, "You're marked safe" lists
+   the people with an all-clear text in progress or completed. A failed text puts Call and Text actions
+   under that contact's row. The rows reflow through AX5 and fade in under Reduce Motion.
 7. **Incoming alert** (`alerting`, for a contact who has the app): "<Name> needs help", the reason, a map
    with their live position, Call and Directions.
 8. **Circle** (`ambient`): ordered list of contacts (drag to reorder; order is call order), add from Contacts,
@@ -237,6 +239,10 @@ flow covers the tab bar entirely; nothing else is reachable until it resolves.
   "notification", "alerting your circle".
 - Buttons are verbs: "Add a contact", "Alert now", "I'm safe".
 - Errors say what happened and what to do, in one sentence each. Never blame, never "Oops".
+- For an accepted all-clear, keep "Everyone who was alerted is being texted that you're OK" while texts are
+  sending, a recipient's attempt is pending, or no receipts are available. Once the texts are sent, say
+  who was texted, or "Everyone alerted" for more than three. "Texted" means the carrier accepted the text.
+  If any text fails, name the people who didn't get it and say "Call or text them so they don't worry."
 - Telemetry labels are status words, not prose.
 - No emoji. No exclamation marks.
 

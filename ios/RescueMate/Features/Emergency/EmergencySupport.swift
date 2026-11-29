@@ -309,16 +309,15 @@ struct ResolvedCopy: Equatable {
         }
     }
 
-    /// Marked safe: "your circle has been told" only once the server has the all-clear.
-    static func markedSafe(_ delivery: ResolutionDelivery) -> ResolvedCopy {
+    /// Server acceptance marks the person safe. Receipts say what happened to the texts.
+    static func markedSafe(_ delivery: ResolutionDelivery, receipts: [AllClearReceipt] = [],
+                           awaitsRecipients: Bool = false) -> ResolvedCopy {
         switch delivery {
         case .delivered:
-            // The server has the all-clear and is texting it; no text has been confirmed yet, so this says
-            // what is happening, not that anyone has read it.
             ResolvedCopy(
                 mark: .status("Marked safe", tone: .signal, systemImage: "checkmark.circle.fill"),
                 title: "You're marked safe",
-                detail: "Everyone who was alerted is being texted that you're OK."
+                detail: allClearDetail(receipts, awaitsRecipients: awaitsRecipients)
             )
         case .notNeeded:
             ResolvedCopy(
@@ -359,19 +358,55 @@ struct ResolvedCopy: Equatable {
         }
     }
 
+    private static func allClearDetail(_ receipts: [AllClearReceipt], awaitsRecipients: Bool) -> String {
+        let failed = receipts.filter {
+            if case .failed = $0.state { true } else { false }
+        }
+        if !failed.isEmpty {
+            return "\(allClearNames(failed)) didn't get the text. Call or text them so they don't worry."
+        }
+        guard !awaitsRecipients, !receipts.isEmpty, receipts.allSatisfy({ $0.state == .sent }) else {
+            return "Everyone who was alerted is being texted that you're OK."
+        }
+        if receipts.count > 3 { return "Everyone alerted has been texted that you're OK." }
+        let verb = receipts.count == 1 ? "has" : "have"
+        return "\(allClearNames(receipts)) \(verb) been texted that you're OK."
+    }
+
+    private static func allClearNames(_ receipts: [AllClearReceipt]) -> String {
+        let fullNames = receipts.map { $0.contact?.name ?? "A contact" }
+        let firstNames = receipts.map { $0.contact.map { EmergencyHelpers.firstName(of: $0.name) } ?? "A contact" }
+        let names = Set(firstNames).count == firstNames.count ? firstNames : fullNames
+        guard names.count > 1, let last = names.last else { return names.first ?? "" }
+        return names.dropLast().joined(separator: ", ") + " and " + last
+    }
+
     var announcement: String {
         [title, detail, keepsTrying ? Self.keepsTryingNote : nil].compactMap(\.self).joined(separator: " ")
     }
 }
 
 /// The resolved screen shared by the countdown (cancelled) and alerting (marked safe): one status, one
-/// headline, one line of detail, optional actions, and the way back to Guard in every case. It lays out at
-/// rest from its first frame; only opacity changes as it arrives. VoiceOver hears the copy on arrival and
-/// again whenever it changes (sending, then delivered).
-struct ResolvedEmergencyView<Actions: View>: View {
+/// headline, detail, optional receipts and actions, and the way back to Guard in every case.
+/// VoiceOver hears the copy on arrival and again whenever it changes.
+struct ResolvedEmergencyView<Actions: View, FailedActions: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     let copy: ResolvedCopy
+    let receipts: [AllClearReceipt]
     let onDone: () -> Void
-    @ViewBuilder var actions: Actions
+    let failedActions: (EmergencyContact) -> FailedActions
+    let actions: Actions
+
+    init(copy: ResolvedCopy, receipts: [AllClearReceipt] = [], onDone: @escaping () -> Void,
+         @ViewBuilder failedActions: @escaping (EmergencyContact) -> FailedActions = { _ in EmptyView() },
+         @ViewBuilder actions: () -> Actions) {
+        self.copy = copy
+        self.receipts = receipts
+        self.onDone = onDone
+        self.failedActions = failedActions
+        self.actions = actions()
+    }
 
     @ViewBuilder private var mark: some View {
         switch copy.mark {
@@ -413,6 +448,10 @@ struct ResolvedEmergencyView<Actions: View>: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
 
+                        if !receipts.isEmpty {
+                            receiptRows.transition(.opacity)
+                        }
+
                         actions
 
                         if copy.keepsTrying {
@@ -425,14 +464,13 @@ struct ResolvedEmergencyView<Actions: View>: View {
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.horizontal, Spacing.gutter)
-                    .padding(.top, orbBottom + Spacing.hero)
-                    .padding(.bottom, Metrics.buttonHeight + Spacing.hero)
+                    .padding(.top, Spacing.hero)
+                    .padding(.bottom, Spacing.m)
+                    .animation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion), value: receipts)
                 }
                 .scrollBounceBehavior(.basedOnSize)
-                .scrollIndicators(.hidden)
-
-                VStack(spacing: 0) {
-                    Spacer(minLength: 0)
+                .scrollIndicators(receipts.isEmpty ? .hidden : .visible)
+                .safeAreaInset(edge: .bottom, spacing: 0) {
                     PrimaryButton("Return to Guard") {
                         Haptics.shared.selection()
                         onDone()
@@ -445,6 +483,7 @@ struct ResolvedEmergencyView<Actions: View>: View {
                             .ignoresSafeArea(edges: .bottom)
                     }
                 }
+                .padding(.top, orbBottom)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -453,34 +492,46 @@ struct ResolvedEmergencyView<Actions: View>: View {
             UIAccessibility.post(notification: .announcement, argument: updated.announcement)
         }
     }
-}
 
-// MARK: - Resolved Demo
+    private var receiptTransition: AnyTransition {
+        reduceMotion ? .opacity : .opacity.combined(with: .offset(y: Motion.staggerRise))
+    }
 
-/// Resolved screens for screenshots, Debug builds only. `-screen countdown -resolve <delivery>` cancels the
-/// countdown as it opens and `-screen alerting -resolve <delivery>` marks you safe, then the screen shows
-/// `<delivery>` instead of the real one: `sending`, `delivered`, `not-needed`, `retrying`, `refused`,
-/// `already-ended`, `not-found`. Release builds always return `nil`.
-enum ResolvedDemo {
-    static var delivery: ResolutionDelivery? {
-        #if DEBUG
-        let arguments = ProcessInfo.processInfo.arguments
-        guard let index = arguments.firstIndex(of: "-resolve"), arguments.indices.contains(index + 1) else {
-            return nil
+    private var receiptRows: some View {
+        GlassCard(padding: Spacing.l) {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(receipts.enumerated()), id: \.element.contactID) { index, receipt in
+                    VStack(alignment: .leading, spacing: Spacing.s) {
+                        if index > 0 {
+                            Divider().overlay(Color.rm.line)
+                        }
+                        receiptRow(receipt)
+                        if case .failed = receipt.state, let contact = receipt.contact {
+                            failedActions(contact)
+                                .padding(.bottom, Spacing.m)
+                                .transition(receiptTransition)
+                        }
+                    }
+                    .staggerReveal(index: index)
+                    .transition(.opacity)
+                }
+            }
         }
-        return switch arguments[index + 1] {
-        case "sending": .sending
-        case "delivered": .delivered
-        case "not-needed": .notNeeded
-        case "retrying": .retrying(attempts: 2)
-        case "refused": .refused(Refusal(code: "rate-limited", message: "Too many alerts were sent from this account. Try again in a few minutes."))
-        case "already-ended": .refused(Refusal(code: Refusal.alreadyEnded, message: "This alert had already ended."))
-        case "not-found": .refused(Refusal(code: Refusal.notFound, message: "This alert wasn't found."))
-        default: nil
+    }
+
+    private func receiptRow(_ receipt: AllClearReceipt) -> some View {
+        let name = receipt.contact?.name ?? "A contact"
+        let status: ContactAlertStatus?
+        let word: String
+        switch receipt.state {
+        case .sending: (status, word) = (nil, "Sending")
+        case .sent: (status, word) = (.texted, "Texted")
+        case .failed: (status, word) = (.failed, "Failed")
         }
-        #else
-        return nil
-        #endif
+        let firstName = receipt.contact.map { EmergencyHelpers.firstName(of: $0.name) } ?? name
+        let detail = status == nil ? word : receipt.contact?.relationship ?? ""
+        return ContactRow(name: name, relationship: detail, status: status, isEmbedded: true)
+            .accessibilityLabel("\(firstName), \(word.lowercased())")
     }
 }
 
