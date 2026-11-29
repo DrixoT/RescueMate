@@ -125,20 +125,7 @@ struct AssistScreen: View {
     }
 
     private var callButton: some View {
-        Button {
-            if let url = URL(string: "tel:\(emergencyNumber)") { openURL(url) }
-        } label: {
-            Label("Call \(emergencyNumber)", systemImage: "phone.fill")
-                .textStyle(.headline)
-                .foregroundStyle(Color.rm.textPrimary)
-                .fixedSize()
-                .padding(.horizontal, Spacing.l)
-                .frame(minHeight: Metrics.minHitTarget)
-                .liquidGlassChrome(cornerRadius: Radius.chip, interactive: true)
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityHint("Calls emergency services")
+        EmergencyCallButton(number: emergencyNumber)
     }
 
     // MARK: Orb
@@ -287,8 +274,10 @@ struct AssistScreen: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 fact("cross.case", "It's not a substitute for emergency services. If someone may be in danger, call \(emergencyNumber) first.")
-                if model.mode == .onDevice {
-                    fact("lock.fill", "Your words stay on this iPhone.")
+                switch model.mode {
+                case .onDevice: fact("lock.fill", "Your words stay on this iPhone.")
+                case .online: fact("icloud.and.arrow.up", "Your voice is sent to RescueMate's voice service to answer you.")
+                case nil: EmptyView()
                 }
             }
         }
@@ -339,7 +328,7 @@ struct AssistScreen: View {
             ReadinessRow(
                 title: problem.title,
                 detail: problem.detail,
-                actionLabel: fix == .openSettings ? "Settings" : "Try again",
+                actionLabel: fix == .openSettings ? "Turn on" : "Try again",
                 systemImage: problem.symbol
             ) {
                 switch fix {

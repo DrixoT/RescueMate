@@ -1,8 +1,9 @@
 import RescueMateCore
 import SwiftUI
 
-/// Four-step guided setup over the ambient Eclipse, ending on a "You're protected" moment as the
-/// Eclipse morphs into `guard`; "Start using RescueMate" hands off to the main tabs (DESIGN.md §7.3).
+/// Four-step guided setup over the ambient Eclipse, ending as the Eclipse morphs into `guard` on
+/// "You're protected", or "Almost there" and the first thing to fix while Guard would still need
+/// attention; "Start using RescueMate" hands off to the main tabs (DESIGN.md §7.3).
 struct SetupView: View {
     enum Step: Int, CaseIterable, Equatable {
         case you = 0
@@ -197,16 +198,12 @@ struct SetupView: View {
 
                 Spacer(minLength: Spacing.s)
 
-                HStack(spacing: Spacing.xs) {
-                    Text("Step")
-                    Text("\(step.number)")
-                        .contentTransition(.numericText())
-                    Text("/ \(Step.totalFormSteps)")
-                }
-                .textStyle(.telemetry)
-                .foregroundStyle(Color.rm.textTertiary)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Step \(step.number) of \(Step.totalFormSteps)")
+                // One string, so the tracking is even: "STEP 2 OF 4".
+                Text("Step \(step.number) of \(Step.totalFormSteps)")
+                    .textStyle(.telemetry)
+                    .foregroundStyle(Color.rm.textTertiary)
+                    .contentTransition(.numericText())
+                    .accessibilityLabel("Step \(step.number) of \(Step.totalFormSteps)")
             }
 
             HStack(spacing: Spacing.s) {
@@ -283,15 +280,14 @@ struct SetupView: View {
         }
     }
 
-    // MARK: - "You're protected" Moment
+    // MARK: - Finish Moment
 
     /// Laid out from the guard orb in full-screen coordinates: the pill sits inside the dark disc, the
     /// words start clearly below the orb's lower rim, and the action is pinned at the bottom.
+    /// Same rule as Guard's status: "You're protected" only when nothing is open.
     private var protectedMomentView: some View {
-        let hasContacts = !model.data.contacts.isEmpty
-        let firstName = model.data.contacts.first.flatMap { contact in
-            contact.name.split(whereSeparator: \.isWhitespace).first.map(String.init) ?? contact.name
-        }
+        let isProtected = !model.needsAttention
+        let firstName = model.data.contacts.first.map { EmergencyHelpers.firstName(of: $0.name) }
         let isRevealed = hasRevealedComplete || reduceMotion
 
         return GeometryReader { screen in
@@ -305,7 +301,7 @@ struct SetupView: View {
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(spacing: 0) {
                     VStack(spacing: Spacing.m) {
-                        Text(hasContacts ? "You're protected" : "Setup is done")
+                        Text(isProtected ? "You're protected" : "Almost there")
                             .textStyle(.screenTitle)
                             .foregroundStyle(Color.rm.textPrimary)
                             .multilineTextAlignment(.center)
@@ -313,8 +309,9 @@ struct SetupView: View {
                             .accessibilityAddTraits(.isHeader)
 
                         Text(
-                            firstName.map { "We'll call \($0) first if you need help." }
-                                ?? "Add someone to your circle so RescueMate can alert them."
+                            isProtected
+                                ? (firstName.map { "We'll call \($0) first if you need help." } ?? "")
+                                : firstThingToFix(firstName: firstName)
                         )
                         .textStyle(.body)
                         .foregroundStyle(Color.rm.textSecondary)
@@ -340,7 +337,7 @@ struct SetupView: View {
             .scrollBounceBehavior(.basedOnSize)
             .overlay(alignment: .topLeading) {
                 Group {
-                    if hasContacts {
+                    if isProtected {
                         StatusPill.protected
                     } else {
                         StatusPill.needsAttention
@@ -355,6 +352,38 @@ struct SetupView: View {
             withAnimation(Motion.resolved(Motion.settle, reduceMotion: reduceMotion)) {
                 hasRevealedComplete = true
             }
+        }
+    }
+
+    /// The first open item, said as what to do and what it gives the person.
+    private func firstThingToFix(firstName: String?) -> String {
+        let circle = firstName ?? "your circle"
+        guard let item = model.readiness.first else {
+            // Only a saved-details problem is open; Guard shows it in full.
+            return "Your saved details need attention. You'll see what to do on the next screen."
+        }
+        switch item.id {
+        case .noContacts:
+            return "Add someone to your circle so RescueMate can alert them."
+        case .offline:
+            return model.isOnline
+                ? "Your details will back up when your account can be reached."
+                : "Connect to the internet so alerts can reach \(circle)."
+        case .location:
+            return model.permissions[.location] == .granted
+                ? "Turn on precise location so \(circle) can find you."
+                : "Turn on location so \(circle) can find you."
+        case .notifications:
+            return "Turn on notifications so you're warned before \(circle) is alerted."
+        case .motion:
+            return item.fix == nil
+                ? "Fall detection can't run on this iPhone. SOS still works."
+                : "Turn on Motion & Fitness so a fall can be noticed."
+        case .sensor:
+            if case .none = model.sensor {
+                return "Pair a heart-rate sensor so an unusual heart rate can be noticed."
+            }
+            return "\(item.title). \(item.detail)"
         }
     }
 
@@ -560,6 +589,11 @@ struct SetupView: View {
 #Preview("Setup · Protected") {
     SetupView(initialStep: .complete)
         .previewApp(.setup)
+}
+
+#Preview("Setup · Almost there") {
+    SetupView(initialStep: .complete)
+        .previewApp(.guardAttention)
 }
 
 #Preview("Setup · AX3") {

@@ -7,6 +7,8 @@ import SwiftUI
 enum AssistDemo: String, CaseIterable {
     /// First use: nothing said yet, on-device mode.
     case intro
+    /// First use in online mode: the card says the voice is sent to answer.
+    case introOnline = "intro-online"
     /// Microphone permission denied.
     case denied
     /// On-device mode on a phone that cannot run the language model.
@@ -28,7 +30,7 @@ enum AssistDemo: String, CaseIterable {
         return arguments[index + 1]
     }
 
-    var autoStarts: Bool { self != .intro }
+    var autoStarts: Bool { self != .intro && self != .introOnline }
 
     var scriptedReason: String? {
         self == .scripted
@@ -40,6 +42,8 @@ enum AssistDemo: String, CaseIterable {
         switch self {
         case .intro:
             StubAssistant(mode: .onDevice)
+        case .introOnline:
+            StubAssistant(mode: .online)
         case .denied:
             StubAssistant(mode: .onDevice, startError: VoiceAssistantError.microphoneDenied)
         case .scripted:

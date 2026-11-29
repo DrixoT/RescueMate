@@ -97,7 +97,7 @@ struct SensorView: View {
             if isBluetoothDenied {
                 ReadinessRow(title: "Bluetooth is off for RescueMate",
                              detail: "Allow Bluetooth in Settings so RescueMate can find your sensor.",
-                             actionLabel: "Open", systemImage: "antenna.radiowaves.left.and.right.slash") {
+                             actionLabel: "Turn on", systemImage: "antenna.radiowaves.left.and.right.slash") {
                     openSettings()
                 }
             } else {

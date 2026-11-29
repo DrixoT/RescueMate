@@ -131,7 +131,7 @@ struct LiveLocationView: View {
         case .denied:
             ReadinessRow(title: "Location is off for RescueMate",
                          detail: "Turn it on in Settings so your circle can find you in an emergency.",
-                         actionLabel: "Open", systemImage: "location.slash.fill") {
+                         actionLabel: "Turn on", systemImage: "location.slash.fill") {
                 if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
             }
         case .notDetermined:

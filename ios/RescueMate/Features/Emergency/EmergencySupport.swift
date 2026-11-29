@@ -147,11 +147,14 @@ enum EmergencyHelpers {
     /// Top padding that starts content `Spacing.l` below the alerting cap's rim. The rim is measured in
     /// the Eclipse's space (the full screen, ignoring safe areas), so this holds on every iPhone size.
     /// `proxy` must read the screen's safe area (a reader that fills the screen and respects it).
+    /// Measured from the reader's own size and insets, never its global frame: the emergency layer arrives
+    /// scaled, and a global frame read mid-arrival would place the content off its resting spot until the
+    /// next layout pass corrected it.
     static func alertingContentTop(in proxy: GeometryProxy) -> CGFloat {
-        let frame = proxy.frame(in: .global)
-        let screenHeight = frame.maxY + proxy.safeAreaInsets.bottom
+        let insets = proxy.safeAreaInsets
+        let screenHeight = insets.top + proxy.size.height + insets.bottom
         let rimBottom = screenHeight * EclipseGeometry.alertingRimBottomY
-        return max(Spacing.l, rimBottom + Spacing.l - frame.minY)
+        return max(Spacing.l, rimBottom + Spacing.l - insets.top)
     }
 
     static func firstName(of fullName: String) -> String {
@@ -214,6 +217,36 @@ enum EmergencyHelpers {
     static func safeMessageBody(senderName: String) -> String {
         let who = senderName.trimmingCharacters(in: .whitespacesAndNewlines)
         return who.isEmpty ? "I'm safe. The RescueMate alert has ended." : "\(who) is safe. The RescueMate alert has ended."
+    }
+}
+
+// MARK: - Call Emergency Services
+
+/// The compact "Call <local emergency number>" glass control for a screen's top bar, so emergency
+/// services are one tap away without waiting for anything else (Assist, the countdown).
+struct EmergencyCallButton: View {
+    @Environment(\.openURL) private var openURL
+
+    let number: String
+    var onCall: () -> Void = {}
+
+    var body: some View {
+        Button {
+            Haptics.shared.selection()
+            onCall()
+            if let url = EmergencyHelpers.phoneURL(for: number) { openURL(url) }
+        } label: {
+            Label("Call \(number)", systemImage: "phone.fill")
+                .textStyle(.headline)
+                .foregroundStyle(Color.rm.textPrimary)
+                .fixedSize()
+                .padding(.horizontal, Spacing.l)
+                .frame(minHeight: Metrics.minHitTarget)
+                .liquidGlassChrome(cornerRadius: Radius.chip, interactive: true)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Calls emergency services")
     }
 }
 

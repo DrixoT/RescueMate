@@ -49,10 +49,7 @@ struct GuardView: View {
         return .guarding(heartRate: model.emergency.heartRate.map { Double($0.bpm) })
     }
 
-    /// Protection is on, but something it depends on is missing or broken.
-    private var needsAttention: Bool {
-        !model.readiness.isEmpty || model.storageProblem != nil
-    }
+    private var needsAttention: Bool { model.needsAttention }
 
     var body: some View {
         // The outer reader keeps the real safe-area insets (status bar, tab bar); the inner one fills
@@ -123,13 +120,19 @@ struct GuardView: View {
                     .position(orbCenter)
                     .opacity(hasArrived || reduceMotion ? 1 : 0)
                     .scaleEffect(hasArrived || reduceMotion ? 1 : 0.94)
+                    .accessibilitySortPriority(2)
 
                 cardsArea(top: orbCenter.y + orbDiameter / 2 + Spacing.s, bottomSafe: bottomSafe)
+                    .accessibilitySortPriority(1)
 
                 topBar(topSafe: topSafe)
                     .opacity(hasArrived || reduceMotion ? 1 : 0)
                     .offset(y: hasArrived || reduceMotion ? 0 : -Motion.staggerRise * 0.5)
+                    .accessibilitySortPriority(3)
             }
+            // VoiceOver and Full Keyboard Access move top to bottom: status, SOS, then the cards, even
+            // though the top bar is drawn last so it stays above the scrolling cards.
+            .accessibilityElement(children: .contain)
             .frame(width: screen.size.width, height: screen.size.height)
         }
         .ignoresSafeArea()
@@ -147,8 +150,8 @@ struct GuardView: View {
     }
 
     private func topBar(topSafe: CGFloat) -> some View {
-        // The status always shows in full. Beside a long one ("NEEDS ATTENTION") on a narrow phone the
-        // wordmark gives way to its ring mark rather than truncating.
+        // The status always shows in full; its words are short ("ATTENTION") so the wordmark fits beside
+        // it. At large text sizes the wordmark gives way to its ring mark rather than truncating.
         ViewThatFits(in: .horizontal) {
             topBarRow(Wordmark().fixedSize())
             topBarRow(Wordmark(showText: false))
@@ -179,7 +182,8 @@ struct GuardView: View {
                 if !isProtectionOn {
                     StatusPill.paused
                 } else if needsAttention {
-                    StatusPill.needsAttention
+                    // Short on purpose; the accessibility label says "Needs attention" in full.
+                    StatusPill("Attention", tone: .amber, systemImage: "exclamationmark.triangle.fill")
                 } else {
                     StatusPill.protected
                 }
@@ -339,7 +343,8 @@ struct GuardView: View {
     @ViewBuilder
     private func readinessRow(for item: ReadinessItem) -> some View {
         let icon = readinessIcon(for: item.id)
-        if let fix = item.fix, let actionLabel = readinessActionLabel(for: fix) {
+        if let fix = item.fix {
+            let actionLabel = readinessActionLabel(for: fix, kind: item.id)
             let isLoading: Bool = {
                 if case .allow(let permission) = fix {
                     return requestingPermission == permission
@@ -375,12 +380,14 @@ struct GuardView: View {
         }
     }
 
-    private func readinessActionLabel(for fix: ReadinessItem.Fix) -> String? {
+    /// Short verbs that say what the person gets, not where the fix lives.
+    private func readinessActionLabel(for fix: ReadinessItem.Fix, kind: ReadinessItem.Kind) -> String {
         switch fix {
-        case .addContact: "Add"
-        case .allow: "Allow"
-        case .openSettings: "Settings"
-        case .connectSensor: "Connect"
+        case .addContact: "Add a contact"
+        case .allow: "Turn on"
+        case .openSettings: kind == .offline ? "Connect" : "Turn on"
+        case .connectSensor:
+            if case .lost = model.sensor { "Reconnect" } else { "Pair" }
         }
     }
 
@@ -428,14 +435,18 @@ struct GuardView: View {
 
     private func heartRateTile(fillHeight: Bool) -> some View {
         if let sample = model.emergency.heartRate {
+            // Paused: the reading may stay, but nothing about it looks live. The tile takes its disabled
+            // look, the trace is grey and still (samples stop being added), and the caption says so.
             return VitalTile(
                 label: "Heart rate",
                 systemImage: "heart.fill",
                 value: "\(sample.bpm)",
                 unit: "bpm",
+                caption: isProtectionOn ? nil : "Not watching",
                 traceSamples: heartSamples,
-                accentColor: Color.rm.signal,
-                fillHeight: fillHeight
+                accentColor: isProtectionOn ? Color.rm.signal : Color.rm.textTertiary,
+                fillHeight: fillHeight,
+                isDisabled: !isProtectionOn
             )
         }
 
@@ -694,6 +705,8 @@ struct GuardView: View {
             heartSamples = []
             return
         }
+        // While paused the trace holds still; it moves again the moment protection resumes.
+        guard isProtectionOn else { return }
         heartSamples.append(Double(sample.bpm))
         if heartSamples.count > Self.maxHeartSamples {
             heartSamples.removeFirst(heartSamples.count - Self.maxHeartSamples)
@@ -712,6 +725,14 @@ struct GuardView: View {
         if let resolved = await PlaceNameCache.shared.resolve(for: coordinate) {
             placeName = resolved.shortName
         }
+    }
+}
+
+extension AppModel {
+    /// Protection is on, but something it depends on is missing or broken. Guard's status and setup's
+    /// last screen both use this, so setup never promises more than Guard then shows.
+    var needsAttention: Bool {
+        !readiness.isEmpty || storageProblem != nil
     }
 }
 

@@ -212,7 +212,9 @@ struct SignInView: View {
                             Task { await signIn(provider: .google) { try await model.env.auth.signInWithGoogle() } }
                         }
 
-                        QuietButton("Continue with email", isDisabled: isBusy) {
+                        // On a dark surface, like Google: the horizon's haze rises behind this row,
+                        // and bare text over it fell below 4.5:1.
+                        SecondaryButton("Continue with email", isDisabled: isBusy) {
                             bannerError = nil
                             emailError = nil
                             navigate(to: .email, advancing: true)
@@ -222,6 +224,11 @@ struct SignInView: View {
                     legalFooter
                         .padding(.bottom, screen.safeAreaInsets.bottom + Spacing.s)
                         .frame(maxWidth: .infinity, minHeight: belowChoices, alignment: .bottom)
+                        // The rim sweeps through this band as the horizon rises; the links stay legible.
+                        .background {
+                            EclipseScrim(placement: .bottom)
+                                .padding(.horizontal, -Spacing.gutter)
+                        }
                 }
                 .padding(.horizontal, Spacing.gutter)
                 .frame(minHeight: screen.size.height)
@@ -656,7 +663,7 @@ struct SignInView: View {
             } label: {
                 Text("Terms")
                     .textStyle(.footnote)
-                    .foregroundStyle(Color.rm.textTertiary)
+                    .foregroundStyle(Color.rm.textSecondary)
                     .underline()
                     .frame(minWidth: Metrics.minHitTarget, minHeight: Metrics.minHitTarget)
                     .contentShape(Rectangle())
@@ -674,7 +681,7 @@ struct SignInView: View {
             } label: {
                 Text("Privacy")
                     .textStyle(.footnote)
-                    .foregroundStyle(Color.rm.textTertiary)
+                    .foregroundStyle(Color.rm.textSecondary)
                     .underline()
                     .frame(minWidth: Metrics.minHitTarget, minHeight: Metrics.minHitTarget)
                     .contentShape(Rectangle())
