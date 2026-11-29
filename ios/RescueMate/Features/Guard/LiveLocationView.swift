@@ -174,8 +174,9 @@ struct LiveLocationView: View {
                               caption: fix.accuracy <= preciseAccuracy ? "Precise" : "Approximate",
                               fillHeight: !isStacked)
                     VitalTile(label: "Updated", systemImage: "clock",
-                              value: age < 60 ? "\(Int(age))" : "\(Int(age / 60))",
-                              unit: age < 60 ? "sec ago" : "min ago",
+                              // "Now" while the fix is fresh, never "0 sec ago".
+                              value: age < 5 ? "Now" : age < 60 ? "\(Int(age))" : "\(Int(age / 60))",
+                              unit: age < 5 ? nil : age < 60 ? "sec ago" : "min ago",
                               caption: fix.timestamp.formatted(date: .omitted, time: .shortened),
                               accentColor: isCurrent ? Color.rm.signal : Color.rm.amber,
                               fillHeight: !isStacked)
