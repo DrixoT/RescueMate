@@ -257,21 +257,31 @@ private final class ScriptedAuth: AuthService {
     }
 }
 
-/// Motion that counts who is listening, so a test sees fall detection start and stop.
-private final class CountingMotion: MotionService {
+/// Motion the test drives: it counts who is listening, so a test sees fall detection start and stop, and it
+/// delivers samples and failures on demand.
+private final class ControlledMotion: MotionService {
     private(set) var listening = 0
+    private var listeners: [AsyncStream<AccelerationSample>.Continuation] = []
+    let failed = Broadcast<Void>(replaysLatest: false)
     var isAvailable: Bool { true }
     func accelerations() -> AsyncStream<AccelerationSample> {
         listening += 1
-        return AsyncStream { continuation in
-            continuation.onTermination = { _ in Task { @MainActor in self.listening -= 1 } }
-        }
+        let (stream, continuation) = AsyncStream.makeStream(of: AccelerationSample.self)
+        listeners.append(continuation)
+        continuation.onTermination = { _ in Task { @MainActor in self.listening -= 1 } }
+        return stream
+    }
+    func failures() -> AsyncStream<Void> { failed.stream() }
+    /// A phone lying still.
+    func deliver() {
+        for listener in listeners { listener.yield(AccelerationSample(x: 0, y: 0, z: 9.80665, time: 1)) }
     }
 }
 
-/// A sensor that stays paired until it is forgotten.
+/// A sensor that stays paired until it is forgotten, sending the readings the test gives it.
 private final class PairedHeartRate: HeartRateService {
     let state = Broadcast<SensorConnection>(.connected(PreviewHeartRate.sensor))
+    let readings = Broadcast<HeartRateSample?>(replaysLatest: false)
     private(set) var forgotten = 0
     func scan() -> AsyncStream<[HeartRateSensor]> { AsyncStream { $0.finish() } }
     func connect(_ sensor: HeartRateSensor) async throws { state.send(.connected(sensor)) }
@@ -281,7 +291,97 @@ private final class PairedHeartRate: HeartRateService {
     }
     func connection() -> AsyncStream<SensorConnection> { state.stream() }
     func radio() -> AsyncStream<BluetoothRadio> { AsyncStream { $0.yield(.ready) } }
-    func heartRates() -> AsyncStream<HeartRateSample?> { AsyncStream { _ in } }
+    func heartRates() -> AsyncStream<HeartRateSample?> { readings.stream() }
+}
+
+/// Registration the test decides the outcome of.
+private final class ControlledPush: CloudPush {
+    let state = Broadcast<PushRegistration>(.idle)
+    private(set) var registrations = 0
+    func register() {
+        registrations += 1
+        state.send(.registering)
+    }
+    func registration() -> AsyncStream<PushRegistration> { state.stream() }
+    func unregister() async throws { state.send(.idle) }
+    func incomingAlert(ownerUID: String, emergencyID: String) async -> IncomingAlert? { nil }
+    func incomingMedical(ownerUID: String, emergencyID: String) async -> IncomingMedical? { nil }
+    func incomingUpdates(ownerUID: String, emergencyID: String) -> AsyncStream<IncomingWatchEvent> {
+        AsyncStream { $0.finish() }
+    }
+}
+
+private final class ControlledConnectivity: Connectivity {
+    let online = Broadcast<Bool>(true)
+    func isOnline() -> AsyncStream<Bool> { online.stream() }
+}
+
+/// Allowed, but the countdown's notification can never be scheduled.
+private struct UnschedulableNotifications: NotificationService {
+    struct Failed: Error {}
+    func access() async -> NotificationAccess { .allowed }
+    func requestAccess() async -> NotificationAccess { .allowed }
+    func scheduleDeadline(at date: Date, eventID: String) async throws { throw Failed() }
+    func showAlerting(eventID: String) async {}
+    func cancelEmergencyNotifications(eventID: String) async {}
+    func pushTokens() -> AsyncStream<String> { AsyncStream { $0.finish() } }
+}
+
+@MainActor
+@Suite struct RuntimeReadiness {
+    @Test func motionFailureRemovesProtectedReadiness() async {
+        var env = AppEnvironment.preview()
+        let motion = ControlledMotion()
+        env.motion = motion
+        let model = AppModel(env: env)
+        await model.start()
+        #expect(await eventually { motion.listening == 1 })
+        #expect(!model.readiness.contains { $0.id == .motion })
+
+        motion.failed.send(())
+        #expect(await eventually { model.readiness.contains { $0.id == .motion && $0.title == "Fall detection stopped" } })
+        #expect(model.needsAttention)
+
+        motion.deliver()
+        #expect(await eventually { !model.readiness.contains { $0.id == .motion } })
+    }
+
+    @Test func pushRegistrationExhaustionIsVisibleAndRetriesOnRecovery() async {
+        var env = AppEnvironment.preview()
+        let push = ControlledPush()
+        let network = ControlledConnectivity()
+        env.push = push
+        env.connectivity = network
+        let model = AppModel(env: env)
+        await model.start()
+        #expect(await eventually { push.registrations == 1 })
+
+        push.state.send(.failed)
+        #expect(await eventually { model.readiness.contains { $0.id == .notifications && $0.fix == nil } })
+
+        network.online.send(false)
+        #expect(await eventually { !model.isOnline })
+        network.online.send(true)
+        #expect(await eventually { push.registrations == 2 })
+        #expect(await eventually { !model.readiness.contains { $0.id == .notifications } })
+
+        push.state.send(.failed)
+        #expect(await eventually { model.readiness.contains { $0.id == .notifications } })
+        await model.sceneBecameActive()
+        #expect(push.registrations == 3)
+    }
+
+    @Test func deadlineNotificationFailureIsShownDuringCountdown() async {
+        var env = AppEnvironment.preview()
+        env.notifications = UnschedulableNotifications()
+        let model = AppModel(env: env)
+        await model.start()
+        model.emergency.triggerSOS()
+        #expect(await eventually { if case .countdown = model.emergency.state { true } else { false } })
+        #expect(await eventually { model.emergency.isDeadlineNotificationMissing })
+        model.emergency.imOK()
+        #expect(await eventually { !model.emergency.isDeadlineNotificationMissing })
+    }
 }
 
 @MainActor
@@ -289,7 +389,7 @@ private final class PairedHeartRate: HeartRateService {
     @Test func signOutStopsAutomaticTriggersAndNextAccountDoesNotInheritSensor() async throws {
         var env = AppEnvironment.preview()
         let auth = ScriptedAuth()
-        let motion = CountingMotion()
+        let motion = ControlledMotion()
         let sensor = PairedHeartRate()
         env.auth = auth
         env.motion = motion

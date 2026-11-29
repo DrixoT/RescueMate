@@ -50,11 +50,25 @@ protocol CloudSync: Sendable {
     func upload(_ record: CloudRecord) async throws
 }
 
+/// Where this device's push registration stands for the signed-in account.
+enum PushRegistration: Equatable, Sendable {
+    /// Not asked for, or removed at sign-out.
+    case idle
+    case registering
+    /// The server acknowledged this device's token.
+    case registered
+    /// The server refused it or every retry failed: alerts from other people's emergencies cannot reach this
+    /// phone until `register()` succeeds.
+    case failed
+}
+
 /// This device's registration for pushes, and alerts from other people's emergencies.
 protocol CloudPush: Sendable {
     /// Sends this device's push token for the signed-in account, now and whenever it rotates, with
-    /// bounded retries.
+    /// bounded retries. Calling it again after `failed` starts the retries over.
     func register()
+    /// Where the registration stands, starting with now.
+    func registration() -> AsyncStream<PushRegistration>
     /// Removes this device's registration, so the account's alerts stop reaching this phone. Before sign-out;
     /// throws when the server could not be told, so the caller does not sign out with the device still listed.
     func unregister() async throws
@@ -126,6 +140,9 @@ protocol MotionService: Sendable {
     var isAvailable: Bool { get }
     /// m/s² with gravity included, at 50 Hz or more, monotonic sensor timestamps.
     func accelerations() -> AsyncStream<AccelerationSample>
+    /// Yields each time the sensor stops delivering samples although it may run (a permission problem is
+    /// `PermissionsService`'s). Samples arriving again on `accelerations()` mean it recovered.
+    func failures() -> AsyncStream<Void>
 }
 
 struct HeartRateSensor: Identifiable, Equatable, Sendable {

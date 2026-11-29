@@ -65,6 +65,7 @@ final class PreviewAuth: AuthService {
 /// Registers nothing; incoming alerts in the demo come from `-screen incoming`.
 struct PreviewPush: CloudPush {
     func register() {}
+    func registration() -> AsyncStream<PushRegistration> { AsyncStream { $0.yield(.registered) } }
     func unregister() async throws {}
     func incomingAlert(ownerUID: String, emergencyID: String) async -> IncomingAlert? { nil }
     func incomingMedical(ownerUID: String, emergencyID: String) async -> IncomingMedical? { nil }
@@ -204,6 +205,7 @@ struct PreviewLocation: LocationService {
 struct PreviewMotion: MotionService {
     var isAvailable: Bool { true }
     func accelerations() -> AsyncStream<AccelerationSample> { AsyncStream { _ in } }
+    func failures() -> AsyncStream<Void> { AsyncStream { _ in } }
 }
 
 /// A chest strap reading around 72 bpm, once a second.

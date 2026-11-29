@@ -19,6 +19,7 @@ final class FirebasePush: NSObject, CloudPush, @preconcurrency MessagingDelegate
     private let backend = Backend()
     private var wantsRegistration = false
     private var registration: Task<Void, Never>?
+    private let state = Broadcast<PushRegistration>(.idle)
 
     override init() {
         super.init()
@@ -33,9 +34,12 @@ final class FirebasePush: NSObject, CloudPush, @preconcurrency MessagingDelegate
 
     func register() {
         wantsRegistration = true
+        state.send(.registering)
         UIApplication.shared.registerForRemoteNotifications()
         if let token = fcmRegistration().registrationToken { send(token) }
     }
+
+    func registration() -> AsyncStream<PushRegistration> { state.stream() }
 
     func messaging(_ messaging: Messaging, didReceiveRegistrationToken fcmToken: String?) {
         guard wantsRegistration, let fcmToken else { return }
@@ -44,18 +48,25 @@ final class FirebasePush: NSObject, CloudPush, @preconcurrency MessagingDelegate
 
     private func send(_ token: String) {
         registration?.cancel()
-        registration = Task { [backend] in
+        state.send(.registering)
+        registration = Task { [backend, state] in
             for attempt in 1...Self.attempts {
                 do {
                     let _: Registered = try await backend.call("registerDevice", Device(token: token))
-                    return
+                    guard !Task.isCancelled else { return }
+                    return state.send(.registered)
                 } catch AlertDispatchError.refused(let code, _) {
-                    return FirebaseCloud.log.error("Push registration refused: \(code, privacy: .public)")
+                    FirebaseCloud.log.error("Push registration refused: \(code, privacy: .public)")
+                    guard !Task.isCancelled else { return }
+                    return state.send(.failed)
                 } catch {
                     FirebaseCloud.log.error("Push registration failed (\(attempt, privacy: .public))")
                 }
+                guard attempt < Self.attempts else { break }
                 do { try await Task.sleep(for: .seconds(5 << attempt)) } catch { return }
             }
+            guard !Task.isCancelled else { return }
+            state.send(.failed)
         }
     }
 
@@ -69,7 +80,9 @@ final class FirebasePush: NSObject, CloudPush, @preconcurrency MessagingDelegate
         registration = nil
         inFlight?.cancel()
         await inFlight?.value
-        guard let uid = try? FirebaseCloud.uid(), let token = fcmRegistration().registrationToken else { return }
+        guard let uid = try? FirebaseCloud.uid(), let token = fcmRegistration().registrationToken else {
+            return state.send(.idle)
+        }
         let id = String(SHA256.hash(data: Data(token.utf8)).map { String(format: "%02x", $0) }.joined().prefix(40))
         let device = Firestore.firestore().document("users/\(uid)/devices/\(id)")
         do {
@@ -79,6 +92,7 @@ final class FirebasePush: NSObject, CloudPush, @preconcurrency MessagingDelegate
             throw ServiceUnavailable(message: "Connect to the internet to sign out, so this iPhone stops getting "
                 + "this account's alerts.")
         }
+        state.send(.idle)
         do {
             try await withTimeout(10) { try await fcmRegistration().deleteRegistrationToken() }
         } catch {

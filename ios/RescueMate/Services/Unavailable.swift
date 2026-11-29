@@ -64,6 +64,7 @@ extension AlertDispatcher {
 
 struct UnavailablePush: CloudPush {
     func register() {}
+    func registration() -> AsyncStream<PushRegistration> { just(.idle) }
     func unregister() async throws {}
     func incomingAlert(ownerUID: String, emergencyID: String) async -> IncomingAlert? { nil }
     func incomingMedical(ownerUID: String, emergencyID: String) async -> IncomingMedical? { nil }
@@ -84,6 +85,7 @@ struct UnavailableLocation: LocationService {
 struct UnavailableMotion: MotionService {
     var isAvailable: Bool { false }
     func accelerations() -> AsyncStream<AccelerationSample> { finished() }
+    func failures() -> AsyncStream<Void> { finished() }
 }
 
 struct UnavailableHeartRate: HeartRateService {

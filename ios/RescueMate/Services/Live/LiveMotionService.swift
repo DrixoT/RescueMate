@@ -13,7 +13,7 @@ final class LiveMotionService: MotionService {
 
     private let manager = CMMotionManager()
     private let delivery = Mutex(Delivery())
-    private let errors = LiveStreams<LiveServiceError>()
+    private let errors = LiveStreams<Void>()
     private let queue: OperationQueue = {
         let queue = OperationQueue()
         queue.name = "RescueMate accelerometer"
@@ -30,7 +30,7 @@ final class LiveMotionService: MotionService {
     func accelerations() -> AsyncStream<AccelerationSample> {
         let (stream, continuation) = AsyncStream<AccelerationSample>.makeStream(bufferingPolicy: .bufferingNewest(25))
         guard isAvailable else {
-            errors.send(.motionUnavailable)
+            errors.send(())
             continuation.finish()
             return stream
         }
@@ -50,8 +50,9 @@ final class LiveMotionService: MotionService {
         return stream
     }
 
-    /// Observes sensor failures without starting the sensor. The samples protocol has no error channel.
-    func failures() -> AsyncStream<LiveServiceError> { errors.stream() }
+    /// Observes sensor failures without starting the sensor. A failed run restarts when the app next becomes
+    /// active (`refreshAuthorization`).
+    func failures() -> AsyncStream<Void> { errors.stream() }
 
     private func removeListener(_ id: UUID) {
         let empty = delivery.withLock {
@@ -71,10 +72,8 @@ final class LiveMotionService: MotionService {
         let hasListeners = delivery.withLock { !$0.listeners.isEmpty }
         guard canRun, hasListeners else {
             delivery.withLock { $0.run = nil }
+            // Denied or restricted access is reported as a permission (`LivePermissionsService`).
             if manager.isAccelerometerActive { manager.stopAccelerometerUpdates() }
-            if hasListeners, authorization == .denied || authorization == .restricted {
-                errors.send(.motionDenied)
-            }
             return
         }
         guard !manager.isAccelerometerActive else { return }
@@ -113,7 +112,7 @@ final class LiveMotionService: MotionService {
         }
         guard failed else { return }
         manager.stopAccelerometerUpdates()
-        errors.send(.motionUnavailable)
+        errors.send(())
     }
 
     private nonisolated static func sample(x: Double, y: Double, z: Double, time: TimeInterval)

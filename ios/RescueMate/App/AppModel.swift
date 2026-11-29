@@ -5,8 +5,9 @@ import RescueMateCore
 
 /// One thing that stops RescueMate from working fully, with what fixes it.
 struct ReadinessItem: Identifiable, Equatable {
-    /// Approximate location is a `.location` item (it applies only once location is allowed), and a failed
-    /// backup an `.offline` one (shown only while online), so each kind appears at most once.
+    /// Approximate location is a `.location` item (it applies only once location is allowed), a failed
+    /// backup an `.offline` one (shown only while online), a failed push registration a `.notifications` one (only with notifications allowed)
+    /// and a stopped motion sensor a `.motion` one, so each kind appears at most once.
     enum Kind: Hashable { case noContacts, offline, location, notifications, motion, sensor }
     enum Fix: Equatable {
         case addContact
@@ -43,6 +44,7 @@ final class AppModel {
     private(set) var isLocationPrecise = true
     /// `false` after the last cloud sync failed. The phone's copy is still what alerts use.
     private(set) var isBackedUp = true
+    private(set) var pushRegistration: PushRegistration = .idle
     private(set) var location: Coordinate?
     var incomingAlert: IncomingAlert? {
         didSet { if incomingAlert?.id != oldValue?.id { incomingWatch?.cancel() } }
@@ -126,6 +128,11 @@ final class AppModel {
         if let item = permissionItem(.notifications, id: .notifications, title: "Notifications are off",
                                      detail: "You won't be warned before your circle is alerted.") {
             items.append(item)
+        } else if case .signedIn = session, pushRegistration == .failed {
+            items.append(ReadinessItem(id: .notifications, title: "Alerts can't reach this iPhone",
+                                       detail: "If someone who added you needs help, you won't be notified here. "
+                                           + "RescueMate tries again when you're online or open it.",
+                                       fix: nil))
         }
         if data.settings.isFallDetectionOn {
             if !env.motion.isAvailable {
@@ -134,6 +141,10 @@ final class AppModel {
             } else if let item = permissionItem(.motion, id: .motion, title: "Fall detection is off",
                                                 detail: "Allow Motion & Fitness so a fall can be noticed.") {
                 items.append(item)
+            } else if emergency.isMotionFailing {
+                items.append(ReadinessItem(id: .motion, title: "Fall detection stopped",
+                                           detail: "This iPhone stopped reading its motion sensor. RescueMate "
+                                               + "tries again each time you open it.", fix: nil))
             }
         }
         // A sensor is optional: never having paired one is not a problem (the heart-rate tile says how to).
@@ -196,6 +207,13 @@ final class AppModel {
         }
         if let current = try? await env.location.currentLocation() { location = current }
         if !isBackedUp || data.hasUnsyncedChanges { scheduleSync(after: .zero) }
+        retryPushRegistration()
+    }
+
+    /// A registration that ran out of retries starts over on returning to the app and to the network.
+    private func retryPushRegistration() {
+        guard case .signedIn = session, pushRegistration == .failed else { return }
+        env.push.register()
     }
 
     private func load() async {
@@ -224,6 +242,7 @@ final class AppModel {
         let connection = env.heartRate.connection()
         let radio = env.heartRate.radio()
         let precise = env.location.isPrecise()
+        let registration = env.push.registration()
         subscriptions = [
             Task { [weak self] in for await state in auth { self?.sessionChanged(state) } },
             Task { [weak self] in
@@ -232,6 +251,7 @@ final class AppModel {
                     if value && !isOnline {
                         emergency.connectivityRestored()
                         if !isBackedUp || data.hasUnsyncedChanges { scheduleSync(after: .seconds(1)) }
+                        retryPushRegistration()
                     }
                     isOnline = value
                 }
@@ -239,6 +259,7 @@ final class AppModel {
             Task { [weak self] in for await value in connection { self?.sensor = value } },
             Task { [weak self] in for await value in radio { self?.bluetooth = value } },
             Task { [weak self] in for await value in precise { self?.isLocationPrecise = value } },
+            Task { [weak self] in for await value in registration { self?.pushRegistration = value } },
         ]
     }
 
