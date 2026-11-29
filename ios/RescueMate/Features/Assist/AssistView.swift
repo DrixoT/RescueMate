@@ -274,10 +274,15 @@ struct AssistScreen: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 fact("cross.case", "It's not a substitute for emergency services. If someone may be in danger, call \(emergencyNumber) first.")
-                switch model.mode {
-                case .onDevice: fact("lock.fill", "Your words stay on this iPhone.")
-                case .online: fact("icloud.and.arrow.up", "Your voice is sent to RescueMate's voice service to answer you.")
-                case nil: EmptyView()
+                switch model.mode?.speechDestination {
+                case .staysOnDevice:
+                    fact("lock.fill", "Your words stay on this iPhone.")
+                case .voiceProvider(let name):
+                    fact("icloud.and.arrow.up", name.isEmpty
+                        ? "Your voice is sent to RescueMate's voice service to answer you."
+                        : "Your voice is sent to RescueMate's voice service, \(name), to answer you.")
+                case nil:
+                    EmptyView()
                 }
             }
         }
