@@ -316,3 +316,21 @@ private func object(_ value: some Encodable) throws -> NSDictionary {
         #expect(snapshot?.settings == AppSettings(countdownSeconds: 30))
     }
 }
+
+@Suite struct Setup {
+    @Test func firstSignInLateCloudRestoreIsNotOverwrittenByUntouchedSetupDraft() {
+        // Setup appeared before the restore: it was filled from an empty phone.
+        let empty = SetupDraft(name: "Alex")
+        var draft = empty
+        draft.allergies = ["Peanuts"] // the one thing the person touched
+        let restored = SetupDraft(name: "Alex Rivera", birthDate: BirthDate(day: 2, month: 9, year: 1991),
+                                  bloodType: .aPositive, conditions: ["Asthma"], medications: ["Inhaler"])
+        let next = draft.adopting(restored, since: empty)
+        #expect(next == SetupDraft(name: "Alex Rivera", birthDate: restored.birthDate, bloodType: .aPositive,
+                                   conditions: ["Asthma"], allergies: ["Peanuts"], medications: ["Inhaler"]))
+        // Leaving the wizard writes only what was edited, never the untouched first values.
+        #expect(!empty.changesYou(since: empty) && !empty.changesMedical(since: empty))
+        #expect(!next.changesYou(since: restored) && next.changesMedical(since: restored))
+        #expect(SetupDraft().adopting(restored, since: nil) == restored)
+    }
+}
