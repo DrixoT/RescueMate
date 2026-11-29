@@ -148,10 +148,10 @@ export interface ArmEmergencyRequest extends EmergencyIdRequest {
 }
 
 /**
- * `armed → cancelled`, only before the deadline by server time. Repeating it
- * is fine. Fails with already-alerting once alerting, and also at or after
- * the deadline even if contacts are not alerted yet: that call starts the
- * alert, so send resolveEmergency instead.
+ * `armed → cancelled`: while the emergency is still armed the cancel wins,
+ * even if the deadline has passed and its task has not run yet; nothing is
+ * sent. Repeating it is fine. Fails with already-alerting once alerting:
+ * send resolveEmergency instead.
  */
 export type CancelEmergencyRequest = EmergencyIdRequest;
 

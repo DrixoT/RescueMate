@@ -417,28 +417,80 @@ test("deletedOrDisabledUserCannotSpendWithAnUnexpiredJWT", async () => {
   }
 });
 
-test("cancelAfterDeadlineBeforeTaskRunsCannotSuppressAnArmedAlert", async () => {
+test("aCancelThatFindsTheEmergencyArmedCancelsItWhateverTheClockSays", async () => {
   const w = world();
   const owner = uid();
   const request = armRequest(w.clock);
   await callables.armEmergency(w.deps, owner, request);
-  // The deadline passes; its task is late. The cancel arrives first.
-  w.clock.now = request.deadline;
-  await assert.rejects(callables.cancelEmergency(w.deps, owner, { id: request.id }),
-    refused("failed-precondition", "already-alerting", /already being alerted/, "alerting"));
+  // The deadline passes; its task is late. The person's own "I'm OK" arrives first and wins.
+  w.clock.now = request.deadline + 30_000;
+  assert.equal((await callables.cancelEmergency(w.deps, owner, { id: request.id })).status, "cancelled");
   const stored = await emergency(owner, request.id);
-  assert.equal(stored?.status, "alerting", "the cancel that lost the deadline starts the alert");
-  assert.equal(stored?.nextCheckAt, w.clock.now);
-  assert.ok(w.scheduled.some((s) => s.name === "now"), "and dispatches it at once");
+  assert.equal(stored?.status, "cancelled");
+  assert.equal(stored?.nextCheckAt, undefined);
+  assert.ok(!w.scheduled.some((s) => s.name === "now"), "nothing is dispatched");
   await advance(w.deps, { uid: owner, id: request.id });
-  assert.equal(w.telephony.to(request.contacts[0]!.phone, "sms").length, 1);
-  // A cancel just before the deadline still wins, and repeating it is a no-op.
-  const early = armRequest(w.clock);
-  await callables.armEmergency(w.deps, owner, early);
-  w.clock.now = early.deadline - 1;
-  assert.equal((await callables.cancelEmergency(w.deps, owner, { id: early.id })).status, "cancelled");
-  w.clock.now = early.deadline + MINUTE;
-  assert.equal((await callables.cancelEmergency(w.deps, owner, { id: early.id })).status, "cancelled");
+  assert.equal(w.telephony.sent.length, 0, "nobody is alerted");
+  assert.equal(w.push.sent.length, 0);
+  assert.deepEqual(await attempts(owner, request.id), {});
+  assert.equal((await callables.cancelEmergency(w.deps, owner, { id: request.id })).status, "cancelled", "a repeat is a no-op");
+  // Once the deadline task has moved it to alerting, a cancel is refused and the phone marks safe.
+  const late = armRequest(w.clock);
+  await callables.armEmergency(w.deps, owner, late);
+  w.clock.now = late.deadline;
+  await advance(w.deps, { uid: owner, id: late.id });
+  await assert.rejects(callables.cancelEmergency(w.deps, owner, { id: late.id }),
+    refused("failed-precondition", "already-alerting", /already being alerted/, "alerting"));
+});
+
+/** What AllClearProgress on the phone reads: nothing still owed, and whether anyone was told. */
+function phoneProgress(stored: Record<string, Record<string, unknown>>) {
+  const values = Object.values(stored);
+  const cleared = new Set(values.filter((a) => a.purpose === "allClear").map((a) => a.contactIndex));
+  return {
+    awaitsRecipients: values.some((a) => a.purpose === "alert" && a.status !== "failed" && !cleared.has(a.contactIndex)),
+    hadNobodyToTell: cleared.size === 0,
+    allTerminal: values.every((a) => a.status !== "queued" || (a.channel === "push" && a.submitted === true)),
+  };
+}
+
+test("deadlineThenResolveBeforeTheFirstDispatchSendsNothingAndFinishesTheProgress", async () => {
+  for (const start of ["deadline", "alertNow", "lateArm"] as const) {
+    const w = world();
+    const owner = uid();
+    const linked = uid();
+    await db.doc(`users/${linked}/devices/d1`).set({ platform: "ios", token: "tok-live-0000000000000000" });
+    const request = armRequest(w.clock, start === "lateArm" ? { deadline: w.clock.now - MINUTE } : {});
+    request.contacts[0] = { ...request.contacts[0]!, uid: linked } as typeof request.contacts[number];
+    await callables.armEmergency(w.deps, owner, request);
+    const task = { uid: owner, id: request.id };
+    if (start === "alertNow") await callables.alertNow(w.deps, owner, { id: request.id });
+    if (start === "deadline") {
+      // The deadline task moves it to alerting, then dies before claiming any contact.
+      w.clock.now = request.deadline;
+      let transactions = 0;
+      const dies = { ...w.deps, db: new Proxy(db, { get: (target, key) => {
+        const value = Reflect.get(target, key, target);
+        if (key !== "runTransaction") return typeof value === "function" ? value.bind(target) : value;
+        return (...args: Parameters<typeof db.runTransaction>) => {
+          if (transactions++ > 0) throw new Error("worker died");
+          return db.runTransaction(...args);
+        };
+      } }) };
+      await assert.rejects(advance(dies, task));
+    }
+    assert.equal((await emergency(owner, request.id))?.status, "alerting", start);
+    assert.equal((await callables.resolveEmergency(w.deps, owner, { id: request.id, outcome: "safe" })).status, "resolved");
+    for (let i = 0; i < 3; i++) {
+      await advance(w.deps, task);
+      w.clock.tick(10 * MINUTE);
+    }
+    assert.equal(w.telephony.sent.length, 0, `${start}: no alert starts after the resolve, and nobody gets an all-clear`);
+    assert.equal(w.push.sent.length, 0, start);
+    const progress = phoneProgress(await attempts(owner, request.id));
+    assert.deepEqual(progress, { awaitsRecipients: false, hadNobodyToTell: true, allTerminal: true }, start);
+    assert.equal((await emergency(owner, request.id))?.nextCheckAt, undefined, `${start}: nothing waits`);
+  }
 });
 
 test("failedEmergencyCanBeResolvedAndSharedMedicalAccessEnds", async () => {
