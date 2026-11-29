@@ -143,22 +143,21 @@ struct ReadinessRow: View {
 
     private var textBlock: some View {
         VStack(alignment: .leading, spacing: Spacing.xs) {
-            HStack(alignment: .firstTextBaseline, spacing: Spacing.s) {
-                Text(title)
-                    .textStyle(.headline)
-                    .foregroundStyle(Color.rm.textPrimary)
-                    .fixedSize(horizontal: false, vertical: true)
-                if let counter {
-                    Text(counter)
-                        .textStyle(.telemetry)
-                        .foregroundStyle(Color.rm.amber)
-                        .fixedSize()
-                }
-            }
+            Text(title)
+                .textStyle(.headline)
+                .foregroundStyle(Color.rm.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
             Text(detail)
                 .textStyle(.footnote)
                 .foregroundStyle(Color.rm.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
+            // Under the words, so the title keeps its line.
+            if let counter {
+                Text(counter)
+                    .textStyle(.telemetry)
+                    .foregroundStyle(Color.rm.amber)
+                    .padding(.top, Spacing.xs)
+            }
         }
     }
 

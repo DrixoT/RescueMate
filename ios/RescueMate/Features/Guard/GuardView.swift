@@ -273,20 +273,16 @@ struct GuardView: View {
             .scrollContentBackground(.hidden)
             .scrollBounceBehavior(.basedOnSize)
             .defaultScrollAnchor(.bottom, for: .alignment)
+            // The cards fade out at both ends of their area instead of passing under a black band: over a bright
+            // corona a painted fade shows as a dark strip above the tab bar, a mask never does.
             .mask {
                 VStack(spacing: 0) {
-                    LinearGradient(
-                        colors: [.clear, Color.rm.void],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    .frame(height: Spacing.l)
+                    LinearGradient(colors: [.clear, Color.rm.void], startPoint: .top, endPoint: .bottom)
+                        .frame(height: Spacing.l)
                     Color.rm.void
+                    LinearGradient(colors: [Color.rm.void, .clear], startPoint: .top, endPoint: .bottom)
+                        .frame(height: Spacing.xxl)
                 }
-            }
-            .overlay(alignment: .bottom) {
-                BottomFade()
-                    .frame(height: Spacing.xxl)
             }
             .onChange(of: attentionRequest) { _, _ in
                 withAnimation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion)) {
@@ -547,6 +543,8 @@ struct GuardView: View {
                 systemImage: "location.fill",
                 value: placeName ?? coordinate.formattedCoordinates,
                 caption: coordinate.formattedAccuracy,
+                // Live location's own rule, so the tile says when the circle can see this.
+                note: "Shared only while your circle is being alerted.",
                 accentColor: Color.rm.signal,
                 valueStyle: .sectionTitle,
                 fillHeight: fillHeight
