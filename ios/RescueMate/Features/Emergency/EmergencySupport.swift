@@ -370,60 +370,81 @@ struct ResolvedEmergencyView<Actions: View>: View {
     let onDone: () -> Void
     @ViewBuilder var actions: Actions
 
+    @ViewBuilder private var mark: some View {
+        switch copy.mark {
+        case .status(let label, let tone, let systemImage):
+            StatusPill(label, tone: tone, systemImage: systemImage, isLive: false)
+        case .working:
+            ProgressView()
+                .tint(Color.rm.textSecondary)
+                .controlSize(.large)
+                .accessibilityHidden(true)
+        }
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
-            Spacer(minLength: Spacing.hero)
+        // Laid out from the Eclipse's own geometry: the mark sits inside the dark disc and the words begin
+        // below its lower rim, so no text ever crosses the bright ring.
+        GeometryReader { safe in
+            let insets = safe.safeAreaInsets
+            let full = CGSize(width: safe.size.width, height: safe.size.height + insets.top + insets.bottom)
+            let orbCenter = EclipseGeometry.guardOrbCenter(in: full)
+            let orbCenterY = orbCenter.y - insets.top
+            let orbBottom = orbCenterY + EclipseGeometry.guardOrbDiameter(in: full) / 2
 
-            VStack(spacing: Spacing.l) {
-                switch copy.mark {
-                case .status(let label, let tone, let systemImage):
-                    StatusPill(label, tone: tone, systemImage: systemImage, isLive: false)
-                case .working:
-                    ProgressView()
-                        .tint(Color.rm.textSecondary)
-                        .frame(minHeight: Metrics.minHitTarget)
-                        .accessibilityHidden(true)
+            ZStack(alignment: .top) {
+                mark
+                    .position(x: orbCenter.x, y: orbCenterY)
+
+                ScrollView {
+                    VStack(spacing: Spacing.l) {
+                        Text(copy.title)
+                            .textStyle(.screenTitle)
+                            .foregroundStyle(Color.rm.textPrimary)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityAddTraits(.isHeader)
+
+                        if let detail = copy.detail {
+                            Text(detail)
+                                .textStyle(.body)
+                                .foregroundStyle(Color.rm.textSecondary)
+                                .multilineTextAlignment(.center)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        actions
+
+                        if copy.keepsTrying {
+                            Text(ResolvedCopy.keepsTryingNote)
+                                .textStyle(.footnote)
+                                .foregroundStyle(Color.rm.textTertiary)
+                                .multilineTextAlignment(.center)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, Spacing.gutter)
+                    .padding(.top, orbBottom + Spacing.xxl)
+                    .padding(.bottom, Metrics.buttonHeight + Spacing.hero)
                 }
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollIndicators(.hidden)
 
-                Text(copy.title)
-                    .textStyle(.screenTitle)
-                    .foregroundStyle(Color.rm.textPrimary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isHeader)
-
-                if let detail = copy.detail {
-                    Text(detail)
-                        .textStyle(.body)
-                        .foregroundStyle(Color.rm.textSecondary)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
+                VStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    PrimaryButton("Return to Guard") {
+                        Haptics.shared.selection()
+                        onDone()
+                    }
+                    .padding(.horizontal, Spacing.gutter)
+                    .padding(.top, Spacing.xl)
+                    .padding(.bottom, Spacing.l)
+                    .background(alignment: .bottom) {
+                        BottomFade()
+                            .ignoresSafeArea(edges: .bottom)
+                    }
                 }
-
-                actions
-
-                if copy.keepsTrying {
-                    Text(ResolvedCopy.keepsTryingNote)
-                        .textStyle(.footnote)
-                        .foregroundStyle(Color.rm.textTertiary)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .padding(.horizontal, Spacing.gutter)
-            .eclipseScrim(.radial)
-
-            Spacer(minLength: Spacing.hero)
-
-            PrimaryButton("Return to Guard") {
-                Haptics.shared.selection()
-                onDone()
-            }
-            .padding(.horizontal, Spacing.gutter)
-            .padding(.bottom, Spacing.l)
-            .background(alignment: .bottom) {
-                BottomFade()
-                    .ignoresSafeArea(edges: .bottom)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
