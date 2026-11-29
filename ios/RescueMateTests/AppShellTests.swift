@@ -146,7 +146,10 @@ private struct OfflineDispatcher: AlertDispatcher {
         model.emergency.triggerSOS()
         #expect(await eventually { model.emergency.lastSharedLocation != nil })
         #expect(model.emergency.lastSharedLocation?.eventID == model.emergency.state.event?.id)
-        #expect(model.emergency.lastSharedLocation?.coordinate == model.emergency.state.event?.location)
+        // The newest acknowledged fix may already be a tracking update rather than the one sent with the
+        // arm, so compare the place, not the whole sample (its timestamp differs).
+        #expect(model.emergency.lastSharedLocation?.coordinate.latitude == model.emergency.state.event?.location?.latitude)
+        #expect(model.emergency.lastSharedLocation?.coordinate.longitude == model.emergency.state.event?.location?.longitude)
         model.emergency.imOK()
         #expect(await eventually { model.emergency.state.resolutionDelivery == .delivered })
         #expect(model.emergency.lastSharedLocation == nil)
