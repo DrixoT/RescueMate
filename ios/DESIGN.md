@@ -246,7 +246,10 @@ flow covers the tab bar entirely; nothing else is reachable until it resolves.
 
 - Dynamic Type through AX3 on every screen without truncation or overlap; the core flow (Guard, Countdown,
   Alerting) through AX5. Two things stop growing early because their box cannot: a status pill at AX1 (it
-  shows in the large content viewer instead) and the slide's label at xxxLarge, on two lines.
+  shows in the large content viewer instead) and the slide's label and chevrons at xxxLarge, on two lines.
+  At accessibility sizes no text sits on a ring: the countdown claims the `ambient` sky and stacks its title,
+  numerals, reason and reassurance on clean dark, and a `ContactRow` drops its avatar and status pill and
+  writes the status into its second line with its symbol ("Sister · Reached").
 - VoiceOver: every control labelled; the orb is one element, "SOS. Double-tap and hold to alert your circle",
   with an accessibility action that starts the countdown without a hold. The countdown announces every 10 s
   and every second in the last 10.
