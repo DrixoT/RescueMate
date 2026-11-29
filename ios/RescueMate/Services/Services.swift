@@ -41,13 +41,15 @@ protocol AuthService: Sendable {
     func deleteAccount() async throws
 }
 
-/// The signed-in account's profile, medical details and circle (`CloudRecord`) in Firestore. Never on the
-/// emergency path: the phone's own copy is what an alert uses.
+/// One account's profile, medical details and circle (`CloudRecord`) in Firestore. Never on the emergency
+/// path: the phone's own copy is what an alert uses. Every path is built from `uid`, the account the sync
+/// started for, never from whoever is signed in by the time a read or write goes out: after a switch the
+/// server's rules refuse it instead of mixing one person's details into another's.
 protocol CloudSync: Sendable {
     /// The server's copy, read from the server (not a cache), so an empty answer really is empty.
-    func download() async throws -> CloudRecord
+    func download(for uid: String) async throws -> CloudRecord
     /// Replaces the server's copy with `record`, including removing contacts it no longer has.
-    func upload(_ record: CloudRecord) async throws
+    func upload(_ record: CloudRecord, for uid: String) async throws
 }
 
 /// Where this device's push registration stands for the signed-in account.

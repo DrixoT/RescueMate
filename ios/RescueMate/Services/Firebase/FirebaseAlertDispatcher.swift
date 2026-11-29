@@ -4,12 +4,9 @@ import RescueMateCore
 
 /// The real dead-man switch: each machine effect is one callable in `functions/`, and progress is a live read
 /// of the emergency the server writes. Every mutating call is idempotent per event id, so a retry re-sends
-/// the same id and nothing goes out twice. Every call and read goes out only as the emergency's owner.
+/// the same id and nothing goes out twice. Every call and read goes out only as the emergency's owner, and
+/// every call names that owner (`ownerUid`) for the server to check against the token it was sent with.
 final class FirebaseAlertDispatcher: AlertDispatcher {
-    nonisolated private struct IDRequest: Encodable, Sendable { var id: String }
-    nonisolated private struct LocationRequest: Encodable, Sendable { var id: String; var location: ArmPayload.Location }
-    nonisolated private struct ResolveRequest: Encodable, Sendable { var id: String; var outcome = "safe" }
-
     private let backend = Backend()
     private var watches: [String: ProgressWatch] = [:]
 
@@ -23,18 +20,18 @@ final class FirebaseAlertDispatcher: AlertDispatcher {
     }
 
     func cancel(eventID: String, owner: String?) async throws -> EmergencyReply {
-        try await backend.call("cancelEmergency", IDRequest(id: eventID.lowercased()), sendsAs: Self.only(owner))
+        try await backend.call("cancelEmergency", EmergencyCall(id: eventID, owner: owner), sendsAs: Self.only(owner))
     }
 
     func alertNow(eventID: String, owner: String?) async throws -> EmergencyReply {
-        try await backend.call("alertNow", IDRequest(id: eventID.lowercased()), sendsAs: Self.only(owner))
+        try await backend.call("alertNow", EmergencyCall(id: eventID, owner: owner), sendsAs: Self.only(owner))
     }
 
     func updateLocation(eventID: String, owner: String?, _ location: Coordinate) async throws {
         let fix = ArmPayload.Location(latitude: location.latitude, longitude: location.longitude,
                                       accuracy: location.accuracy >= 0 ? location.accuracy : nil)
         let _: EmergencyReply = try await backend.call("updateEmergencyLocation",
-                                                       LocationRequest(id: eventID.lowercased(), location: fix),
+                                                       EmergencyCall(id: eventID, owner: owner, location: fix),
                                                        sendsAs: Self.only(owner))
     }
 
@@ -43,7 +40,7 @@ final class FirebaseAlertDispatcher: AlertDispatcher {
         case .cancelled:
             return try await cancel(eventID: eventID, owner: owner)
         case .markedSafe:
-            return try await backend.call("resolveEmergency", ResolveRequest(id: eventID.lowercased()),
+            return try await backend.call("resolveEmergency", EmergencyCall.resolve(id: eventID, owner: owner),
                                           sendsAs: Self.only(owner))
         }
     }

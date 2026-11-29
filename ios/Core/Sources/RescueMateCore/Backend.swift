@@ -80,6 +80,9 @@ public struct ArmPayload: Encodable, Equatable, Sendable {
     public var contacts: [Contact]
     public var person: Person
     public var locale: String
+    /// The account it goes out as (`ArmRequest.ownerUID`), which the server checks against the caller's token.
+    /// Left out when nobody is known to own it.
+    public var ownerUid: String?
 
     /// `nil` for a trigger the backend does not take (an incoming alert is never armed).
     /// `medical` is `nil` when the person does not share their medical details.
@@ -102,6 +105,7 @@ public struct ArmPayload: Encodable, Equatable, Sendable {
         contacts = Array(contacts.prefix(Self.maxContacts))
         person = Person(name: Self.text(senderName, 100) ?? "A RescueMate user", medical: medical.flatMap(Self.medical))
         self.locale = locale
+        ownerUid = request.ownerUID
     }
 
     static func trigger(_ kind: TriggerKind) -> String? {
@@ -129,6 +133,32 @@ public struct ArmPayload: Encodable, Equatable, Sendable {
         let cleaned = String(value.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) })
             .trimmingCharacters(in: .whitespacesAndNewlines)
         return cleaned.isEmpty ? nil : String(cleaned.prefix(limit))
+    }
+}
+
+// MARK: - Later calls
+
+/// The request of every call after the arm (`cancelEmergency`, `alertNow`, `updateEmergencyLocation`,
+/// `resolveEmergency`): the emergency and, once known, the account it belongs to. The server refuses an
+/// `ownerUid` that is not the caller's verified account as "wrong-account", which is transient: the call waits
+/// for that account, like the app's own check before it goes out.
+public struct EmergencyCall: Encodable, Equatable, Sendable {
+    public var id: String
+    public var ownerUid: String?
+    public var location: ArmPayload.Location?
+    public var outcome: String?
+
+    public init(id: String, owner: String?, location: ArmPayload.Location? = nil) {
+        self.id = id.lowercased()
+        ownerUid = owner
+        self.location = location
+    }
+
+    /// Marks the person safe (`resolveEmergency`).
+    public static func resolve(id: String, owner: String?) -> Self {
+        var call = Self(id: id, owner: owner)
+        call.outcome = "safe"
+        return call
     }
 }
 

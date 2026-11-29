@@ -368,12 +368,12 @@ final class AppModel {
         guard case .signedIn(let user) = session, data.account == user.id else { return }
         let local = data.cloudRecord
         do {
-            let remote = try await env.cloud.download()
+            let remote = try await env.cloud.download(for: user.id)
             guard !Task.isCancelled, session == .signedIn(user) else { return }
             let (record, upload) = CloudMerge.reconcile(local: local, remote: remote,
                                                         isFirstSync: data.syncedAccount != user.id,
                                                         hasLocalChanges: data.hasUnsyncedChanges)
-            if upload { try await env.cloud.upload(record) }
+            if upload { try await env.cloud.upload(record, for: user.id) }
             guard !Task.isCancelled, session == .signedIn(user), data.account == user.id,
                   data.cloudRecord == local else { return }
             data.cloudRecord = record

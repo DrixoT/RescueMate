@@ -32,8 +32,8 @@ struct UnavailableAuth: AuthService {
 
 struct UnavailableCloudSync: CloudSync {
     private var error: ServiceUnavailable { unavailable("Backing up to your account isn't set up in this build.") }
-    func download() async throws -> CloudRecord { throw error }
-    func upload(_ record: CloudRecord) async throws { throw error }
+    func download(for uid: String) async throws -> CloudRecord { throw error }
+    func upload(_ record: CloudRecord, for uid: String) async throws { throw error }
 }
 
 struct UnavailableAlertDispatcher: AlertDispatcher {
