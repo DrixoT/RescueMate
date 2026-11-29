@@ -1,9 +1,10 @@
 import RescueMateCore
 import SwiftUI
 
-/// Four-step guided setup over the ambient Eclipse, ending as the Eclipse morphs into `guard` on
-/// "You're protected", or "Almost there" with the first thing to fix and the button that fixes it while
-/// Guard would still need attention; "Start using RescueMate" hands off to the main tabs (DESIGN.md §7.3).
+/// Four-step guided setup over the ambient Eclipse, ending as the Eclipse morphs into Guard's orb on
+/// "You're protected", or into its amber orb on "Almost there" with the first thing to fix as a readiness
+/// banner and the button that fixes it while Guard would still need attention; "Start using RescueMate"
+/// hands off to the main tabs (DESIGN.md §7.3).
 struct SetupView: View {
     enum Step: Int, CaseIterable, Equatable {
         case you = 0
@@ -69,7 +70,9 @@ struct SetupView: View {
 
     private var eclipseState: EclipseState {
         // At accessibility sizes the finish stacks from the top on the calm sky, so no text sits on a ring.
-        step == .complete && !dynamicTypeSize.isAccessibilitySize ? .guarding(heartRate: nil) : .ambient
+        // Otherwise it is Guard's orb in Guard's colour: amber while something is still open.
+        guard step == .complete, !dynamicTypeSize.isAccessibilitySize else { return .ambient }
+        return isMomentProtected ? .guarding(heartRate: nil) : .attention(heartRate: nil)
     }
 
     private var stepTransition: AnyTransition {
@@ -210,18 +213,10 @@ struct SetupView: View {
                     .accessibilityLabel("Step \(step.number) of \(Step.totalFormSteps)")
             }
 
-            HStack(spacing: Spacing.s) {
-                ForEach(0..<Step.totalFormSteps, id: \.self) { index in
-                    let isFilled = index <= step.rawValue
-                    Capsule(style: .continuous)
-                        .fill(isFilled ? Color.rm.textPrimary : Color.rm.line)
-                        .frame(height: Spacing.xs)
-                }
-            }
-            .animation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion), value: step)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Setup progress")
-            .accessibilityValue("Step \(step.number) of \(Step.totalFormSteps), \(step.title)")
+            progressTicks
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Setup progress")
+                .accessibilityValue("Step \(step.number) of \(Step.totalFormSteps), \(step.title)")
         }
         .padding(.horizontal, Spacing.gutter)
         .padding(.top, Spacing.m)
@@ -231,6 +226,39 @@ struct SetupView: View {
                 .frame(height: Metrics.scrimEdgeHeight)
                 .ignoresSafeArea(edges: .top)
         }
+    }
+
+    /// Progress as a fine ticked line, like the Eclipse's rim: one run of ticks per step, the first of each
+    /// run long, lit as far as the person has come. A step's ticks light one after another as it is reached
+    /// and go out the same way when the person steps back.
+    private var progressTicks: some View {
+        let ticksPerStep = Metrics.sosTickCount / Step.totalFormSteps
+
+        return HStack(alignment: .bottom, spacing: Spacing.s) {
+            ForEach(0..<Step.totalFormSteps, id: \.self) { segment in
+                let isLit = segment <= step.rawValue
+                let tickOpacity = isLit ? Metrics.tickActiveOpacity : Metrics.tickIdleOpacity
+                HStack(alignment: .bottom, spacing: 0) {
+                    ForEach(0..<ticksPerStep, id: \.self) { tick in
+                        Capsule(style: .continuous)
+                            .fill(Color.rm.textPrimary.opacity(tickOpacity))
+                            .frame(
+                                width: Stroke.tick,
+                                height: tick == 0 ? Metrics.sosTickActiveLength : Metrics.sosTickLength
+                            )
+                            .frame(maxWidth: .infinity)
+                            .animation(
+                                Motion.resolved(
+                                    Motion.fluid.delay(Double(tick) * Motion.staggerDelay),
+                                    reduceMotion: reduceMotion
+                                ),
+                                value: isLit
+                            )
+                    }
+                }
+            }
+        }
+        .frame(height: Metrics.sosTickActiveLength, alignment: .bottom)
     }
 
     // MARK: - Pinned Bottom Action
@@ -306,18 +334,22 @@ struct SetupView: View {
     private var isMomentProtected: Bool { !model.needsAttention }
     private var isMomentRevealed: Bool { hasRevealedComplete || reduceMotion }
 
-    /// Laid out from the guard orb in full-screen coordinates: the pill sits inside the dark disc, the
-    /// words start clearly below the orb's lower rim, and the action is pinned at the bottom.
+    /// Laid out from Guard's orb: the pill sits inside the dark disc, the words start clearly below the orb's
+    /// lower rim, and the action rests at the bottom. The outer reader keeps the real safe-area insets; the
+    /// inner one fills the screen, so its size is the Eclipse's own.
     private var orbProtectedMoment: some View {
+        GeometryReader { safe in
+            let insets = safe.safeAreaInsets
+            orbMomentLayout(bottomSafe: insets.bottom)
+        }
+    }
+
+    private func orbMomentLayout(bottomSafe: CGFloat) -> some View {
         let isRevealed = isMomentRevealed
 
         return GeometryReader { screen in
-            let originY = screen.frame(in: .global).minY
-            let fullSize = CGSize(width: screen.size.width, height: screen.size.height + originY)
-            let orbCenter = EclipseGeometry.guardOrbCenter(in: fullSize)
-            let orbDiameter = EclipseGeometry.guardOrbDiameter(in: fullSize)
-            let orbCenterY = orbCenter.y - originY
-            let wordsTop = orbCenterY + orbDiameter / 2 + Spacing.hero
+            let orbCenter = EclipseGeometry.guardOrbCenter(in: screen.size)
+            let wordsTop = orbCenter.y + EclipseGeometry.guardOrbDiameter(in: screen.size) / 2 + Spacing.section
 
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(spacing: 0) {
@@ -330,7 +362,7 @@ struct SetupView: View {
                     Spacer(minLength: Spacing.section)
 
                     momentActions
-                        .padding(.bottom, screen.safeAreaInsets.bottom + Spacing.l)
+                        .padding(.bottom, bottomSafe + Spacing.l)
                 }
                 .animation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion), value: isMomentProtected)
                 .padding(.horizontal, Spacing.gutter)
@@ -340,7 +372,7 @@ struct SetupView: View {
             .overlay(alignment: .topLeading) {
                 momentPill
                     .opacity(isRevealed ? 1 : 0)
-                    .position(x: orbCenter.x, y: orbCenterY)
+                    .position(orbCenter)
             }
         }
         .ignoresSafeArea()
@@ -389,7 +421,7 @@ struct SetupView: View {
         let isProtected = isMomentProtected
         let firstName = model.data.contacts.first.map { EmergencyHelpers.firstName(of: $0.name) }
 
-        return VStack(spacing: Spacing.m) {
+        return VStack(spacing: Spacing.l) {
             Text(isProtected ? "You're protected" : "Almost there")
                 .textStyle(.screenTitle)
                 .foregroundStyle(Color.rm.textPrimary)
@@ -397,15 +429,22 @@ struct SetupView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
 
-            Text(
-                isProtected
-                    ? (firstName.map { "We'll call \($0) first if you need help." } ?? "")
-                    : firstThingToFix(firstName: firstName)
-            )
-            .textStyle(.body)
-            .foregroundStyle(Color.rm.textSecondary)
-            .multilineTextAlignment(.center)
-            .fixedSize(horizontal: false, vertical: true)
+            if !isProtected, let item = openItem {
+                // Guard's needs-attention banner: what is open, and what to do about it. The button below
+                // fixes it.
+                ReadinessRow(title: item.title, detail: firstThingToFix(firstName: firstName))
+                    .transition(.opacity)
+            } else {
+                Text(
+                    isProtected
+                        ? (firstName.map { "We'll call \($0) first if you need help." } ?? "")
+                        : firstThingToFix(firstName: firstName)
+                )
+                .textStyle(.body)
+                .foregroundStyle(Color.rm.textSecondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -491,7 +530,8 @@ struct SetupView: View {
             if case .none = model.sensor {
                 return "Pair a heart-rate sensor so an unusual heart rate can be noticed."
             }
-            return "\(item.title). \(item.detail)"
+            // The banner names it above this line.
+            return item.detail
         }
     }
 
