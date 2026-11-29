@@ -15,7 +15,7 @@ struct MedicalIDCard: View {
             VStack(alignment: .leading, spacing: Spacing.l) {
                 // The header row: the eyebrow, and the way to edit, where the eye starts.
                 HStack(spacing: Spacing.s) {
-                    TelemetryLabel("Medical ID", color: Color.rm.pink, systemImage: "staroflife.fill")
+                    MedicalIDCard.eyebrow
                     Spacer(minLength: Spacing.s)
                     HStack(spacing: Spacing.xs) {
                         Text("Edit")
@@ -46,17 +46,7 @@ struct MedicalIDCard: View {
                         }
                     }
                     if !isStacked { Spacer(minLength: 0) }
-                    VStack(alignment: isStacked ? .leading : .trailing, spacing: Spacing.xs) {
-                        TelemetryLabel("Blood")
-                        Text(medical.bloodType?.rawValue ?? "—")
-                            .textStyle(.heroNumber)
-                            .foregroundStyle(medical.bloodType == nil ? Color.rm.textTertiary : Color.rm.textPrimary)
-                            .lineLimit(1)
-                            .fixedSize()
-                    }
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Blood type")
-                    .accessibilityValue(medical.bloodType?.rawValue ?? "Not added")
+                    BloodReading(value: medical.bloodType?.rawValue, alignment: isStacked ? .leading : .trailing)
                 }
 
                 if chips.isEmpty {
@@ -103,6 +93,11 @@ struct MedicalIDCard: View {
         var text: String
     }
 
+    /// The card's pink eyebrow, also on the Medical ID an incoming alert shows.
+    static var eyebrow: TelemetryLabel {
+        TelemetryLabel("Medical ID", color: Color.rm.pink, systemImage: "staroflife.fill")
+    }
+
     /// "Age 35 · Born 2 Sep 1991".
     static func ageLine(_ date: BirthDate, now: Date = .now) -> String {
         let calendar = Calendar.current
@@ -123,12 +118,45 @@ enum MedicalKind {
         }
     }
 
+    var pluralName: String {
+        switch self {
+        case .condition: "Conditions"
+        case .allergy: "Allergies"
+        case .medication: "Medications"
+        }
+    }
+
     var systemImage: String {
         switch self {
         case .condition: "cross.case"
         case .allergy: "allergens"
         case .medication: "pills"
         }
+    }
+}
+
+/// The blood type as the card's large reading, under a "Blood" eyebrow. One VoiceOver element that says it in
+/// words ("Blood type, O positive"), since "O+" is read as "O plus".
+struct BloodReading: View {
+    let value: String?
+    var alignment: HorizontalAlignment = .leading
+
+    var body: some View {
+        VStack(alignment: alignment, spacing: Spacing.xs) {
+            TelemetryLabel("Blood")
+            Text(value ?? "—")
+                .textStyle(.heroNumber)
+                .foregroundStyle(value == nil ? Color.rm.textTertiary : Color.rm.textPrimary)
+                .lineLimit(1)
+                .fixedSize()
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Blood type")
+        .accessibilityValue(value.map(Self.spoken) ?? "Not added")
+    }
+
+    static func spoken(_ value: String) -> String {
+        value.replacingOccurrences(of: "+", with: " positive").replacingOccurrences(of: "-", with: " negative")
     }
 }
 

@@ -10,6 +10,7 @@ struct IncomingAlertView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let alert: IncomingAlert
 
@@ -61,7 +62,9 @@ struct IncomingAlertView: View {
                     topBar
                     headerSection
                     mapSection
+                    medicalSection
                 }
+                .animation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion), value: alert.medical)
                 .padding(.horizontal, Spacing.gutter)
                 .padding(.top, EmergencyHelpers.alertingContentTop(in: proxy))
                 .padding(.bottom, Spacing.section)
@@ -232,6 +235,57 @@ struct IncomingAlertView: View {
         }
     }
 
+    // MARK: - Medical ID
+
+    /// What the sender chose to share, for the person beside them. Absent until it arrives, and when there is
+    /// none. Allergies come before medications: they decide what must not be given.
+    @ViewBuilder
+    private var medicalSection: some View {
+        if let medical = alert.medical {
+            VStack(alignment: .leading, spacing: Spacing.m) {
+                GlassCard(padding: Spacing.xl) {
+                    VStack(alignment: .leading, spacing: Spacing.l) {
+                        MedicalIDCard.eyebrow
+                        if let bloodType = medical.bloodType {
+                            BloodReading(value: bloodType)
+                        }
+                        ForEach([MedicalKind.condition, .allergy, .medication], id: \.self) { kind in
+                            let values = Self.values(kind, in: medical)
+                            if !values.isEmpty {
+                                VStack(alignment: .leading, spacing: Spacing.s) {
+                                    TelemetryLabel(kind.pluralName)
+                                    RMFlowLayout {
+                                        ForEach(values.indices, id: \.self) { index in
+                                            MedicalChip(text: values[index], systemImage: kind.systemImage)
+                                        }
+                                    }
+                                }
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityLabel(kind.pluralName)
+                                .accessibilityValue(values.formatted(.list(type: .and)))
+                            }
+                        }
+                    }
+                }
+
+                Text("Shared by \(senderFirstName) for this alert.")
+                    .textStyle(.footnote)
+                    .foregroundStyle(Color.rm.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, Spacing.s)
+            }
+            .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: Motion.staggerRise)))
+        }
+    }
+
+    private static func values(_ kind: MedicalKind, in medical: IncomingMedical) -> [String] {
+        switch kind {
+        case .condition: medical.conditions
+        case .allergy: medical.allergies
+        case .medication: medical.medications
+        }
+    }
+
     private var senderMapPin: some View {
         ZStack {
             Circle()
@@ -318,12 +372,32 @@ struct IncomingAlertView: View {
             return
         }
         if let cached = PlaceNameCache.shared.cachedPlace(for: coordinate) {
-            placeLine = cached.fullLine
+            placeLine = Self.addressLine(cached.fullLine, city: cached.shortName)
             return
         }
         if let resolved = await PlaceNameCache.shared.resolve(for: coordinate) {
-            placeLine = resolved.fullLine
+            placeLine = Self.addressLine(resolved.fullLine, city: resolved.shortName)
         }
+    }
+
+    /// "Coit Tower, 1 Telegraph Hill Blvd, San Francisco": the geocoder's line ends at the city (no state or
+    /// postal code), and keeps the country only when it is not the viewer's own.
+    static func addressLine(_ line: String, city: String, viewerRegion: Locale.Region? = Locale.current.region)
+        -> String {
+        func name(_ region: Locale.Region) -> String? {
+            Locale.current.localizedString(forRegionCode: region.identifier)
+        }
+        var parts = line.components(separatedBy: ", ")
+        let country = parts.count > 1 && Locale.Region.isoRegions.contains { name($0) == parts.last }
+            ? parts.removeLast() : nil
+        if let index = parts.lastIndex(where: { $0.localizedStandardContains(city) }) {
+            parts = Array(parts[...index])
+            parts[index] = city
+        }
+        if let country, country != viewerRegion.flatMap(name) {
+            parts.append(country)
+        }
+        return parts.joined(separator: ", ")
     }
 
     private func relativeTimeText(from date: Date, now: Date) -> String {
