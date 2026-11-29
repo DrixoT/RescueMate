@@ -65,7 +65,7 @@ struct AssistScreen: View {
                     problemView(problem)
                         .padding(.horizontal, Spacing.gutter)
                         .padding(.bottom, Spacing.m)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                 }
                 composer
                     .padding(.horizontal, Spacing.gutter)
@@ -196,7 +196,7 @@ struct AssistScreen: View {
                 }
                 ForEach(model.lines) { line in
                     TranscriptRow(line: line, isPartial: isPartial(line))
-                        .transition(.asymmetric(
+                        .transition(reduceMotion ? .opacity : .asymmetric(
                             insertion: .offset(y: Motion.staggerRise).combined(with: .opacity),
                             removal: .opacity
                         ))
