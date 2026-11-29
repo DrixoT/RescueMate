@@ -169,10 +169,13 @@ public struct EmergencyReply: Decodable, Equatable, Sendable {
     public var id: String
     /// "armed", "alerting", "resolved", "cancelled" or "failed".
     public var status: String
+    /// The deadline the server holds, Unix ms. Absent from an older server.
+    public var deadline: Double?
 
-    public init(id: String, status: String) {
+    public init(id: String, status: String, deadline: Double? = nil) {
         self.id = id
         self.status = status
+        self.deadline = deadline
     }
 }
 
@@ -180,7 +183,9 @@ extension EmergencyMachine.Input {
     /// What an accepted reply to `call` means for `eventID`, checked against what that callable can answer
     /// (`functions/src/callables.ts`). Each call is a step of the server's machine (armed → alerting →
     /// resolved or failed, armed → cancelled), and a repeat answers with the state it finds:
-    /// - `armEmergency`: any state. Cancelled or resolved means it already ended, never that it is armed.
+    /// - `armEmergency`: any state. Cancelled or resolved means it already ended, never that it is armed; failed
+    ///   means it alerted and reached nobody. Armed for a later deadline than this arm asked for (a repeat sent
+    ///   "now" while the server's clock is still behind) means it is still counting down: retried.
     /// - `alertNow`: alerting, failed, or resolved when it already ended.
     /// - `cancelEmergency`: cancelled. `resolveEmergency`: resolved.
     /// Anything else, or a reply about another emergency, is a transient failure: never success.
@@ -188,13 +193,22 @@ extension EmergencyMachine.Input {
                              at now: Date) -> Self {
         guard reply.id == eventID.lowercased() else { return failed(call, eventID, "The server answered about another emergency.") }
         switch (call, reply.status) {
-        case (.arm, "armed"), (.arm, "alerting"), (.arm, "failed"): return .armed(eventID: eventID, deadline: deadline)
-        case (.alertNow, "alerting"), (.alertNow, "failed"): return .armed(eventID: eventID)
+        case (.arm, "armed") where isLater(reply.deadline, than: deadline):
+            return failed(call, eventID, "The server is still counting down.")
+        case (.arm, "armed"), (.arm, "alerting"): return .armed(eventID: eventID, deadline: deadline)
+        case (.alertNow, "alerting"): return .armed(eventID: eventID)
+        case (.arm, "failed"), (.alertNow, "failed"): return .failedRemotely(eventID: eventID, at: now)
         case (.cancel, "cancelled"), (.resolve, "resolved"): return .resolutionDelivered(eventID: eventID, call: call)
         case (.arm, "cancelled"): return .endedRemotely(eventID: eventID, .cancelled, at: now)
         case (.arm, "resolved"), (.alertNow, "resolved"): return .endedRemotely(eventID: eventID, .markedSafe, at: now)
         default: return failed(call, eventID, "The server answered \(reply.status).")
         }
+    }
+
+    /// The server's deadline (Unix ms) is after the one the arm was sent with.
+    private static func isLater(_ server: Double?, than sent: Date?) -> Bool {
+        guard let server, let sent else { return false }
+        return server > (sent.timeIntervalSince1970 * 1000).rounded()
     }
 
     private static func failed(_ call: RemoteCall, _ eventID: String, _ reason: String) -> Self {

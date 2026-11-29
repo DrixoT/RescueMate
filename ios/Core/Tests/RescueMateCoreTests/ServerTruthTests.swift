@@ -226,3 +226,117 @@ private let alreadyAlerting = Refusal(code: Refusal.alreadyAlerting, message: "A
         guard case .armFailed = answer("armed", .arm, id: "e2") else { Issue.record("another emergency"); return }
     }
 }
+
+/// R1: the person's own "I'm OK" wins over an alert that has not started, whatever this phone's clock says.
+@Suite struct OwnOKWins {
+    private let event = EmergencyEvent(id: "e1", kind: .fallDetected, triggeredAt: t0, location: nil, ownerUID: "uid-a")
+
+    @Test func aCancelTheServerAcceptedAfterThePhonesDeadlineSaysNobodyWasAlerted() {
+        let confirmed = EmergencySnapshot(current: .countdown(event, deadline: deadline, remote: .confirmed))
+        // The phone's clock passed the deadline; the server's task has not run, so it is still armed.
+        var (snapshot, effects) = run(confirmed, .deadlineReached(at: after(61)), .markSafe(at: after(62)))
+        #expect(effects.contains(.resolveRemote(eventID: "e1", .markedSafe)))
+        let notAlerted = Refusal(code: Refusal.notAlerted, message: "Not alerted.")
+        (snapshot, effects) = run(snapshot, .refused(eventID: "e1", notAlerted, call: .resolve))
+        #expect(effects.contains(.cancelRemote(eventID: "e1")))
+        let accepted = Input.reply(EmergencyReply(id: "e1", status: "cancelled"), to: .cancel, eventID: "e1",
+                                   armedFor: nil, at: after(63))
+        (snapshot, effects) = run(snapshot, accepted, .deadlineReached(at: after(64)), .retryDue(eventID: "e1", at: after(65)))
+        #expect(snapshot == EmergencySnapshot(current: .resolved(event, outcome: .cancelled, at: after(62), remote: .confirmed)))
+        #expect(snapshot.current.resolutionDelivery == .delivered)
+        #expect(!sendsAnything(effects))
+    }
+
+    @Test func aCancelSentBeforeTheDeadlineAndAcceptedAfterItStillCancels() {
+        let confirmed = EmergencySnapshot(current: .countdown(event, deadline: deadline, remote: .confirmed))
+        let accepted = Input.reply(EmergencyReply(id: "e1", status: "cancelled"), to: .cancel, eventID: "e1",
+                                   armedFor: nil, at: after(70))
+        let (snapshot, effects) = run(confirmed, .userIsOK(at: after(59)), .deadlineReached(at: after(61)), accepted)
+        #expect(snapshot == EmergencySnapshot(current: .resolved(event, outcome: .cancelled, at: after(59), remote: .confirmed)))
+        #expect(effects.filter { if case .alertNowRemote = $0 { true } else if case .arm = $0 { true } else { false } }.isEmpty)
+    }
+
+    @Test func aWatchedCancelEndsAnAlertingScreenAsCancelled() {
+        let alerting = EmergencySnapshot(current: .alerting(event, attempts: [], since: deadline, remote: .confirmed))
+        let (snapshot, _) = run(alerting, .endedRemotely(eventID: "e1", .cancelled, at: after(62)))
+        #expect(snapshot.current == .resolved(event, outcome: .cancelled, at: after(62), remote: .confirmed))
+    }
+
+    /// The deadline passed, then the resolve committed before any contact was claimed: the backend makes every
+    /// attempt terminal (or writes none), and the resolved screen ends on "nobody to tell", not "being texted".
+    @Test func aResolveBeforeAnyDispatchEndsOnNobodyToTell() {
+        let phones = ["+14155550101", "+14155550102"]
+        let none = AllClearProgress(armedPhones: phones, circle: [], attempts: [])
+        #expect(none.hadNobodyToTell && !none.awaitsRecipients && none.receipts.isEmpty)
+        let neverSent = ["sms", "call", "push"].flatMap { channel in
+            phones.indices.map {
+                RemoteAttempt(contactIndex: $0, channel: channel, purpose: "alert", status: "failed", updatedAt: after(62),
+                              failureReason: "You marked yourself safe before this was sent.")
+            }
+        }
+        let terminal = AllClearProgress(armedPhones: phones, circle: [], attempts: neverSent)
+        #expect(terminal.hadNobodyToTell && !terminal.awaitsRecipients)
+    }
+}
+
+/// sol 7: a callable's `failed` is the server saying it tried and got through to nobody.
+@Suite struct ServerFailure {
+    private let event = EmergencyEvent(id: "e1", kind: .fallDetected, triggeredAt: t0, location: nil, ownerUID: "uid-a")
+
+    private func failed(_ call: RemoteCall, at: Date) -> Input {
+        .reply(EmergencyReply(id: "e1", status: "failed"), to: call, eventID: "e1", armedFor: deadline, at: at)
+    }
+
+    @Test func aFailedArmReplyWithNoWatchUpdateShowsTheDirectFallback() {
+        // A restored, failing alert repeats its arm; the server already gave up. No progress update follows.
+        let failing = EmergencySnapshot(current: .alerting(event, attempts: [], since: deadline,
+                                                           remote: .failing(attempts: 2, reason: "offline")))
+        let (snapshot, effects) = run(failing, failed(.arm, at: after(400)), .retryDue(eventID: "e1", at: after(401)),
+                                      .connectivityRestored(at: after(402)))
+        #expect(snapshot.current.canFallBackToDirectCall)
+        guard case .alerting(_, _, _, .refused(let refusal)) = snapshot.current else {
+            Issue.record("not a final failure: \(snapshot.current)")
+            return
+        }
+        #expect(refusal.code == Refusal.alertsFailed)
+        #expect(!sendsAnything(effects))
+        // An earlier arm's answer arriving after it cannot bring back "being alerted".
+        let (late, _) = run(snapshot, .armed(eventID: "e1", deadline: deadline))
+        #expect(late.current.canFallBackToDirectCall)
+    }
+
+    @Test func aFailedReplyDuringTheCountdownGoesStraightToTheFallback() {
+        let counting = EmergencySnapshot(current: .countdown(event, deadline: deadline, remote: .failing(attempts: 1, reason: "x")))
+        let (snapshot, effects) = run(counting, failed(.arm, at: after(30)), .deadlineReached(at: deadline))
+        guard case .alerting(_, [], let since, .refused) = snapshot.current else {
+            Issue.record("not alerting with the fallback: \(snapshot.current)")
+            return
+        }
+        #expect(since == after(30))
+        #expect(snapshot.current.canFallBackToDirectCall)
+        #expect(effects.contains(.cancelNotifications))
+        #expect(!sendsAnything(effects))
+    }
+
+    @Test func aFailedAlertNowReplyShowsTheDirectFallback() {
+        let alerting = EmergencySnapshot(current: .alerting(event, attempts: [], since: after(20), remote: .pending))
+        let (snapshot, effects) = run(alerting, failed(.alertNow, at: after(21)))
+        #expect(snapshot.current.canFallBackToDirectCall)
+        #expect(!sendsAnything(effects))
+        // Later progress is still the server's word, and it says nobody was reached.
+        let (later, _) = run(snapshot, .attemptsUpdated(eventID: "e1", [ContactAttempt(contactID: "c1",
+            status: .failed(reason: "Couldn't be reached."), updatedAt: after(30))], at: after(30)))
+        #expect(later.current.canFallBackToDirectCall)
+    }
+
+    @Test func anArmTheServerStillHoldsForALaterDeadlineIsNotAlerting() {
+        // An arm sent for "now" while alerting, answered "armed" with the original, later deadline (the
+        // phone's clock ran ahead of the server's): the server is still counting down, so it is retried.
+        let answer = Input.reply(EmergencyReply(id: "e1", status: "armed", deadline: deadline.timeIntervalSince1970 * 1000),
+                                 to: .arm, eventID: "e1", armedFor: after(20), at: after(21))
+        guard case .armFailed = answer else { Issue.record("taken as armed: \(answer)"); return }
+        let same = Input.reply(EmergencyReply(id: "e1", status: "armed", deadline: (deadline.timeIntervalSince1970 * 1000).rounded()),
+                               to: .arm, eventID: "e1", armedFor: deadline, at: after(1))
+        #expect(same == .armed(eventID: "e1", deadline: deadline))
+    }
+}
