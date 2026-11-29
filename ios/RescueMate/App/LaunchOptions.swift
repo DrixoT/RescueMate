@@ -5,7 +5,7 @@ import RescueMateCore
 enum DemoScreen: String, CaseIterable {
     case onboarding, signin, setup
     case `guard`, guardPaused = "guard-paused", guardAttention = "guard-attention"
-    case countdown, alerting, incoming
+    case countdown, alerting, incoming, incomingSafe = "incoming-safe"
     case circle, assist, you, location, gallery
 }
 
@@ -78,6 +78,12 @@ extension AppModel {
             emergency.triggerSOS()
             emergency.alertNow()
         case .incoming: incomingAlert = PreviewPersona.incomingAlert()
+        case .incomingSafe:
+            // The sender marked themselves safe while the alert was open: the details they shared are gone.
+            var alert = PreviewPersona.incomingAlert()
+            alert.medical = nil
+            alert.isResolved = true
+            incomingAlert = alert
         case .circle: selectedTab = .circle
         case .assist: selectedTab = .assist
         case .you: selectedTab = .you

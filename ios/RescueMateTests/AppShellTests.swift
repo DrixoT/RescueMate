@@ -25,7 +25,7 @@ import RescueMateCore
     @Test func everyScreenHasAName() {
         #expect(DemoScreen.allCases.map(\.rawValue) == [
             "onboarding", "signin", "setup", "guard", "guard-paused", "guard-attention", "countdown", "alerting",
-            "incoming", "circle", "assist", "you", "location", "gallery",
+            "incoming", "incoming-safe", "circle", "assist", "you", "location", "gallery",
         ])
     }
 }

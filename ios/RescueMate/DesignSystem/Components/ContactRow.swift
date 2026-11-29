@@ -127,7 +127,8 @@ struct ContactRow: View {
         } else {
             HStack(spacing: Spacing.m) {
                 avatar
-                identityBlock
+                // Before the spacer, or the two split the width and a longer second line wraps early.
+                identityBlock.layoutPriority(1)
                 Spacer(minLength: Spacing.s)
                 if isLoading {
                     ProgressView()

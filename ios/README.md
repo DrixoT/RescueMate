@@ -33,7 +33,7 @@ Release only together with `-demo`.
 | Argument | Effect |
 |---|---|
 | `-demo` | Preview services and the sample persona (Alex Rivera, a circle of three), setup already done. |
-| `-screen <name>` | Opens straight into a state (implies `-demo`): `onboarding`, `signin`, `setup`, `guard`, `guard-paused`, `guard-attention`, `countdown`, `alerting`, `incoming`, `circle`, `assist`, `you`, `location`, `gallery`. |
+| `-screen <name>` | Opens straight into a state (implies `-demo`): `onboarding`, `signin`, `setup`, `guard`, `guard-paused`, `guard-attention`, `countdown`, `alerting`, `incoming`, `incoming-safe`, `circle`, `assist`, `you`, `location`, `gallery`. |
 | `-attention` | With `-demo`: the sample persona has open readiness items (location and notifications off) on any screen. |
 | `-setup-step <step>` | With `-screen setup`: opens at `you`, `medical`, `circle`, `permissions` or `done`. |
 | `-assist <state>` | With `-screen assist`: `intro`, `intro-online`, `denied`, `scripted`, `stopped` or `long` instead of the scripted exchange. |
@@ -73,7 +73,7 @@ The full policy is the comment at the top of `Core/Sources/RescueMateCore/Emerge
 
 With sharing on (`sharesMedicalDetails`), the arm carries blood type, conditions, medications and allergies.
 They are read out in the emergency call and shown in the app to the people alerted (the incoming alert reads
-`emergencies/{id}/shared/medical`, which the server allows only while that emergency is alerting). Setup and
+`emergencies/{id}/shared/medical`, which the server allows only while that person still needs help: alerting, or failed to reach anyone by call or text; when they mark themselves safe an open alert says so and drops the details). Setup and
 You say exactly that; with sharing off they say the alerts won't include them.
 
 ## Connecting the cloud

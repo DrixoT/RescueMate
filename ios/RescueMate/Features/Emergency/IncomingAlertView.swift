@@ -59,6 +59,7 @@ struct IncomingAlertView: View {
                     topBar
                     headerSection
                     mapSection
+                    if dynamicTypeSize.isAccessibilitySize { directionsButton }
                     medicalSection
                 }
                 .animation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion), value: alert.medical)
@@ -74,7 +75,13 @@ struct IncomingAlertView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .eclipse(.alerting)
+        // Once they are safe the sky stands down with them.
+        .eclipse(alert.isResolved ? .ambient : .alerting)
+        .onChange(of: alert.isResolved) { _, isResolved in
+            guard isResolved else { return }
+            Haptics.shared.cancelled()
+            UIAccessibility.post(notification: .announcement, argument: "\(senderDisplayName) marked themselves safe.")
+        }
         .onAppear {
             configureCamera()
             if !hasAnnounced {
@@ -93,22 +100,31 @@ struct IncomingAlertView: View {
 
     // MARK: - Top Bar
 
+    /// The pill and Close on one line where both fit whole; at the largest sizes Close sits above the pill,
+    /// so neither is squeezed or wrapped.
     private var topBar: some View {
-        HStack(spacing: Spacing.m) {
-            StatusPill(
-                "Emergency alert",
-                tone: .pink,
-                systemImage: "bell.and.waves.left.and.right.fill",
-                isLive: true
-            )
-            // One line: the pill stops growing at AX1, so Close gives way instead of the pill wrapping.
-            .fixedSize()
+        let pill = StatusPill(
+            alert.isResolved ? "Marked safe" : "Emergency alert",
+            tone: alert.isResolved ? .signal : .pink,
+            systemImage: alert.isResolved ? "checkmark.circle.fill" : "bell.and.waves.left.and.right.fill",
+            isLive: !alert.isResolved
+        )
+        .fixedSize()
+        let close = QuietButton("Close") {
+            Haptics.shared.selection()
+            model.incomingAlert = nil
+        }
+        .fixedSize()
 
-            Spacer(minLength: Spacing.s)
-
-            QuietButton("Close") {
-                Haptics.shared.selection()
-                model.incomingAlert = nil
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: Spacing.m) {
+                pill
+                Spacer(minLength: Spacing.s)
+                close
+            }
+            VStack(alignment: .leading, spacing: Spacing.s) {
+                close.frame(maxWidth: .infinity, alignment: .trailing)
+                pill
             }
         }
     }
@@ -117,7 +133,7 @@ struct IncomingAlertView: View {
 
     private var headerSection: some View {
         VStack(alignment: .leading, spacing: Spacing.m) {
-            Text("\(senderDisplayName) needs help")
+            Text(alert.isResolved ? "\(senderDisplayName) is safe" : "\(senderDisplayName) needs help")
                 .textStyle(.screenTitle)
                 .foregroundStyle(Color.rm.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -128,12 +144,14 @@ struct IncomingAlertView: View {
                 let clockTime = alert.receivedAt.formatted(date: .omitted, time: .shortened)
 
                 HStack(spacing: Spacing.s) {
-                    Image(systemName: alert.kind.systemImage)
+                    Image(systemName: alert.isResolved ? "checkmark.circle.fill" : alert.kind.systemImage)
                         .font(.callout.weight(.semibold))
-                        .foregroundStyle(Color.rm.ember)
+                        .foregroundStyle(alert.isResolved ? Color.rm.signal : Color.rm.ember)
                         .accessibilityHidden(true)
 
-                    Text("\(alert.kind.incomingReason) · \(relative) (\(clockTime))")
+                    Text(alert.isResolved
+                         ? "They marked themselves safe."
+                         : "\(alert.kind.incomingReason) · \(relative) (\(clockTime))")
                         .textStyle(.callout)
                         .foregroundStyle(Color.rm.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -345,6 +363,17 @@ struct IncomingAlertView: View {
 
     // MARK: - Bottom Bar
 
+    private var directionsButton: some View {
+        SecondaryButton(
+            "Directions",
+            systemImage: "map.fill",
+            isDisabled: validatedCoordinate == nil
+        ) {
+            Haptics.shared.selection()
+            validatedCoordinate?.openDirectionsInMaps(destinationName: senderDisplayName)
+        }
+    }
+
     private var bottomBar: some View {
         // Side by side, so the map and the Medical ID keep the height; stacked at accessibility sizes.
         let buttons = dynamicTypeSize.isAccessibilitySize
@@ -363,14 +392,9 @@ struct IncomingAlertView: View {
                 }
             }
 
-            SecondaryButton(
-                "Directions",
-                systemImage: "map.fill",
-                isDisabled: validatedCoordinate == nil
-            ) {
-                Haptics.shared.selection()
-                validatedCoordinate?.openDirectionsInMaps(destinationName: senderDisplayName)
-            }
+            // At accessibility sizes Directions sits under the address instead, so only the call is pinned
+            // and the address and Medical ID keep the room.
+            if !dynamicTypeSize.isAccessibilitySize { directionsButton }
           }
 
             if vettedPhoneURL == nil {

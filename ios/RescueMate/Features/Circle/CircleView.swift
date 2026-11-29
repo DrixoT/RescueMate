@@ -322,7 +322,7 @@ struct CircleContactRow: View {
 
     private var linkDetail: String? {
         guard let uid = contact.linkedUID, ArmPayload.Contact.acceptsUID(uid) else { return nil }
-        return "Also alerted in the RescueMate app."
+        return "Also alerted in the app."
     }
 
     var body: some View {
@@ -335,9 +335,10 @@ struct CircleContactRow: View {
                         .foregroundStyle(index == 0 ? Color.rm.textPrimary : Color.rm.textTertiary)
                         .contentTransition(.numericText(value: Double(index)))
                         .frame(minWidth: Spacing.l)
+                    // The whole width, so the linked line stays on one line beside the handle.
                     ContactRow(name: contact.name, relationship: contact.relationship, statusDetail: linkDetail,
                                isEmbedded: true)
-                    Spacer(minLength: 0)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     Image(systemName: "line.3.horizontal")
                         .font(.body.weight(.medium))
                         .foregroundStyle(Color.rm.textTertiary)

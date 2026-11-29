@@ -226,17 +226,20 @@ flow covers the tab bar entirely; nothing else is reachable until it resolves.
    the clipboard.
 7. **Incoming alert** (`alerting`, for a contact who has the app): "<Name> needs help", the reason, a map
    with their live position and the address (street and city; the country only when it is not the viewer's),
-   Call and Directions side by side (stacked at accessibility sizes, where the map preview is left out and the
-   address row comes first). "Call" dials only the contact linked to the sender's account (added by scanning
+   Call and Directions side by side. At accessibility sizes the map preview is left out, the address row
+   comes first with Directions under it, only Call is pinned, and Close sits above the pill when the two do
+   not fit on one line. "Call" dials only the contact linked to the sender's account (added by scanning
    their code), never one matched by name. When the sender shares medical details,
    the map shortens (`Metrics.incomingMapCompactHeight`) and a compact Medical ID card sits under it, so
    both are in view above the pinned actions: the eyebrow with the blood type beside it, then one line each
    for conditions, allergies and medications, and "Shared by <first name> for this alert." under it. It loads after the alert is on screen, never in front
    of it, appears with `fluid` (opacity only under Reduce Motion), and is simply absent when nothing was
-   shared or the alert is over: no placeholder.
+   shared: no placeholder. When the sender marks themselves safe while the alert is open, the screen stands
+   down with them: the `ambient` sky, a "Marked safe" pill, "<Name> is safe", and the Medical ID goes (it is
+   shared only for as long as they need help).
 8. **Circle** (`ambient`): ordered list of contacts (drag to reorder; order is call order), add from Contacts,
    by hand or by scanning a RescueMate QR. Scanning a signed-in contact's code can also link their account
-   to their existing number. The linked row quietly says "Also alerted in the RescueMate app."
+   to their existing number. The linked row quietly says "Also alerted in the app."
    "Share my code" shows your QR and explains what someone gets when they scan it.
 9. **Assist** (`voice`): the orb listens and speaks; transcript below as it happens; a text field as fallback;
    a `StatusPill` says `ONLINE` or `ON DEVICE`.
