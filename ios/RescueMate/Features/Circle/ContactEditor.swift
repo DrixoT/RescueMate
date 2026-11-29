@@ -94,17 +94,31 @@ struct ContactEditor: View {
                 let isSelected = option == selected
                 Button {
                     Haptics.shared.selection()
-                    pick(option)
+                    withAnimation(Motion.resolved(Motion.press, reduceMotion: reduceMotion)) { pick(option) }
                 } label: {
-                    Text(option)
-                        .textStyle(.footnote)
-                        .foregroundStyle(isSelected ? Color.rm.textPrimary : Color.rm.textSecondary)
-                        .padding(.horizontal, Spacing.l)
-                        .frame(minHeight: Metrics.minHitTarget)
-                        .background(Capsule().fill(isSelected ? Color.rm.pinkSoft : Color.rm.neutralSoft))
-                        .overlay(Capsule().strokeBorder(isSelected ? Color.rm.pink : Color.rm.line,
-                                                        lineWidth: Stroke.hairline))
-                        .contentShape(Capsule())
+                    // Glass like every capsule; the pick is a brighter fill, a checkmark and white words, so the
+                    // one pink on this sheet stays the save button.
+                    HStack(spacing: Spacing.xs) {
+                        if isSelected {
+                            Image(systemName: "checkmark")
+                                .font(.caption.weight(.bold))
+                                .accessibilityHidden(true)
+                        }
+                        Text(option)
+                            .textStyle(.footnote)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .foregroundStyle(isSelected ? Color.rm.textPrimary : Color.rm.textSecondary)
+                    .padding(.horizontal, Spacing.l)
+                    .padding(.vertical, Spacing.s)
+                    .frame(minHeight: Metrics.minHitTarget)
+                    .background {
+                        if isSelected {
+                            Capsule(style: .continuous).fill(Color.rm.lineStrong)
+                        }
+                    }
+                    .glassCapsule(interactive: true)
+                    .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
