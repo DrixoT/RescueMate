@@ -63,7 +63,12 @@ final class FirebasePush: NSObject, CloudPush, @preconcurrency MessagingDelegate
     /// then the FCM token itself, so nothing addressed to this account reaches the phone after sign-out.
     func unregister() async throws {
         wantsRegistration = false
-        registration?.cancel()
+        // A registration already on its way could land after the removal below and recreate the device
+        // record, so this account's alerts would keep coming: let it finish (or stop) first.
+        let inFlight = registration
+        registration = nil
+        inFlight?.cancel()
+        await inFlight?.value
         guard let uid = try? FirebaseCloud.uid(), let token = fcmRegistration().registrationToken else { return }
         let id = String(SHA256.hash(data: Data(token.utf8)).map { String(format: "%02x", $0) }.joined().prefix(40))
         let device = Firestore.firestore().document("users/\(uid)/devices/\(id)")
@@ -74,7 +79,13 @@ final class FirebasePush: NSObject, CloudPush, @preconcurrency MessagingDelegate
             throw ServiceUnavailable(message: "Connect to the internet to sign out, so this iPhone stops getting "
                 + "this account's alerts.")
         }
-        try? await withTimeout(10) { try await fcmRegistration().deleteRegistrationToken() }
+        do {
+            try await withTimeout(10) { try await fcmRegistration().deleteRegistrationToken() }
+        } catch {
+            // The device record is gone, so nothing is addressed to this account any more; a new token comes
+            // with the next registration.
+            FirebaseCloud.log.notice("FCM token not deleted: \((error as NSError).code, privacy: .public)")
+        }
     }
 
     func incomingAlert(ownerUID: String, emergencyID: String) async -> IncomingAlert? {
