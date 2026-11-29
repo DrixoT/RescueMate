@@ -40,18 +40,12 @@ enum StatusTone: Sendable {
 }
 
 /// Compact status pill: a dot (live) or an SF Symbol (still) + a monospaced telemetry word (DESIGN.md §2, §6).
-/// The indicator dot pulses solely for live states and freezes cleanly under Reduce Motion.
+/// A glass capsule whose edge carries the tone; the neutral tone keeps the plain lit edge.
 struct StatusPill: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorSchemeContrast) private var contrast
-
     let label: String
     let tone: StatusTone
     let systemImage: String
     let isLive: Bool
-
-    @State private var isPulsing = false
 
     init(
         _ label: String,
@@ -95,19 +89,11 @@ struct StatusPill: View {
         StatusPill("Alerting", tone: .pink, systemImage: "bell.and.waves.left.and.right.fill", isLive: true)
     }
 
-    private var borderColor: Color {
-        if contrast == .increased {
-            return tone.foreground
-        }
-        return tone == .neutral ? Color.rm.line : tone.foreground.opacity(Metrics.wordmarkInnerGlowOpacity)
-    }
-
     var body: some View {
-        let shape = Capsule(style: .continuous)
         HStack(spacing: Spacing.s) {
             // One mark, not two: a breathing dot for a live state, a symbol for a still one.
             if isLive {
-                liveDot
+                LiveDot(color: tone.foreground)
             } else {
                 Image(systemName: systemImage)
                     .font(.caption2.weight(.semibold))
@@ -122,24 +108,7 @@ struct StatusPill: View {
         }
         .padding(.horizontal, Spacing.m)
         .padding(.vertical, Spacing.s)
-        .background {
-            if reduceTransparency {
-                shape.fill(Color.rm.ink)
-            } else {
-                ZStack {
-                    shape.fill(.thinMaterial)
-                    shape.fill(Color.rm.glassTint)
-                    shape.fill(tone.softBackground)
-                }
-            }
-        }
-        .overlay {
-            shape.strokeBorder(
-                borderColor,
-                lineWidth: contrast == .increased ? Stroke.focus : Stroke.hairline
-            )
-        }
-        .clipShape(shape)
+        .glassCapsule(edgeTint: tone == .neutral ? nil : tone.foreground)
         // A badge beside a title cannot keep growing: past AX1 a single word breaks mid-word. The system's
         // large content viewer shows it at full size on a long press instead.
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
@@ -148,40 +117,38 @@ struct StatusPill: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Status: \(label)")
-        .onAppear {
-            startPulseIfNeeded()
-        }
-        .onChange(of: isLive) { _, _ in
-            startPulseIfNeeded()
-        }
-        .onChange(of: reduceMotion) { _, _ in
-            startPulseIfNeeded()
-        }
     }
+}
 
-    private var liveDot: some View {
+/// The breathing dot of a live state (a status pill, a contact being called). A ring leaves the dot once a
+/// second; under Reduce Motion the dot is still.
+struct LiveDot: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let color: Color
+
+    @State private var isPulsing = false
+
+    var body: some View {
         ZStack {
-            if isLive && !reduceMotion {
+            if !reduceMotion {
                 Circle()
-                    .stroke(tone.foreground, lineWidth: Stroke.hairline)
-                    .frame(width: Metrics.statusDotSize, height: Metrics.statusDotSize)
+                    .stroke(color, lineWidth: Stroke.hairline)
                     .scaleEffect(isPulsing ? Metrics.statusDotPulseScale : 1.0)
                     .opacity(isPulsing ? 0.0 : 0.75)
             }
             Circle()
-                .fill(tone.foreground)
-                .frame(width: Metrics.statusDotSize, height: Metrics.statusDotSize)
+                .fill(color)
         }
         .frame(width: Metrics.statusDotSize, height: Metrics.statusDotSize)
         .accessibilityHidden(true)
+        .onAppear { startPulse() }
+        .onChange(of: reduceMotion) { _, _ in startPulse() }
     }
 
-    private func startPulseIfNeeded() {
-        guard isLive, !reduceMotion else {
-            isPulsing = false
-            return
-        }
+    private func startPulse() {
         isPulsing = false
+        guard !reduceMotion else { return }
         withAnimation(.easeOut(duration: Motion.statusPulseDuration).repeatForever(autoreverses: false)) {
             isPulsing = true
         }
@@ -191,6 +158,7 @@ struct StatusPill: View {
 #Preview("StatusPill") {
     VStack(spacing: Spacing.m) {
         StatusPill.protected
+        StatusPill.needsAttention
         StatusPill.paused
         StatusPill.offline
         StatusPill.online
