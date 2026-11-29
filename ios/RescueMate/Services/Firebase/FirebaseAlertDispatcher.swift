@@ -73,7 +73,8 @@ final class FirebaseAlertDispatcher: AlertDispatcher {
 /// Listens to `users/{uid}/emergencies/{id}`, its `attempts` and its `private/dispatch` snapshot (the armed
 /// contacts, whose order the attempts refer to), and yields the joined progress whenever it changes.
 /// A listener error is logged by its code and every listener restarts after a growing pause. It listens only
-/// while signed in as the emergency's owner, and waits (restarting) otherwise.
+/// while signed in as the emergency's owner, and waits (restarting) otherwise; a listener left on the owner's
+/// path after a switch fails on permissions and restarts the same way.
 private final class ProgressWatch {
     private let eventID: String
     private let owner: String?
@@ -123,9 +124,9 @@ private final class ProgressWatch {
 
     private func start() {
         guard !isStopped else { return }
-        guard let uid = try? FirebaseCloud.uid(), EmergencyAccount.maySend(as: owner, signedIn: uid) else {
-            return scheduleRestart()
-        }
+        // With no owner known yet (nobody held the details at the trigger) it reads as whoever is signed in:
+        // a read under another account finds nothing, and only sending carries someone's details.
+        guard let uid = try? FirebaseCloud.uid(), owner == nil || owner == uid else { return scheduleRestart() }
         let emergency = Firestore.firestore().document("users/\(uid)/emergencies/\(eventID)")
         listeners = [
             emergency.addSnapshotListener { [weak self] snapshot, error in
