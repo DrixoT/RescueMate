@@ -4,7 +4,6 @@ import SwiftUI
 /// Setup step 1: identity details (full name, optional date of birth, optional blood type).
 struct SetupYouStep: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -221,17 +220,22 @@ struct SetupYouStep: View {
                     .foregroundStyle(Color.rm.textTertiary)
             }
 
-            LazyVGrid(columns: bloodTypeColumns, spacing: Spacing.s) {
+            // The eight types belong together, so they share one glass group; each is a flat capsule on it.
+            LazyVGrid(columns: bloodTypeColumns, spacing: Spacing.xs) {
                 ForEach(MedicalOptions.bloodTypes, id: \.self) { type in
                     bloodTypeChip(type)
                 }
             }
+            .padding(Spacing.xs)
+            .glassSurface(cornerRadius: Radius.card)
         }
     }
 
+    /// The selection is light on the glass, as in every segmented choice in the app; pink stays with the
+    /// screen's one primary action.
     private func bloodTypeChip(_ type: BloodType) -> some View {
         let isSelected = bloodType == type
-        let shape = RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+        let shape = Capsule(style: .continuous)
 
         return Button {
             Haptics.shared.selection()
@@ -243,7 +247,7 @@ struct SetupYouStep: View {
                 if isSelected {
                     Image(systemName: "checkmark")
                         .font(.caption.weight(.bold))
-                        .foregroundStyle(Color.rm.pink)
+                        .foregroundStyle(Color.rm.textPrimary)
                         .accessibilityHidden(true)
                 }
                 Text(type.rawValue)
@@ -252,33 +256,13 @@ struct SetupYouStep: View {
             }
             .frame(maxWidth: .infinity, minHeight: Metrics.minHitTarget)
             .padding(.horizontal, Spacing.s)
-            .background {
-                if reduceTransparency {
-                    shape.fill(Color.rm.ink)
-                        .overlay {
-                            if isSelected {
-                                shape.fill(Color.rm.pinkSoft)
-                            }
-                        }
-                } else {
-                    ZStack {
-                        shape.fill(.thinMaterial)
-                        shape.fill(Color.rm.glassTint)
-                        if isSelected {
-                            shape.fill(Color.rm.pinkSoft)
-                        }
-                    }
+            .background(shape.fill(isSelected ? Color.rm.lineStrong : .clear))
+            .overlay {
+                if isSelected && contrast == .increased {
+                    shape.strokeBorder(Color.rm.lineHighContrast, lineWidth: Stroke.focus)
                 }
             }
-            .overlay {
-                shape.strokeBorder(
-                    isSelected
-                        ? Color.rm.pink
-                        : (contrast == .increased ? Color.rm.lineHighContrast : Color.rm.line),
-                    lineWidth: (isSelected || contrast == .increased) ? Stroke.focus : Stroke.hairline
-                )
-            }
-            .clipShape(shape)
+            .contentShape(shape)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Blood type \(type.rawValue)")
