@@ -426,6 +426,47 @@ test("aPushWorkerOutlivingGraceCannotLandAfterTheAllClear", async () => {
   assert.equal(b["push-0"]?.failureReason, "Not sent, because you marked yourself safe first.");
 });
 
+test("aProviderOutageNeverUsesUpTheResendsOfAnAlertThatNeverLeft", async () => {
+  const w = world();
+  // Four ticks of 503 (three tries each), then Twilio is back.
+  let refusals = 0;
+  w.telephony.script = (channel, to) => {
+    if (channel === "call") return { ok: false, kind: "rejected", code: 21215 };
+    if (to === PHONES[0] && refusals < 12) return refusals++, { ok: false, kind: "retryable", code: 20503 };
+    return undefined;
+  };
+  const { owner, request, task } = await alerting(w);
+  for (let i = 0; i < 4; i++) {
+    w.clock.tick(MINUTE);
+    await advance(w.deps, task);
+  }
+  assert.equal(refusals, 12);
+  assert.equal(w.telephony.to(PHONES[0]!, "sms").length, 1, "exactly one text once the provider is back");
+  const a = await attempts(owner, request.id);
+  assert.equal(a["sms-0"]?.status, "queued");
+  assert.equal(a["sms-0"]?.submitted, true);
+});
+
+test("noAllClearToAContactWhoseOnlyAlertWasCertainlyRefused", async () => {
+  const w = world();
+  w.telephony.script = (channel, to) => {
+    if (channel === "call") return { ok: false, kind: "rejected", code: 21215 };
+    return to === PHONES[0] ? { ok: false, kind: "retryable", code: 20429 } : undefined;
+  };
+  const { owner, request, task } = await alerting(w);
+  const a = await attempts(owner, request.id);
+  assert.equal(a["sms-0"]?.uncertain, false, "every request was refused outright");
+  assert.equal(a["sms-0"]?.claimedAt, 0);
+  await callables.resolveEmergency(w.deps, owner, { id: request.id, outcome: "safe" });
+  for (let i = 0; i < 3; i++) {
+    await advance(w.deps, task);
+    w.clock.tick(GRACE);
+  }
+  assert.equal(w.telephony.to(PHONES[0]!, "sms").length, 0, "no all-clear to someone no alert reached");
+  assert.equal(w.telephony.to(PHONES[1]!, "sms").filter((s) => /safe/.test(s.body ?? "")).length, 1);
+  assert.equal((await attempts(owner, request.id))["sms-0"]?.failureReason, "Not sent, because you marked yourself safe first.");
+});
+
 test("earlyDispatchDoesNotFireBeforeDeadline", async () => {
   const w = world();
   const owner = uid();

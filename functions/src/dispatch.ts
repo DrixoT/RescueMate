@@ -357,6 +357,8 @@ async function record(run: Run, attemptId: string, patch: Evidence,
 interface Evidence {
   status?: AttemptStatus; providerSid?: string; failureReason?: string; submitted?: boolean; claimedAt?: number;
   uncertain?: boolean;
+  /** This claim certainly sent nothing, so it does not count toward MAX_SENDS. */
+  unsent?: boolean;
 }
 
 /** The update that applies `patch` to `current`; shared with the webhooks. */
@@ -366,6 +368,7 @@ export function applyEvidence(current: StoredAttempt, patch: Evidence, now: numb
   if (patch.submitted !== undefined) next.submitted = patch.submitted;
   if (patch.claimedAt !== undefined) next.claimedAt = patch.claimedAt;
   if (patch.uncertain !== undefined) next.uncertain = patch.uncertain;
+  if (patch.unsent) next.sends = Math.max(0, current.sends - 1);
   if (patch.providerSid && !current.providerSid) next.providerSid = patch.providerSid;
   if (status === "failed" && current.status !== "failed") {
     next.failureReason = patch.failureReason ?? failureReason(current.channel);
@@ -444,8 +447,9 @@ async function ensureSent(
     return false;
   }
   logger.warn("send unconfirmed", { id: run.task.id, attemptId, kind: result.kind, code: result.code });
-  // Certainly-not-sent can go again on the next run; maybe-sent waits out GRACE.
-  if (result.kind === "retryable") await record(run, attemptId, { claimedAt: 0 });
+  // Certainly-not-sent goes again on the next run, as often as the window allows: it cannot duplicate.
+  // Maybe-sent waits out GRACE and counts toward MAX_SENDS.
+  if (result.kind === "retryable") await record(run, attemptId, { claimedAt: 0, uncertain: claimed.prior, unsent: true });
   return true;
 }
 
@@ -474,6 +478,7 @@ async function ensurePushed(
   try {
     outcome = await run.d.push.send(devices.map((doc) => doc.get("token") as string), message);
   } catch (error) {
+    // FCM may have taken it: this claim stays maybe-sent and counts toward MAX_SENDS.
     logger.warn("push unconfirmed", { id: run.task.id, attemptId });
     await record(run, attemptId, { claimedAt: 0 });
     return true;
