@@ -19,7 +19,8 @@ const transitions: Record<EmergencyStatus, Partial<Record<EmergencyAction, Emerg
   alerting: { alert: "alerting", resolve: "resolved", fail: "failed", locate: "alerting" },
   cancelled: { cancel: "cancelled" },
   resolved: { alert: "resolved", resolve: "resolved" },
-  failed: { alert: "failed", fail: "failed" },
+  // Nobody confirmed an alert, but the owner can still say they are safe: that ends shared access.
+  failed: { alert: "failed", fail: "failed", resolve: "resolved" },
 };
 
 export function transition(status: EmergencyStatus, action: EmergencyAction): EmergencyStatus | undefined {

@@ -32,7 +32,8 @@
  * | not-found        | not-found           | yes       | No emergency with that id belongs to the caller. |
  * |                  |                     |           | For a cancel or an all-clear the server remembers the id: a later arm for it alerts nobody. |
  * | already-alerting | failed-precondition | yes       | cancelEmergency after contacts were alerted: send resolveEmergency instead. |
- * | already-ended    | failed-precondition | yes       | The emergency is resolved, cancelled or failed; nothing more to do. |
+ * | already-ended    | failed-precondition | yes       | The emergency is resolved or cancelled (or failed, for anything but |
+ * |                  |                     |           | resolveEmergency); nothing more to do. |
  * | not-alerted      | failed-precondition | yes       | resolveEmergency while still armed: send cancelEmergency instead. |
  * | too-old          | failed-precondition | yes       | armEmergency with a deadline over 6 hours old. Start a new one. |
  * | rate-limited     | resource-exhausted  | yes       | A limit was hit. Tell the user to call their contacts or emergency services directly. |
@@ -168,9 +169,10 @@ export interface UpdateEmergencyLocationRequest extends EmergencyIdRequest {
 }
 
 /**
- * The user says they are safe: `alerting → resolved`. Every contact who was
- * reached, called or texted gets one all-clear text. Only the owner can
- * resolve; a contact responding never does.
+ * The user says they are safe: `alerting → resolved` or `failed → resolved`.
+ * Every contact any alert was accepted for, or may have reached, gets one
+ * all-clear text, after that alert. Linked contacts lose the shared medical
+ * details at once. Only the owner can resolve; a contact responding never does.
  */
 export interface ResolveEmergencyRequest extends EmergencyIdRequest {
   outcome: EmergencyOutcome;

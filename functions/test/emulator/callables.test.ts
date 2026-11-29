@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as callables from "../../src/callables";
 import { advance } from "../../src/dispatch";
+import { readFileSync } from "node:fs";
+import { assertFails, assertSucceeds, initializeTestEnvironment } from "@firebase/rules-unit-testing";
+import { doc, getDoc } from "firebase/firestore";
 import { HttpsError } from "firebase-functions/v2/https";
 import { HOUR, MINUTE } from "../../src/state";
 import { armRequest, attempts, db, emergency, uid, world } from "./helpers";
@@ -313,8 +316,6 @@ test("every state-machine refusal has a stable reason", async () => {
   w.telephony.script = () => ({ ok: false, kind: "rejected", code: 21211 });
   for (let i = 0; i < 3; i++) await advance(w.deps, { uid: owner, id: failed });
   assert.equal((await emergency(owner, failed))?.status, "failed");
-  await assert.rejects(callables.resolveEmergency(w.deps, owner, { id: failed, outcome: "safe" }),
-    refused("failed-precondition", "already-ended", /nobody to tell/, "failed"));
   await assert.rejects(callables.cancelEmergency(w.deps, owner, { id: failed }), refused("failed-precondition", "already-ended"));
 });
 
@@ -437,4 +438,40 @@ test("cancelAfterDeadlineBeforeTaskRunsCannotSuppressAnArmedAlert", async () => 
   assert.equal((await callables.cancelEmergency(w.deps, owner, { id: early.id })).status, "cancelled");
   w.clock.now = early.deadline + MINUTE;
   assert.equal((await callables.cancelEmergency(w.deps, owner, { id: early.id })).status, "cancelled");
+});
+
+test("failedEmergencyCanBeResolvedAndSharedMedicalAccessEnds", async () => {
+  const w = world();
+  const owner = uid();
+  const friend = uid();
+  const request = armRequest(w.clock);
+  request.contacts[0] = { ...request.contacts[0]!, uid: friend } as typeof request.contacts[number];
+  await callables.armEmergency(w.deps, owner, request);
+  await callables.alertNow(w.deps, owner, { id: request.id });
+  w.telephony.script = () => ({ ok: false, kind: "rejected", code: 21211 });
+  for (let i = 0; i < 3; i++) await advance(w.deps, { uid: owner, id: request.id });
+  assert.equal((await emergency(owner, request.id))?.status, "failed");
+
+  const [host, port] = process.env.FIRESTORE_EMULATOR_HOST!.split(":");
+  const env = await initializeTestEnvironment({
+    projectId: "demo-rescuemate",
+    firestore: { rules: readFileSync(`${__dirname}/../../../../firestore.rules`, "utf8"), host, port: Number(port) },
+  });
+  try {
+    const medical = doc(env.authenticatedContext(friend).firestore(), `users/${owner}/emergencies/${request.id}/shared/medical`);
+    await assertSucceeds(getDoc(medical));
+    const resolved = await callables.resolveEmergency(w.deps, owner, { id: request.id, outcome: "safe" });
+    assert.equal(resolved.status, "resolved");
+    await assertFails(getDoc(medical));
+    await assertSucceeds(getDoc(doc(env.authenticatedContext(friend).firestore(), `users/${owner}/emergencies/${request.id}`)));
+  } finally {
+    await env.cleanup();
+  }
+  await advance(w.deps, { uid: owner, id: request.id });
+  const stored = await emergency(owner, request.id);
+  assert.equal(stored?.status, "resolved");
+  assert.equal(stored?.outcome, "safe");
+  assert.equal(stored?.nextCheckAt, undefined, "nothing more to do");
+  assert.equal(w.telephony.sent.filter((s) => /safe/.test(s.body ?? "")).length, 0,
+    "no alert could have reached anyone, so nobody is told it is over");
 });

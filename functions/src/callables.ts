@@ -154,9 +154,6 @@ function refusal(action: EmergencyAction, status: EmergencyStatus): [ErrorReason
   if (action === "resolve" && status === "armed") {
     return ["not-alerted", "Contacts have not been alerted. Cancel the countdown instead."];
   }
-  if (action === "resolve" && status === "failed") {
-    return ["already-ended", "No contact was reached, so there is nobody to tell."];
-  }
   if (status === "cancelled") return ["already-ended", "This emergency was cancelled. Start a new one if you need help."];
   return ["already-ended", "This emergency has already ended."];
 }
@@ -239,7 +236,7 @@ export async function updateEmergencyLocation(d: Deps, uid: string, data: unknow
 export async function resolveEmergency(d: Deps, uid: string, data: unknown): Promise<EmergencyResponse> {
   const { id, outcome } = resolveFrom(data);
   const { emergency, moved } = await step(d, uid, id, "resolve", (now) => ({
-    outcome, resolvedAt: ts(now), expiresAt: ts(now + RETENTION), nextCheckAt: now,
+    outcome, resolvedAt: ts(now), expiresAt: ts(now + RETENTION), nextCheckAt: now, failureReason: FieldValue.delete(),
   }));
   if (moved) {
     logger.info("emergency resolved", { id });

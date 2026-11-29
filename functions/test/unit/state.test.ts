@@ -14,7 +14,7 @@ test("every transition and every illegal transition", () => {
     "alerting/alert": "alerting", "alerting/resolve": "resolved", "alerting/fail": "failed", "alerting/locate": "alerting",
     "cancelled/cancel": "cancelled",
     "resolved/alert": "resolved", "resolved/resolve": "resolved",
-    "failed/alert": "failed", "failed/fail": "failed",
+    "failed/alert": "failed", "failed/fail": "failed", "failed/resolve": "resolved",
   };
   for (const status of statuses) {
     for (const action of actions) {
@@ -23,11 +23,11 @@ test("every transition and every illegal transition", () => {
   }
 });
 
-test("nothing leaves a final state except as an idempotent repeat", () => {
+test("nothing leaves a final state except as an idempotent repeat, or failed to resolved", () => {
   for (const status of ["resolved", "cancelled", "failed"] as const) {
     for (const action of actions) {
       const next = transition(status, action);
-      assert.ok(next === undefined || next === status, `${status} + ${action}`);
+      assert.ok(next === undefined || next === status || (status === "failed" && next === "resolved"), `${status} + ${action}`);
     }
   }
 });
