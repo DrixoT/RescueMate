@@ -68,7 +68,12 @@ public actor LocalStore {
         let folder = fileURL.deletingLastPathComponent()
         let stem = fileURL.deletingPathExtension().lastPathComponent
         do {
-            let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+            let names: [String]
+            do {
+                names = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+            } catch CocoaError.fileReadNoSuchFile {
+                names = [] // Nothing was ever saved here. Any other failure means the copies may still be there.
+            }
             for name in names where name == fileURL.lastPathComponent
                 || (name.hasPrefix("\(stem).unreadable-") && name.hasSuffix(".json")) {
                 try FileManager.default.removeItem(at: folder.appending(path: name))
