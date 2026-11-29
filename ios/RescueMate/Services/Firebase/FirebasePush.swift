@@ -18,7 +18,7 @@ final class FirebasePush: NSObject, CloudPush, @preconcurrency MessagingDelegate
 
     private let backend = Backend()
     private var wantsRegistration = false
-    private var registration: Task<Void, Never>?
+    private var registering: Task<Void, Never>?
     private let state = Broadcast<PushRegistration>(.idle)
 
     override init() {
@@ -47,9 +47,9 @@ final class FirebasePush: NSObject, CloudPush, @preconcurrency MessagingDelegate
     }
 
     private func send(_ token: String) {
-        registration?.cancel()
+        registering?.cancel()
         state.send(.registering)
-        registration = Task { [backend, state] in
+        registering = Task { [backend, state] in
             for attempt in 1...Self.attempts {
                 do {
                     let _: Registered = try await backend.call("registerDevice", Device(token: token))
@@ -76,8 +76,8 @@ final class FirebasePush: NSObject, CloudPush, @preconcurrency MessagingDelegate
         wantsRegistration = false
         // A registration already on its way could land after the removal below and recreate the device
         // record, so this account's alerts would keep coming: let it finish (or stop) first.
-        let inFlight = registration
-        registration = nil
+        let inFlight = registering
+        registering = nil
         inFlight?.cancel()
         await inFlight?.value
         guard let uid = try? FirebaseCloud.uid(), let token = fcmRegistration().registrationToken else {
