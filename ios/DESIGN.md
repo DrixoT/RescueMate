@@ -218,7 +218,12 @@ flow covers the tab bar entirely; nothing else is reachable until it resolves.
    (said to be shared only once the server has it), "Call <local emergency number>" as the `PrimaryButton`,
    and a slide to tell the circle "I'm safe".
 7. **Incoming alert** (`alerting`, for a contact who has the app): "<Name> needs help", the reason, a map
-   with their live position, Call and Directions.
+   with their live position and the address (street and city; the country only when it is not the viewer's),
+   Call and Directions. When the sender shares medical details, a Medical ID card sits under the map: blood
+   type as the large reading, then conditions, allergies, medications (allergies before medications), and
+   "Shared by <first name> for this alert." under it. It loads after the alert is on screen, never in front
+   of it, appears with `fluid` (opacity only under Reduce Motion), and is simply absent when nothing was
+   shared or the alert is over: no placeholder.
 8. **Circle** (`ambient`): ordered list of contacts (drag to reorder; order is call order), add from Contacts,
    by hand or by scanning a RescueMate QR; "My code" shows the user's own QR.
 9. **Assist** (`voice`): the orb listens and speaks; transcript below as it happens; a text field as fallback;

@@ -65,6 +65,13 @@ In SwiftUI previews, wrap a screen with `.previewApp(.guard)` (any `DemoScreen`)
 
 The full policy is the comment at the top of `Core/Sources/RescueMateCore/EmergencyMachine.swift`.
 
+### What screens may say about medical details
+
+With sharing on (`sharesMedicalDetails`), the arm carries blood type, conditions, medications and allergies.
+They are read out in the emergency call and shown in the app to the people alerted (the incoming alert reads
+`emergencies/{id}/shared/medical`, which the server allows only while that emergency is alerting). Setup and
+You say exactly that; with sharing off they say the alerts won't include them.
+
 ## Connecting the cloud
 
 The app builds and runs without any of this: sign-in, backup, alerts to the backend and the online assistant
@@ -97,7 +104,7 @@ What the app talks to:
 
 | Path | What |
 |---|---|
-| `Services/Firebase/` | Auth (Apple with a nonce, Google, email, password reset, delete), Firestore sync of `users/{uid}`, `medical_info/default` and `contacts/{id}`, the alert dispatcher (callables plus a live read of `emergencies/{id}` and its attempts), push registration and incoming alerts, App Check. |
+| `Services/Firebase/` | Auth (Apple with a nonce, Google, email, password reset, delete), Firestore sync of `users/{uid}`, `medical_info/default` and `contacts/{id}`, the alert dispatcher (callables plus a live read of `emergencies/{id}` and its attempts), push registration and incoming alerts (with the sender's shared medical details), App Check. |
 | `Services/Online/` | The ElevenLabs conversational assistant (token from `getConversationToken`) and the switch that falls back to the on-device assistant when offline. |
 | `Config/` | `App.xcconfig` (committed defaults), `Local.example.xcconfig`, and your git-ignored `Local.xcconfig`. |
 

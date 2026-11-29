@@ -46,7 +46,8 @@ struct SetupMedicalStep: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
 
-                Text("All optional. Read out to your circle in the emergency call, only when an alert goes out.")
+                Text("All optional. Read out in the emergency call and shown in the app to the people alerted, "
+                     + "only when an alert goes out.")
                     .textStyle(.callout)
                     .foregroundStyle(Color.rm.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -82,7 +83,7 @@ struct SetupMedicalStep: View {
 
                 Text(
                     sharesMedicalDetails
-                        ? "Read out in the emergency call to your circle."
+                        ? "Read out in the emergency call and shown in the app to the people alerted."
                         : "Your emergency alerts won't include these details."
                 )
                 .textStyle(.footnote)
