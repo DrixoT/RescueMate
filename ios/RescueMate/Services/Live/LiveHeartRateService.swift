@@ -28,6 +28,8 @@ final class LiveHeartRateService: NSObject, HeartRateService, @preconcurrency CB
     private let readings = LiveStreams<HeartRateSample?>()
     /// A number has been sent since the last `nil`, so ending the link must say it is no longer current.
     private var hasLiveReading = false
+    /// Sends `nil` when a connected sensor stops sending: its last number is no longer live.
+    private var silence: Task<Void, Never>?
     private let bluetooth = LiveStreams<LiveBluetoothState>()
 
     private var central: CBCentralManager?
@@ -304,6 +306,8 @@ final class LiveHeartRateService: NSObject, HeartRateService, @preconcurrency CB
     }
 
     private func signalLost() {
+        silence?.cancel()
+        silence = nil
         guard hasLiveReading else { return }
         hasLiveReading = false
         readings.send(nil)
@@ -539,6 +543,14 @@ final class LiveHeartRateService: NSObject, HeartRateService, @preconcurrency CB
         } else if let bpm = Self.parseMeasurement(data) {
             hasLiveReading = true
             readings.send(HeartRateSample(bpm: bpm, at: .now))
+            // A strap can stay connected and stop notifying. After the analyzer's own gap limit the reading
+            // is withdrawn, so nothing shows it as live and the analyzer starts over.
+            silence?.cancel()
+            silence = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(HeartRateAnalyzer.maximumGap))
+                guard !Task.isCancelled else { return }
+                self?.signalLost()
+            }
         }
     }
 
