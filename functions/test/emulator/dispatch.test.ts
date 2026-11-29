@@ -182,6 +182,22 @@ test("unconfirmed sends are reported failed once the dispatch window closes", as
   assert.equal((await emergency(owner, request.id))?.nextCheckAt, undefined, "ticking stops");
 });
 
+test("a push still claimed when the dispatch window closes is reported failed", async () => {
+  const w = world();
+  const linked = uid();
+  await db.doc(`users/${linked}/devices/d1`).set({ platform: "ios", token: "tok-live-0000000000000000" });
+  const contacts = [{ name: "Linked", phone: PHONES[0], relationship: "Partner", uid: linked }];
+  const { owner, request, task } = await alerting(w, { contacts });
+  w.clock.tick(DISPATCH_WINDOW + MINUTE);
+  // A worker claimed the push and has not answered.
+  await db.doc(`users/${owner}/emergencies/${request.id}/attempts/push-0`)
+    .update({ status: "queued", submitted: false, claimedAt: w.clock.now, uncertain: true });
+  await advance(w.deps, task);
+  const a = await attempts(owner, request.id);
+  assert.equal(a["push-0"]?.status, "failed");
+  assert.equal(a["push-0"]?.failureReason, "We could not confirm this went through.");
+});
+
 test("linked contacts get a push; dead tokens are dropped", async () => {
   const w = world();
   const linked = uid();

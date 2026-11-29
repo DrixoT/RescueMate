@@ -301,8 +301,10 @@ async function resume(run: Run, attemptId: string, required: EmergencyStatus, to
     const attempt = attemptSnap!.data() as StoredAttempt | undefined;
     if (!attempt || attempt.tokenHash !== sha256(token) || !unconfirmed(attempt)) return false;
     const wanted = (emergencySnap!.data() as StoredEmergency | undefined)?.status === required;
+    // `uncertain` here is what it was before this claim: an earlier send of this attempt may have gone.
     tx.update(ref, wanted ? { uncertain: true } : {
-      status: "failed", failureReason: NOT_SENT, submitted: true, claimedAt: 0, updatedAt: ts(run.d.now()),
+      status: "failed", failureReason: attempt.uncertain ? UNCONFIRMED : NOT_SENT, submitted: true, claimedAt: 0,
+      updatedAt: ts(run.d.now()),
     });
     return wanted;
   });
@@ -471,7 +473,7 @@ async function settle(d: DispatchDeps, task: Task, ref: DocumentReference, pendi
       waiting = false;
       for (const doc of attempts) {
         const attempt = doc.data() as StoredAttempt;
-        if (settled(attempt.channel, attempt.status)) continue;
+        if (!unconfirmed(attempt) && settled(attempt.channel, attempt.status)) continue;
         // Accepted, or maybe sent: either may have reached them, which the all-clear needs to know.
         const patch = {
           status: "failed" as const, failureReason: UNCONFIRMED, submitted: true, updatedAt: ts(now),
