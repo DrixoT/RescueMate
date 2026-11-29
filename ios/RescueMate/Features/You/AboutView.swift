@@ -28,8 +28,9 @@ struct AboutView: View {
                     .staggerReveal(index: 1)
 
                 section("Your privacy", systemImage: "lock",
-                        "Your medical details and circle are kept on this iPhone. Your location goes to your circle "
-                        + "only during an emergency, with your medical details if you choose to share them.")
+                        "Your medical details and circle are kept on this iPhone and backed up to your account. "
+                        + "Your location goes to your circle only during an emergency, with your medical details if "
+                        + "you choose to share them.")
                     .staggerReveal(index: 2)
 
                 GlassCard {
