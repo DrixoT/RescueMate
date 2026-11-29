@@ -34,6 +34,7 @@ Release only together with `-demo`.
 |---|---|
 | `-demo` | Preview services and the sample persona (Alex Rivera, a circle of three), setup already done. |
 | `-screen <name>` | Opens straight into a state (implies `-demo`): `onboarding`, `signin`, `setup`, `guard`, `guard-paused`, `guard-attention`, `countdown`, `alerting`, `incoming`, `circle`, `assist`, `you`, `location`, `gallery`. |
+| `-attention` | With `-demo`: the sample persona has open readiness items (location and notifications off) on any screen. |
 
 In SwiftUI previews, wrap a screen with `.previewApp(.guard)` (any `DemoScreen`).
 
