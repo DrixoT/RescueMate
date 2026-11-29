@@ -210,11 +210,23 @@ private let trigger = Input.trigger(.fallDetected, id: "e1", at: t0, location: h
         #expect(effects.suffix(2) == [.resolveRemote(eventID: "e1", .markedSafe), .archive(record(.markedSafe, at: after(30)))])
     }
 
-    @Test func anAllClearRefusedAsAlreadyAlertingIsNotRewrittenAndCountsAsDelivered() {
+    @Test func anAllClearRefusedAsAlreadyAlertingIsNotRewrittenAndLeavesTheOutbox() {
         let outbox = [pending(.markedSafe, at: after(90))]
         let (result, effects) = run(.idle, outbox: outbox, .refused(eventID: "e1", alreadyAlerting))
         #expect(result == snapshot(.idle))
         #expect(!effects.contains { if case .archive = $0 { true } else { false } })
+    }
+
+    @Test func anAllClearRefusedAsNotAlertedBecomesACancel() {
+        // The local deadline passed but the backend is still counting down: it would alert, so stop it.
+        let notAlerted = Refusal(code: Refusal.notAlerted, message: "Contacts have not been alerted.")
+        let (result, effects) = run(alerting(.confirmed), .markSafe(at: after(61)), .refused(eventID: "e1", notAlerted))
+        #expect(result == snapshot(.resolved(event, outcome: .cancelled, at: after(61), remote: .pending),
+                                   [pending(.cancelled, at: after(61))]))
+        #expect(effects.suffix(2) == [.cancelRemote(eventID: "e1"), .archive(record(.cancelled, at: after(61)))])
+
+        let (delivered, _) = run(result.current, outbox: result.outbox, .resolutionDelivered(eventID: "e1"))
+        #expect(delivered.current.resolutionDelivery == .delivered)
     }
 }
 
@@ -315,21 +327,26 @@ private let trigger = Input.trigger(.fallDetected, id: "e1", at: t0, location: h
         }
     }
 
-    @Test func aRefusedResolutionCountsAsDelivered() {
-        for refusal in permanentRefusals + [alreadyAlerting] {
+    @Test func aRefusedAllClearLeavesTheOutboxAndSaysRefusedNotDelivered() {
+        for refusal in permanentRefusals.filter({ $0.code != Refusal.notAlerted }) + [alreadyAlerting] {
             let resolved = EmergencyState.resolved(event, outcome: .markedSafe, at: after(90), remote: .failing(attempts: 1, reason: "x"))
             let (result, effects) = run(resolved, outbox: [pending(.markedSafe, at: after(90), failures: 1)],
                                         .refused(eventID: "e1", refusal), .retryDue(eventID: "e1", at: after(95)))
-            #expect(result == snapshot(.resolved(event, outcome: .markedSafe, at: after(90), remote: .confirmed)),
+            #expect(result == snapshot(.resolved(event, outcome: .markedSafe, at: after(90), remote: .refused(refusal))),
                     "\(refusal.code)")
+            #expect(result.current.resolutionDelivery == .refused(refusal))
             #expect(effects == [.persist(result)])
         }
     }
 
-    @Test func aCancelRefusedForAnyOtherReasonIsDropped() {
+    @Test func aRefusedCancelLeavesTheOutboxAndKeepsItsReason() {
         for refusal in permanentRefusals {
-            let (result, _) = run(.idle, outbox: [pending(.cancelled, at: after(10))], .refused(eventID: "e1", refusal))
-            #expect(result == snapshot(.idle), "\(refusal.code)")
+            let resolved = EmergencyState.resolved(event, outcome: .cancelled, at: after(10), remote: .pending)
+            let (shown, _) = run(resolved, outbox: [pending(.cancelled, at: after(10))], .refused(eventID: "e1", refusal))
+            #expect(shown == snapshot(.resolved(event, outcome: .cancelled, at: after(10), remote: .refused(refusal))),
+                    "\(refusal.code)")
+            let (dismissed, _) = run(.idle, outbox: [pending(.cancelled, at: after(10))], .refused(eventID: "e1", refusal))
+            #expect(dismissed == snapshot(.idle), "\(refusal.code)")
         }
     }
 
@@ -559,5 +576,88 @@ private let trigger = Input.trigger(.fallDetected, id: "e1", at: t0, location: h
         #expect(EmergencyNumber.forRegion("ZZ") == "112")
         #expect(EmergencyNumber.forRegion("") == "112")
         #expect(EmergencyNumber.forRegion(nil) == "112")
+    }
+}
+
+/// The resolved screen says only what the backend has confirmed.
+@Suite struct Delivery {
+    private func resolvedDelivery(_ state: EmergencyState, _ inputs: Input...) -> ResolutionDelivery? {
+        var snapshot = EmergencySnapshot(current: state)
+        for input in inputs { snapshot = machine.reduce(snapshot, input).snapshot }
+        return snapshot.current.resolutionDelivery
+    }
+
+    @Test func onlyAResolvedEmergencyHasADelivery() {
+        #expect(EmergencyState.idle.resolutionDelivery == nil)
+        #expect(countdown(.confirmed).resolutionDelivery == nil)
+        #expect(alerting(.confirmed).resolutionDelivery == nil)
+    }
+
+    @Test func aCancelIsSendingThenDelivered() {
+        #expect(resolvedDelivery(countdown(.confirmed), .userIsOK(at: after(10))) == .sending)
+        #expect(resolvedDelivery(countdown(.confirmed), .userIsOK(at: after(10)), .resolutionDelivered(eventID: "e1"))
+                == .delivered)
+    }
+
+    @Test func aFailingAllClearIsRetryingUntilDelivered() {
+        let failed = [Input.markSafe(at: after(90)), .dispatchFailed(eventID: "e1", reason: "offline"),
+                      .retryDue(eventID: "e1", at: after(92)), .dispatchFailed(eventID: "e1", reason: "offline")]
+        var snapshot = EmergencySnapshot(current: alerting(.confirmed))
+        for input in failed { snapshot = machine.reduce(snapshot, input).snapshot }
+        #expect(snapshot.current.resolutionDelivery == .retrying(attempts: 2))
+        #expect(snapshot.outbox.map(\.delivery) == [.retrying(attempts: 2)])
+        snapshot = machine.reduce(snapshot, .resolutionDelivered(eventID: "e1")).snapshot
+        #expect(snapshot.current.resolutionDelivery == .delivered)
+        #expect(snapshot.outbox.isEmpty)
+    }
+
+    @Test func aRefusalIsKeptWithItsReason() {
+        let ended = Refusal(code: Refusal.alreadyEnded, message: "No contact was reached, so there is nobody to tell.")
+        #expect(resolvedDelivery(alerting(.confirmed), .markSafe(at: after(90)), .refused(eventID: "e1", ended))
+                == .refused(ended))
+    }
+
+    @Test func aCancelWithNobodyInTheCircleWasNeverNeeded() {
+        let lonely = Input.trigger(.fallDetected, id: "e1", at: t0, location: nil, hasCircle: false)
+        #expect(resolvedDelivery(.idle, lonely, .userIsOK(at: after(10))) == .notNeeded)
+    }
+
+    @Test func aFreshOutboxEntryIsSending() {
+        #expect(pending(.cancelled, at: after(10)).delivery == .sending)
+        #expect(pending(.cancelled, at: after(10), failures: 3).delivery == .retrying(attempts: 3))
+    }
+}
+
+/// The circle sees only the location the backend acknowledged.
+@Suite struct Shared {
+    private func fix(_ seconds: TimeInterval) -> Coordinate {
+        Coordinate(latitude: 51.5, longitude: -0.12, accuracy: 8, timestamp: after(seconds))
+    }
+    private func ack(_ id: String = "e1", fix seconds: TimeInterval, at: TimeInterval) -> SharedLocation {
+        SharedLocation(eventID: id, coordinate: fix(seconds), acknowledgedAt: after(at))
+    }
+
+    @Test func anAcknowledgementForTheActiveEmergencyIsShared() {
+        #expect(SharedLocation.after(ack(fix: 1, at: 2), current: nil, activeEventID: "e1") == ack(fix: 1, at: 2))
+    }
+
+    @Test func aNewerFixReplacesAnOlderOne() {
+        #expect(SharedLocation.after(ack(fix: 5, at: 6), current: ack(fix: 1, at: 2), activeEventID: "e1")
+                == ack(fix: 5, at: 6))
+    }
+
+    @Test func aLateAcknowledgementOfAnOlderFixDoesNotReplaceANewerOne() {
+        #expect(SharedLocation.after(ack(fix: 1, at: 9), current: ack(fix: 5, at: 6), activeEventID: "e1")
+                == ack(fix: 5, at: 6))
+    }
+
+    @Test func anotherEmergencysAcknowledgementIsIgnored() {
+        #expect(SharedLocation.after(ack("old", fix: 9, at: 9), current: ack(fix: 1, at: 2), activeEventID: "e1")
+                == ack(fix: 1, at: 2))
+        #expect(SharedLocation.after(ack("old", fix: 9, at: 9), current: nil, activeEventID: "e1") == nil)
+    }
+
+    @Test func nothingIsSharedOnceTheEmergencyEnds() {
+        #expect(SharedLocation.after(ack(fix: 9, at: 9), current: ack(fix: 1, at: 2), activeEventID: nil) == nil)
     }
 }

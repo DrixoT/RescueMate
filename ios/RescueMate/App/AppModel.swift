@@ -141,10 +141,11 @@ final class AppModel {
                 items.append(item)
             }
         }
+        // A sensor is optional: never having paired one is not a problem (the heart-rate tile says how to).
+        // Losing a paired one, or the Bluetooth it needs, is.
         switch (sensor, bluetooth) {
         case (.none, _):
-            items.append(ReadinessItem(id: .sensor, title: "No heart-rate sensor",
-                                       detail: "Connect one to watch for an unusual heart rate.", fix: .connectSensor))
+            break
         case (_, .off):
             items.append(ReadinessItem(id: .sensor, title: "Bluetooth is off",
                                        detail: "Turn it on in Control Center so your heart-rate sensor can connect.",

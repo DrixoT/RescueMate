@@ -117,6 +117,8 @@ nonisolated enum CompanionScript {
         overdose, a serious head injury, thoughts of self-harm), first tell them to call \(number) now.
         - The emergency number is \(number). Never give any other number.
         - You cannot call anyone, send alerts, share a location or change the app. Never say you have.
+        - Never offer or claim an action you cannot take. All you can do is talk with the person, and tell \
+        them to hold SOS on the Guard tab to alert their circle, or to call \(number).
         - No lists, no headings, no markdown, no emoji.
         """
     }

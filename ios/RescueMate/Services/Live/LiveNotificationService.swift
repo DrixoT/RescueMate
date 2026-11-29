@@ -4,7 +4,10 @@ import UserNotifications
 
 final class LiveNotificationService: NotificationService {
     private static let deadlinePrefix = "rescuemate.emergency.deadline."
+    /// The countdown's notification: carries "I'm OK".
     static let emergencyCategory = "rescuemate.emergency"
+    /// Once alerting has begun: no actions. Tapping opens the alerting screen, where the all-clear is a slide.
+    static let alertingCategory = "rescuemate.emergency.alerting"
     static let imOKAction = "rescuemate.emergency.imOK"
     private static let eventKey = "eventID"
     private let center = UNUserNotificationCenter.current()
@@ -16,10 +19,13 @@ final class LiveNotificationService: NotificationService {
     private var notificationWork: Task<Void, Never>?
 
     init() {
-        // "I'm OK" needs the phone unlocked: a bystander holding a locked phone cannot call off an alert.
-        let imOK = UNNotificationAction(identifier: Self.imOKAction, title: "I'm OK", options: [.authenticationRequired])
+        // "I'm OK" needs the phone unlocked: a bystander holding a locked phone cannot call off an alert. It
+        // opens the app, so a tap that comes too late (alerting has begun) lands on the alerting screen.
+        let imOK = UNNotificationAction(identifier: Self.imOKAction, title: "I'm OK",
+                                        options: [.authenticationRequired, .foreground])
         center.setNotificationCategories([
             UNNotificationCategory(identifier: Self.emergencyCategory, actions: [imOK], intentIdentifiers: []),
+            UNNotificationCategory(identifier: Self.alertingCategory, actions: [], intentIdentifiers: []),
         ])
     }
 
@@ -30,7 +36,7 @@ final class LiveNotificationService: NotificationService {
               let eventID = request.content.userInfo[eventKey] as? String,
               request.identifier == deadlinePrefix + eventID else { return nil }
         switch response.actionIdentifier {
-        case imOKAction: return .imOK(eventID: eventID)
+        case imOKAction where request.content.categoryIdentifier == emergencyCategory: return .imOK(eventID: eventID)
         case UNNotificationDefaultActionIdentifier: return .openEmergency(eventID: eventID)
         default: return nil
         }
@@ -91,7 +97,8 @@ final class LiveNotificationService: NotificationService {
         _ = await enqueue {
             guard await self.access() == .allowed else { return }
             let content = Self.content(title: "Your circle is being alerted",
-                                       body: "Open RescueMate to see who has been reached.", eventID: eventID)
+                                       body: "Open RescueMate to see who has been reached.", eventID: eventID,
+                                       category: Self.alertingCategory)
             try await self.center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
         }.result
     }
@@ -101,13 +108,14 @@ final class LiveNotificationService: NotificationService {
         _ = await enqueue { self.remove([id]) }.result
     }
 
-    private static func content(title: String, body: String, eventID: String) -> UNMutableNotificationContent {
+    private static func content(title: String, body: String, eventID: String,
+                                category: String = emergencyCategory) -> UNMutableNotificationContent {
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
         content.sound = .default
         content.interruptionLevel = .timeSensitive
-        content.categoryIdentifier = emergencyCategory
+        content.categoryIdentifier = category
         content.userInfo = [eventKey: eventID]
         return content
     }

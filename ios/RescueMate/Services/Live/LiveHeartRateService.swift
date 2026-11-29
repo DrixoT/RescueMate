@@ -239,7 +239,10 @@ final class LiveHeartRateService: NSObject, HeartRateService, @preconcurrency CB
             return
         }
         guard let central, bluetoothState == .ready else {
-            publish(lastConnectedID == desired.id ? .lost(desired) : .none)
+            // A paired sensor stays paired while the radio is off or denied: it is not being watched, and
+            // readiness says why. Only at launch, before the radio reports, is it still connecting.
+            let isStarting = bluetoothState == .starting && lastConnectedID != desired.id
+            publish(isStarting ? .connecting(desired) : .lost(desired))
             return
         }
 
