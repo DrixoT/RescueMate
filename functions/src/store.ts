@@ -11,6 +11,8 @@ export interface StoredEmergency extends EmergencyDocument<Timestamp> {
 export interface StoredAttempt extends EmergencyAttempt<Timestamp> {
   /** SHA-256 of the webhook token in this attempt's callback URLs. */
   tokenHash: string;
+  /** Hashes of earlier claims' tokens: their sends may still call back. */
+  priorTokenHashes?: string[];
   /** Unix ms of the latest send claim; 0 means resend on the next run. */
   claimedAt: number;
   /** How many times a send was claimed. */

@@ -18,9 +18,12 @@ import {
 //
 // Each send is claimed in a transaction before the provider is called, so
 // two runs never both send. If a run dies or the provider times out after
-// the claim, the attempt stays unconfirmed; after GRACE a later run asks
-// the provider whether it went out, adopts it if so, and only otherwise
-// sends again.
+// the claim, the attempt stays unconfirmed. Only evidence tied to this
+// exact attempt confirms it: the provider's answer, or a callback carrying
+// one of the attempt's webhook tokens. Twilio cannot be searched for "this
+// attempt" (a search by number also finds other people's alerts to the same
+// contact), so after GRACE a later run sends again: a duplicate text is far
+// less harmful than a missing one.
 
 export type SendResult =
   | { ok: true; sid: string; status: AttemptStatus }
@@ -34,11 +37,10 @@ export interface Telephony {
   call(to: string, urls: { voice: string; status: string }): Promise<SendResult>;
   sms(to: string, body: string, statusUrl: string): Promise<SendResult>;
   /**
-   * The call or message to `to` created at or after `since` (or the one
-   * with `sid`), or null if there is none. Throws when it cannot tell.
+   * The current status of the call or message with this SID, or null if
+   * there is none. Throws when it cannot tell. Lookups are by SID only.
    */
-  lookup(channel: "call" | "sms", query: { to: string; since: number; sid?: string }):
-    Promise<{ sid: string; status: AttemptStatus } | null>;
+  lookup(channel: "call" | "sms", sid: string): Promise<{ sid: string; status: AttemptStatus } | null>;
 }
 
 export interface PushMessage { data: EmergencyPushData; title: string; body: string }
@@ -133,7 +135,7 @@ function alertContacts(run: Run): Promise<boolean>[] {
   const { emergency, dispatch } = run;
   return dispatch.contacts.flatMap((contact, contactIndex) => {
     const sms = ensureSent(run, `sms-${contactIndex}`, { contactIndex, channel: "sms", purpose: "alert" },
-      contact.phone, "alerting",
+      "alerting",
       (token) => run.d.telephony.sms(contact.phone, alertText(emergency.person.name, emergency.trigger, emergency.location),
         webhookUrl(run, "twilioMessageStatus", `sms-${contactIndex}`, token)),
       undefined,
@@ -166,7 +168,7 @@ async function callNext(run: Run): Promise<boolean> {
       const before = (await tx.get(previous)).data() as StoredAttempt | undefined;
       return !!before && !unconfirmed(before) && settled("call", before.status);
     };
-    const pending = await ensureSent(run, id, { contactIndex: i, channel: "call", purpose: "alert" }, phone,
+    const pending = await ensureSent(run, id, { contactIndex: i, channel: "call", purpose: "alert" },
       "alerting", (token) => run.d.telephony.call(phone, {
         voice: webhookUrl(run, "twilioVoice", id, token),
         status: webhookUrl(run, "twilioCallStatus", id, token),
@@ -197,7 +199,7 @@ function allClear(run: Run): Promise<boolean>[] {
     });
     if (!alerted) return [];
     const id = `clear-${contactIndex}`;
-    return [ensureSent(run, id, { contactIndex, channel: "sms", purpose: "allClear" }, contact.phone, "resolved",
+    return [ensureSent(run, id, { contactIndex, channel: "sms", purpose: "allClear" }, "resolved",
       (token) => run.d.telephony.sms(contact.phone, allClearText(run.emergency.person.name),
         webhookUrl(run, "twilioMessageStatus", id, token)))];
   });
@@ -226,7 +228,8 @@ async function claim(
     const current = attemptSnap!.data() as StoredAttempt | undefined;
     if (current) {
       if (!unconfirmed(current) || current.claimedAt !== previousClaim) return "busy";
-      tx.update(ref, { ...lease, sends: current.sends + 1 });
+      // The earlier send may still be ringing or report back: its callbacks stay valid.
+      tx.update(ref, { ...lease, sends: current.sends + 1, priorTokenHashes: FieldValue.arrayUnion(current.tokenHash) });
     } else {
       if (previousClaim !== undefined) return "busy";
       tx.create(ref, { ...meta, ...lease, status: "queued", sends: 1, submitted: false });
@@ -287,7 +290,7 @@ async function giveUp(run: Run, attemptId: string): Promise<false> {
  * attempt still needs a later run.
  */
 async function ensureSent(
-  run: Run, attemptId: string, meta: Meta, to: string, required: EmergencyStatus,
+  run: Run, attemptId: string, meta: Meta, required: EmergencyStatus,
   send: (token: string) => Promise<SendResult>, guard?: Guard, also?: (tx: Transaction) => void,
 ): Promise<boolean> {
   const now = run.d.now();
@@ -297,7 +300,7 @@ async function ensureSent(
     if (channel === "call" && existing.status === "calling" && existing.providerSid &&
         now - existing.claimedAt > CALL_STALE) {
       try {
-        const found = await run.d.telephony.lookup(channel, { to, since: existing.claimedAt, sid: existing.providerSid });
+        const found = await run.d.telephony.lookup(channel, existing.providerSid);
         if (found) await record(run, attemptId, { status: found.status });
       } catch {
         // Ask again on the next tick.
@@ -307,17 +310,8 @@ async function ensureSent(
     return !settled(channel, existing.status);
   }
   if (existing) {
+    // A callback with this attempt's token may still confirm it; after that, send again.
     if (now - existing.claimedAt < GRACE) return true;
-    let found;
-    try {
-      found = await run.d.telephony.lookup(channel, { to, since: existing.claimedAt - 5 * SECOND });
-    } catch {
-      return true;
-    }
-    if (found) {
-      const adopted = await record(run, attemptId, { status: found.status, providerSid: found.sid, submitted: true });
-      return !adopted || !settled(channel, adopted.status);
-    }
     if (existing.sends >= MAX_SENDS) return giveUp(run, attemptId);
   }
   const token = await claim(run, attemptId, meta, required, existing?.claimedAt, guard, also);

@@ -61,10 +61,12 @@ async function bind(d: WebhookDeps, req: Request, fn: string, channel: "call" | 
   const snap = await attemptRef(emergencyRef(d.db, uid, id), attemptId).get();
   const attempt = snap.data() as StoredAttempt | undefined;
   if (!attempt || attempt.channel !== channel) return undefined;
-  const expected = Buffer.from(attempt.tokenHash, "hex");
   const actual = Buffer.from(sha256(token), "hex");
-  if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) return undefined;
-  return { uid, id, attemptId, token, attempt };
+  const matches = [attempt.tokenHash, ...(attempt.priorTokenHashes ?? [])].some((hash) => {
+    const expected = Buffer.from(hash, "hex");
+    return expected.length === actual.length && timingSafeEqual(expected, actual);
+  });
+  return matches ? { uid, id, attemptId, token, attempt } : undefined;
 }
 
 function forbidden(res: Response): void {

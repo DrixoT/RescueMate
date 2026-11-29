@@ -3,7 +3,7 @@ import { test } from "node:test";
 import * as callables from "../../src/callables";
 import { DISPATCH_WINDOW, GRACE, advance } from "../../src/dispatch";
 import { MINUTE } from "../../src/state";
-import { callStatusWebhook } from "../../src/webhooks";
+import { callStatusWebhook, messageStatusWebhook, voiceWebhook } from "../../src/webhooks";
 import { PHONES, armRequest, attempts, db, emergency, twilioRequest, uid, world } from "./helpers";
 
 async function alerting(w: ReturnType<typeof world>, overrides: Record<string, unknown> = {}) {
@@ -90,7 +90,7 @@ test("every channel to every contact failing marks the emergency failed", async 
   assert.equal(a["sms-0"]?.failureReason, "This phone number is not valid.");
 });
 
-test("a task retry after a crash halfway never calls or texts anyone twice", async () => {
+test("after a crash halfway, a send confirmed by its own callback is kept and an unknown one is sent again", async () => {
   const w = world();
   // Contact 1's text is accepted but we die before recording it; contact 2's
   // text never leaves because we die first.
@@ -112,7 +112,12 @@ test("a task retry after a crash halfway never calls or texts anyone twice", asy
   assert.equal(w.telephony.to(PHONES[1]!, "sms").length, 1);
   assert.equal(w.telephony.to(PHONES[2]!, "sms").length, 0);
 
-  // After the grace period the provider is asked before anything is resent.
+  // Contact 1's text reports back on its own attempt's URL: that is exact evidence.
+  const first = w.telephony.to(PHONES[1]!, "sms")[0]!;
+  const { req, res } = twilioRequest(first.urls[0]!, { MessageSid: first.sid, MessageStatus: "sent" });
+  await messageStatusWebhook(w.webhooks, req, res);
+
+  // After the grace period, only what nothing confirmed is sent again.
   w.clock.tick(GRACE);
   await advance(w.deps, task);
   await advance(w.deps, task);
@@ -121,26 +126,47 @@ test("a task retry after a crash halfway never calls or texts anyone twice", asy
   }
   assert.equal(w.telephony.to(PHONES[0]!, "call").length, 1, "called once");
   const a = await attempts(owner, request.id);
-  assert.equal(a["sms-1"]?.providerSid, w.telephony.to(PHONES[1]!, "sms")[0]!.sid, "adopted the accepted text");
+  assert.equal(a["sms-1"]?.providerSid, first.sid, "confirmed by its callback");
+  assert.equal(a["sms-1"]?.status, "texted");
   assert.equal(a["sms-1"]?.sends, 1);
   assert.equal(a["sms-2"]?.sends, 2);
 });
 
-test("a timeout after the provider accepted waits for evidence instead of resending", async () => {
+test("a call whose request timed out is confirmed by its own callback, or else placed again", async () => {
   const w = world();
   w.telephony.script = (channel, to) =>
     channel === "call" && to === PHONES[0] && w.telephony.to(PHONES[0]!, "call").length === 0
       ? { ok: false, kind: "ambiguous" } : undefined;
   const { owner, request, task } = await alerting(w);
   assert.equal((await attempts(owner, request.id))["call-0"]?.status, "queued");
-  await advance(w.deps, task);
+  // Twilio placed it: the call's "ringing" callback reaches this attempt's URL.
+  const call = w.telephony.to(PHONES[0]!, "call")[0]!;
+  const ringing = twilioRequest(call.urls[1]!, { CallSid: call.sid, CallStatus: "ringing" });
+  await callStatusWebhook(w.webhooks, ringing.req, ringing.res);
   w.clock.tick(GRACE);
   await advance(w.deps, task);
   assert.equal(w.telephony.to(PHONES[0]!, "call").length, 1, "no duplicate call");
   const a = await attempts(owner, request.id);
   assert.equal(a["call-0"]?.status, "calling");
-  assert.equal(a["call-0"]?.providerSid, w.telephony.to(PHONES[0]!, "call")[0]!.sid);
+  assert.equal(a["call-0"]?.providerSid, call.sid);
   assert.equal(w.telephony.to(PHONES[1]!, "call").length, 0, "the chain waits for that call to end");
+
+  // With no callback at all, the call is placed again rather than assumed.
+  const v = world();
+  v.telephony.script = (channel, to) =>
+    channel === "call" && to === PHONES[0] && v.telephony.to(PHONES[0]!, "call").length === 0
+      ? { ok: false, kind: "ambiguous" } : undefined;
+  const silent = await alerting(v);
+  v.clock.tick(GRACE);
+  await advance(v.deps, silent.task);
+  assert.equal(v.telephony.to(PHONES[0]!, "call").length, 2);
+  const b = await attempts(silent.owner, silent.request.id);
+  assert.equal(b["call-0"]?.providerSid, v.telephony.to(PHONES[0]!, "call")[1]!.sid);
+  // The first call's callbacks still bind to this attempt in case it rings after all.
+  const late = v.telephony.to(PHONES[0]!, "call")[0]!;
+  const answered = twilioRequest(late.urls[0]!, {});
+  await voiceWebhook(v.webhooks, answered.req, answered.res);
+  assert.equal(answered.out.statusCode, 200);
 });
 
 test("unconfirmed sends are reported failed once the dispatch window closes", async () => {
@@ -173,4 +199,61 @@ test("linked contacts get a push; dead tokens are dropped", async () => {
   assert.equal((await db.doc(`users/${linked}/devices/d2`).get()).exists, false);
   assert.equal((await attempts(owner, request.id))["push-0"]?.status, "queued");
   assert.deepEqual((await emergency(owner, request.id))?.linkedUids, [linked]);
+});
+
+test("recoveryDoesNotAdoptAnotherEmergencyOrAllClearToTheSamePhone", async () => {
+  const shared = [{ name: "Ana", phone: PHONES[0], relationship: "Friend" }];
+  const textsTo = (w: ReturnType<typeof world>, pattern: RegExp) =>
+    w.telephony.to(PHONES[0]!, "sms").filter((s) => pattern.test(s.body ?? ""));
+  /** Arms Bob's emergency to the same phone; its alert text is accepted while Alice's outcome is unknown. */
+  const bobAlerts = async (w: ReturnType<typeof world>) => {
+    const bob = uid();
+    const request = armRequest(w.clock, { contacts: shared, person: { name: "Bob" }, deadline: w.clock.now - MINUTE });
+    await callables.armEmergency(w.deps, bob, request);
+    await advance(w.deps, { uid: bob, id: request.id });
+    return textsTo(w, /Bob/)[0]!.sid;
+  };
+  const crashNextText = (w: ReturnType<typeof world>) => {
+    let armed = true;
+    w.telephony.script = (channel) => (channel === "sms" && armed ? ((armed = false), "crashBefore") : undefined);
+  };
+
+  // Alice's alert never left; Bob's alert to the same phone was accepted in her lookup window.
+  {
+    const w = world();
+    const alice = uid();
+    const request = armRequest(w.clock, { contacts: shared, person: { name: "Alice" } });
+    await callables.armEmergency(w.deps, alice, request);
+    w.clock.tick(2 * MINUTE);
+    crashNextText(w);
+    await assert.rejects(advance(w.deps, { uid: alice, id: request.id }));
+    w.clock.tick(1000);
+    const bobSid = await bobAlerts(w);
+    w.clock.tick(GRACE);
+    await advance(w.deps, { uid: alice, id: request.id });
+    const a = await attempts(alice, request.id);
+    assert.notEqual(a["sms-0"]?.providerSid, bobSid, "Bob's text is not Alice's");
+    assert.equal(textsTo(w, /Alice/).length, 1, "Alice's alert is sent");
+  }
+
+  // Alice's all-clear never left; neither her own alert nor Bob's counts as it.
+  {
+    const w = world();
+    const alice = uid();
+    const request = armRequest(w.clock, { contacts: shared, person: { name: "Alice" } });
+    await callables.armEmergency(w.deps, alice, request);
+    w.clock.tick(2 * MINUTE);
+    await advance(w.deps, { uid: alice, id: request.id });
+    await callables.resolveEmergency(w.deps, alice, { id: request.id, outcome: "safe" });
+    crashNextText(w);
+    await assert.rejects(advance(w.deps, { uid: alice, id: request.id }));
+    w.clock.tick(1000);
+    const bobSid = await bobAlerts(w);
+    w.clock.tick(GRACE);
+    await advance(w.deps, { uid: alice, id: request.id });
+    const a = await attempts(alice, request.id);
+    assert.notEqual(a["clear-0"]?.providerSid, bobSid);
+    assert.notEqual(a["clear-0"]?.providerSid, a["sms-0"]?.providerSid, "her own alert is not her all-clear");
+    assert.equal(textsTo(w, /Alice has marked themselves safe/).length, 1, "the all-clear is sent");
+  }
 });

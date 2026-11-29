@@ -63,9 +63,13 @@ export class FakeTelephony implements Telephony {
     return this.send("sms", to, [statusUrl], body);
   }
 
-  async lookup(channel: "call" | "sms", { to, since, sid }: { to: string; since: number; sid?: string }) {
-    const hit = this.accepted.find((s) => s.channel === channel && s.to === to && (sid ? s.sid === sid : s.at >= since));
-    return hit ? { sid: hit.sid, status: (channel === "call" ? "calling" : "queued") as AttemptStatus } : null;
+  /** What the provider reports for each SID; unset means still calling/queued. */
+  statuses = new Map<string, AttemptStatus>();
+
+  /** By SID only, like the real adapter. */
+  async lookup(channel: "call" | "sms", sid: string) {
+    const hit = this.accepted.find((s) => s.channel === channel && s.sid === sid);
+    return hit ? { sid, status: this.statuses.get(sid) ?? (channel === "call" ? "calling" : "queued") as AttemptStatus } : null;
   }
 
   to(phone: string, channel: "call" | "sms") {
