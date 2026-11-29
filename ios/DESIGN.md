@@ -10,6 +10,9 @@ living plasma eclipse, wide display type, small monospaced telemetry labels. Thi
 language to a native iPhone app and tightens it. Where the two disagree, this file wins for iOS.
 
 **Design read:** a cinematic instrument. Calm, dark, precise; one living object on screen; everything else quiet.
+The direction is **Living Eclipse**: the Eclipse is the app's pulse. Its colour and energy say the state
+(protected, needs attention, counting down, alerting, safe) before a word is read, and it moves only with
+real signals: the measured heart rate, the finger on SOS, the assistant's voice, the tilt of the phone.
 
 | Dial | Value | Meaning here |
 |---|---|---|
@@ -31,24 +34,38 @@ A single full-screen Metal shader sits behind every screen: starfield, a faint d
 corona around a dark disc. It is one shape whose centre, radii, energy and fill are springs, so it morphs
 between states instead of cutting. It is never a picture of something; it is the app's state made visible.
 
-| State | Where | Shape | Behaviour |
+Anatomy of an orb, inside out: the dark disc; a ring of 60 fine **rim ticks** just inside the rim (a watch
+bezel); the bright **rim**; the **corona** of plasma; a thin **pulse ring** that leaves the rim and fades
+(once per heartbeat when a sensor is delivering readings, else one slow breath every 5 s); and, only while a
+heart-rate sensor is delivering readings on Guard, a **heartbeat line**: a hairline running from each side of
+the rim to the screen edge with one beat travelling outward per measured beat. No sensor, no line.
+
+| State | Where | Shape | Hue and behaviour |
 |---|---|---|---|
-| `horizon` | Onboarding, sign-in | Wide arc rising from the bottom edge | Slow corona drift, rises on appear |
-| `guard` | Home, protection on | Orb, diameter 52% of width, centre at 40% of height | Corona breathes at the wearer's heart rate when known, else once every 5 s |
-| `paused` | Home, protection off | Same orb | Corona at 30%, no breathing, no pink label |
-| `charging` | SOS being held | Same orb | Energy and interior plasma follow hold progress 0→1 |
-| `countdown` | Phase 1 | Orb grows to 86% of width | One shockwave pulse per second; interior plasma at 60% |
-| `alerting` | Phase 2 | A white-hot cap cropped by the top edge; content starts below its rim | Steady high energy, no pulses |
-| `voice` | Assist | Orb, diameter 44% of width | Corona and plasma follow the audio level |
+| `horizon` | Onboarding, sign-in | Wide arc rising from the bottom edge, rim ticks along the crest | Pink. Slow corona drift, rises on appear |
+| `guarding` | Home, protection on, nothing open | Orb, diameter 52% of width, centre at 40% of height | Pink. Bright corona; pulse ring at the measured heart rate, else every 5 s; heartbeat line only with live readings |
+| `attention` | Home, protection on, a readiness item open | Same orb | Amber corona, ticks and pulse ring at 70% energy; same heart-rate rules |
+| `paused` | Home, protection off | Same orb | Corona at 30%, no pulse ring, no heartbeat line, ticks dim |
+| `charging` | SOS being held | Same orb | The rim ticks light one by one with the finger (60 ticks over 1.5 s), the corona heats toward ember; let go early and the charge falls back on the `fluid` spring, never cuts |
+| `countdown` | Phase 1 | Orb grows to 86% of width | Hot pink, interior plasma at 60%, one shockwave per second; the lit ticks are the time left and go out one second at a time |
+| `alerting` | Phase 2 | A white-hot cap cropped by the top edge; content starts below its rim | White-hot, steady high energy, no pulses |
+| `safe` | Cancelled and marked-safe screens | The Home orb | Calm, low corona; ticks and pulse ring in `signal` green only when the cancel or all-clear is confirmed (delivered or not needed), otherwise neutral |
+| `voice` | Assist | Orb, diameter 44% of width | Pink. Corona, plasma and the pulse ring follow the audio level |
 | `ambient` | Every other screen | Low arc just under the bottom edge, 45% brightness; only its haze shows | Barely moving; content owns the screen, and the tab bar's glass is never flooded |
+
+**Parallax.** The starfield and nebula drift up to 10 pt against the phone's tilt (device motion, 30 Hz, only
+while the scene is active); the orb itself never moves, so SOS stays exactly under the finger.
 
 Rules:
 - There is exactly one Eclipse. Screens claim it while they are on screen (the most recent claim wins and
-  hands back when it leaves); they do not draw their own glows, orbs or gradients.
+  hands back when it leaves); they do not draw their own glows, orbs, rings, ticks or gradients. The rim
+  ticks, the pulse ring and the heartbeat line are all drawn by the one shader.
 - The orb on Home **is** the SOS control. No second panic button anywhere.
+- Hue is state, never decoration: pink (guarding, voice), amber (needs attention), hot pink to ember
+  (countdown), white-hot (alerting), green ticks (confirmed safe). Every hue is also said in words on screen.
 - With Reduce Motion on, the shader renders a still frame per state and cross-fades between states; no
-  shockwaves, no star parallax, no breathing.
-- With Low Power Mode on, the frame rate drops to 30 and the nebula layer is skipped.
+  shockwaves, no pulse ring, no heartbeat travel, no parallax, no breathing. The hold still lights its ticks.
+- With Low Power Mode on, the frame rate drops to 30, the nebula layer is skipped and parallax stops.
 
 ---
 
@@ -59,8 +76,9 @@ Black is real black (`#000000`) so the OLED panel turns off around the corona.
 | Token | Value | Use |
 |---|---|---|
 | `void` | `#000000` | App background. Nothing else is the background. |
-| `ink` | `#0C060C` | Tint of raised surfaces (used at 55–72% over the Eclipse) |
-| `line` | white 8% | Hairlines, card borders |
+| `ink` | `#0C060C` | Tint of glass surfaces (40% in the glass, solid under Reduce Transparency) |
+| `line` | white 8% | Hairlines, dividers inside a glass group |
+| `edgeLight` | white 22% | The lit top-leading edge of a glass surface, fading to clear |
 | `lineStrong` | white 16% | Focused field border, selected row |
 | `pink` | `#FF005C` | The brand and the emergency color: the corona, the one primary action, emergency states |
 | `pinkHot` | `#FF4B8B` | Highlighted pink in the corona and progress rings |
@@ -111,8 +129,8 @@ Orbitron: its 7, 1 and O misread at a glance, and the countdown is the one value
 | `body` | SF Pro regular, 17 pt | `.body` |
 | `callout` | SF Pro regular, 16 pt | `.callout` |
 | `footnote` | SF Pro regular, 13 pt | `.footnote` |
-| `telemetry` | SF Mono medium, 11 pt, uppercase, tracking +1.6 | `.caption2` |
-| `telemetryLarge` | SF Mono medium, 13 pt, uppercase, tracking +2 | `.footnote` |
+| `telemetry` | SF Mono medium, 11 pt, uppercase, tracking +2.2 | `.caption2` |
+| `telemetryLarge` | SF Mono medium, 13 pt, uppercase, tracking +2.8 | `.footnote` |
 
 Rules: telemetry labels are at most three words and never a sentence. The website's `// ` eyebrow prefix is
 not used in the app: to anyone who is not a developer it is noise, and it would sit on the most stressful
@@ -127,12 +145,19 @@ screens. Sentence case everywhere else; no all-caps titles in SF Pro.
 - **Radius:** `card 22` (the website's card), `control 14`, `chip 999`. Nested corners are concentric:
   inner radius = outer radius − padding.
 - **Hit targets:** 44 pt minimum. The SOS orb is at least 200 pt.
-- **Smoked glass** (content cards, rows, fields): `ink` at 55% over a thin material, 1 px `line` border, a 1 px
-  top inner highlight at white 6%. Content cards are quiet; they never glow.
-- **Liquid Glass** (floating chrome only): the tab bar, floating top controls, bottom action bars and sheets
-  use the system `glassEffect`. Never glass on glass, never glass for a content card.
-- **Light, not shadow:** depth on black comes from the corona's light and from hairlines. No drop shadows.
-- With Reduce Transparency on, both glass kinds become opaque `ink` with the same border.
+- **Glass, not boxes.** Every raised surface is iOS 26 Liquid Glass (`glassEffect`, `.regular` tinted with
+  `ink` at 40%): tiles, cards, rows, fields, capsules, the status pill, secondary buttons, the tab bar and
+  sheets. One modifier does it: `.glassSurface(...)` in `Tokens.swift`. Its edge is light, not a border: a
+  1 px stroke that is `edgeLight` at the top-leading corner and fades to clear by the middle, plus a soft
+  glow of the same light (a blurred copy of that stroke). A surface that carries a state (needs attention,
+  failed) tints its edge with that state's colour at 50%; nothing else is tinted.
+- Interactive glass (`interactive: true`) is for things you press: buttons, tiles, rows that open something.
+  It responds to the finger with the system's glass press.
+- Never glass on glass: a control inside a glass card is drawn flat on the card (`isEmbedded`), and rows in
+  a list group share one glass surface divided by `line` hairlines.
+- **Light, not shadow:** depth on black comes from the corona's light and the glass edges. No drop shadows.
+- With Reduce Transparency on, every glass surface becomes opaque `ink` with a 1 px `lineStrong` border;
+  with Increase Contrast the border is `lineHighContrast` at 1.5 px whether or not glass is on.
 
 ---
 
@@ -148,13 +173,20 @@ explains a state change or follows a finger.
 | `morph` | response 0.85, damping 0.78 | Eclipse shape changes, screen-to-screen hero moves |
 | `settle` | response 1.4, damping 0.9 | Slow arrivals: the horizon rising, first appearance of Home |
 
-- Hold-to-SOS is driven by the finger, not a timer animation: the ring and the corona track real progress and
-  fall back with `fluid` when released early.
-- Entering the countdown is one continuous move: the orb grows from Home into the countdown screen (matched
-  geometry), it does not push or cut.
-- Lists reveal with a 30 ms stagger, 12 pt rise, once. Never on scroll.
-- Numbers in tiles change with a numeric content transition, never a cross-fade of the whole label. The
-  countdown is the exception: its digits change at once, with no roll or blur.
+- Hold-to-SOS is driven by the finger, not a timer animation: the rim ticks and the corona track real progress
+  and fall back on the `fluid` spring (evaluated in the shader, so it is never cut) when released early.
+- **Hold → countdown → alerting → resolved is one piece of choreography carried by the Eclipse.** The screen
+  being left goes first and fast (`press`); the Eclipse morphs on `morph`, keeping its velocity if the state
+  changes again mid-flight; the next screen's words arrive `handOffDelay` later on `fluid`. Two screens are
+  never legible at the same moment, nothing scales or slides as a page, and every element is laid out at
+  its resting place from its first frame (no jump on arrival). The `handOff` transition in `Motion.swift`
+  is the only screen-to-screen transition in the emergency flow.
+- Lists reveal with a 30 ms stagger, 12 pt rise, once. Never on scroll. Reordering a list moves rows on `fluid`.
+- Numbers change with a numeric content transition, never a cross-fade of the whole label. The countdown
+  counts down with `numericText(countsDown: true)`; under Reduce Motion its digits change at once.
+- Tab changes cross-fade the content on `fluid` while the Eclipse morphs; sheets use the system presentation.
+- Pressed things go to scale 0.97 on `press` and come back on the same spring; interactive glass adds the
+  system's glass response.
 
 Haptics are part of the interface, not garnish, because a frightened person may not be looking:
 
@@ -173,20 +205,21 @@ Haptics are part of the interface, not garnish, because a frightened person may 
 
 | Component | What it is |
 |---|---|
-| `EclipseBackground` | The shader, driven by one `EclipseState`. Placed once at the app root. |
-| `SOSCore` | The hold target over the orb: the word SOS, tick ring, progress arc, "Hold to alert your circle" (it alerts the circle; calling emergency services is its own button). Hold 1.5 s; only a finger that is still down, with the app in the foreground and the control uncovered, can complete it. Return or Space activates it under Full Keyboard Access. It works whether or not automatic protection is paused. |
+| `EclipseBackground` | The shader, driven by one `EclipseState`. Placed once at the app root. Draws the rim ticks, the pulse ring, the heartbeat line and the parallax. |
+| `SOSCore` | The hold target over the orb: the word SOS and "Hold to alert your circle" (the ticks it charges are the Eclipse's own) (it alerts the circle; calling emergency services is its own button). Hold 1.5 s; only a finger that is still down, with the app in the foreground and the control uncovered, can complete it. Return or Space activates it under Full Keyboard Access. It works whether or not automatic protection is paused. |
 | `StatusPill` | One mark and a telemetry word: a breathing dot for a live state (`PROTECTED`, `ALERTING`), a symbol for a still one (`PAUSED`, `OFFLINE`, `NEEDS ATTENTION`). It never says `PROTECTED` while something protection depends on is missing. |
-| `GlassCard` | Smoked-glass container, radius `card`, padding `l`. |
-| `VitalTile` | Hero number + telemetry label + optional live trace (heart rate). Shows `—` and "No sensor" when empty; never fake values. |
+| `GlassCard` | A glass surface, radius `card`, padding `l`. |
+
+| `VitalTile` | Interactive glass tile: telemetry label, hero number, optional live trace (heart rate, drawn only from real samples). Shows `—` and what is missing when empty; never fake values. Opens its detail. |
 | `ContactRow` | Initials avatar, name, relationship, live status during an emergency (calling, reached, texted, failed). |
 | `PrimaryButton` | Full-width, 56 pt, `pinkAction` fill, white 17 pt semibold. One per screen. A pinned one sits on a fade to black (`BottomFade`), never in a glass tray. |
-| `SecondaryButton` | Full-width, 56 pt, smoked glass, 1 px `lineStrong`. |
+| `SecondaryButton` | Full-width, 56 pt, interactive glass capsule. |
 | `QuietButton` | Text-only, `textSecondary`, 44 pt. |
 | `SlideToCancel` | A thumb dragged across a track: the only way to cancel a countdown, and the only way to tell the circle "I'm safe" during an alert. Neither can be done by an accidental tap. |
-| `Field` | Smoked-glass text field, 56 pt, label above in `footnote`, error below in `amber` with an icon. |
+| `Field` | Glass text field, 56 pt, label above in `footnote`, error below in `amber` with an icon. |
 | `TagPicker` | Searchable chips for conditions, allergies, medications. |
 | `TelemetryLabel` | The mono eyebrow. |
-| `ReadinessRow` | One thing that needs attention, with the action that fixes it. |
+| `ReadinessRow` | One thing that needs attention, with the action that fixes it as an amber capsule beside the words (under them at accessibility sizes). Amber glass edge. On Guard it is the one needs-attention banner: only the first open item shows, with "1 of 3" when more are open. |
 | `EmptyState` | One line of what will appear here, one action. No illustrations. |
 
 Every interactive component has pressed, disabled, loading and VoiceOver states. Loading is the control's own
@@ -200,15 +233,21 @@ Structure: four tabs in the system Liquid Glass tab bar, **Guard · Circle · As
 flow covers the tab bar entirely; nothing else is reachable until it resolves.
 
 1. **Onboarding** (3 pages, `horizon`): what it does ("When seconds matter"), how it works (Speak · Locate ·
-   Alert), what it needs. One `PrimaryButton`: "Get protected".
-2. **Sign in** (`horizon`): Sign in with Apple, Continue with Google, Continue with email. Wordmark above.
+   Alert), what it needs. One `PrimaryButton`: "Get protected". The horizon's ticked crest is the hero; the
+   page words sit below it on clean dark.
+2. **Sign in** (`horizon`, the Eclipse hero): the wordmark as a tracked telemetry line, "Sign in to stay
+   protected" and one sentence of why, then Sign in with Apple (the system white button), Continue with
+   Google and Continue with email as glass capsules, then Terms and Privacy. Errors keep their existing copy
+   and place.
 3. **Setup** (`ambient`, 4 steps with a progress bar): You → Medical details → Your circle (at least one
    contact) → Permissions (each with one sentence of why). Ends on "You're protected".
-4. **Guard** (`guard` / `paused`): wordmark and `StatusPill` on top (`PROTECTED`, `NEEDS ATTENTION` or
-   `PAUSED`); when paused, one line says what is paused and that SOS still works, with a visible "Resume
-   protection"; the orb with `SOSCore` centred in the upper half and fixed to the Eclipse even when the cards
-   below scroll; below it a row of two `VitalTile`s (heart rate, location) and a circle summary
-   ("3 people ready"); `ReadinessRow`s appear above the tiles only when something is wrong.
+4. **Guard** (`guarding` / `attention` / `paused`): wordmark and `StatusPill` on top (`PROTECTED`,
+   `ATTENTION` or `PAUSED`); the orb with `SOSCore` centred in the upper half and fixed to the Eclipse even
+   when the cards below scroll. Under the orb, in order: when something is open, one `ReadinessRow` banner (the
+   first readiness item and the one action that fixes it); when paused, one line says what is paused and that
+   SOS still works, with "Resume"; two live `VitalTile`s (heart rate with its real trace, location), each
+   opening its detail (the sensor, live location); the circle tile ("3 people ready", who is called first)
+   opening Circle; and the fall-detection line when it is on.
 5. **Countdown** (`countdown`): "Alerting your circle in", the countdown numerals inside the orb, the reason
    ("You held SOS" / "Possible fall detected" / "Unusual heart rate"), `SlideToCancel` ("Slide if you're OK"),
    and a `SecondaryButton` "Alert now". A held SOS counts down 10 seconds (the person has already asked for
@@ -246,6 +285,13 @@ flow covers the tab bar entirely; nothing else is reachable until it resolves.
 10. **You** (`ambient`): Medical ID card first, then Heart-rate sensor, Detection (fall detection,
     countdown length), History, Account, About.
 11. **Live location** (`ambient`, pushed from Guard): dark map, accuracy, last update, share link.
+
+**One language on every screen.** Screen titles are `screenTitle`, left-aligned under the status bar; a
+short telemetry label names a group only where it carries information (`CONTACTS`, `MEDICAL ID`). Rows that
+belong together share one glass group with hairline dividers (Circle's people, You's settings, the alerting
+contacts); a single thing that opens a detail is one interactive glass tile. Capsules (status pills, "Share
+my code", "Call 911" in a top bar) are glass. The tab bar is the system Liquid Glass bar tinted pink for the
+selected tab.
 
 ---
 
