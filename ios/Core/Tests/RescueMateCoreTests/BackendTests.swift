@@ -222,6 +222,35 @@ import Testing
     }
 }
 
+@Suite struct SharedMedical {
+    @Test func readsAFullDocument() throws {
+        let medical = try #require(IncomingMedical(fields: [
+            "bloodType": "O+", "conditions": ["Type 1 diabetes"], "medications": [" Insulin "],
+            "allergies": ["Penicillin", "Latex"],
+        ]))
+        #expect(medical == IncomingMedical(bloodType: "O+", conditions: ["Type 1 diabetes"], medications: ["Insulin"],
+                                           allergies: ["Penicillin", "Latex"]))
+    }
+
+    @Test func dropsOverLongAndWrongTypedFields() throws {
+        let medical = try #require(IncomingMedical(fields: [
+            "bloodType": String(repeating: "A", count: 13),
+            "conditions": "Asthma",
+            "medications": [42, "", String(repeating: "m", count: 46), String(repeating: "m", count: 45)],
+            "allergies": ["1", "2", "3", "4", "5"],
+        ]))
+        #expect(medical.bloodType == nil)
+        #expect(medical.conditions.isEmpty)
+        #expect(medical.medications == [String(repeating: "m", count: 45)])
+        #expect(medical.allergies == ["1", "2", "3", "4"])
+    }
+
+    @Test func nothingLeftIsNil() {
+        #expect(IncomingMedical(fields: [:]) == nil)
+        #expect(IncomingMedical(fields: ["bloodType": " ", "allergies": [""], "conditions": [7]]) == nil)
+    }
+}
+
 @Suite struct Accounts {
     @Test func mapsFirebaseCodes() {
         #expect(AccountError(firebaseAuthCode: 17020) == .offline)

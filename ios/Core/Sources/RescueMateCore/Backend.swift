@@ -272,3 +272,37 @@ public struct IncomingEmergency: Equatable, Sendable {
         return Coordinate(latitude: latitude, longitude: longitude, accuracy: accuracy, timestamp: date)
     }
 }
+
+/// The medical details someone shared with their alert (`users/{uid}/emergencies/{id}/shared/medical`), as a
+/// linked contact reads them while it is alerting.
+public struct IncomingMedical: Equatable, Sendable {
+    public var bloodType: String?
+    public var conditions: [String]
+    public var medications: [String]
+    public var allergies: [String]
+
+    /// What the server promises and nothing more: a blood type of at most 12 characters, lists of at most four
+    /// entries of at most 45. A longer value is dropped, never cut short (half a drug name misleads); a
+    /// wrong-typed field is dropped. `nil` when nothing is left.
+    public init?(fields: [String: Any]) {
+        func text(_ value: Any?, _ limit: Int) -> String? {
+            (value as? String).flatMap { ArmPayload.text($0, limit + 1) }.flatMap { $0.count > limit ? nil : $0 }
+        }
+        func list(_ key: String) -> [String] {
+            Array(((fields[key] as? [Any]) ?? []).compactMap { text($0, 45) }.prefix(4))
+        }
+        bloodType = text(fields["bloodType"], 12)
+        conditions = list("conditions")
+        medications = list("medications")
+        allergies = list("allergies")
+        if bloodType == nil, conditions.isEmpty, medications.isEmpty, allergies.isEmpty { return nil }
+    }
+
+    public init(bloodType: String? = nil, conditions: [String] = [], medications: [String] = [],
+                allergies: [String] = []) {
+        self.bloodType = bloodType
+        self.conditions = conditions
+        self.medications = medications
+        self.allergies = allergies
+    }
+}
