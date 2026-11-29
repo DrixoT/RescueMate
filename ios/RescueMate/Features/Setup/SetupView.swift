@@ -591,6 +591,11 @@ struct SetupView: View {
         .previewApp(.setup)
 }
 
+#Preview("Setup · Almost there") {
+    SetupView(initialStep: .complete)
+        .previewApp(.guardAttention)
+}
+
 #Preview("Setup · AX3") {
     SetupView(initialStep: .you)
         .previewApp(.setup)
