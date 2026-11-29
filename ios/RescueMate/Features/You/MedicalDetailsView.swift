@@ -160,8 +160,10 @@ struct MedicalDetailsView: View {
                     Text("Share with my circle during an emergency")
                         .textStyle(.headline)
                         .foregroundStyle(Color.rm.textPrimary)
-                    Text(shares ? "Read out in the emergency call, so they can tell responders."
-                                : "Your emergency alerts won't include these details.")
+                    Text(shares
+                         ? "Read out in the emergency call and shown in the app to the people alerted, so they can tell "
+                             + "responders."
+                         : "Your emergency alerts won't include these details.")
                         .textStyle(.footnote)
                         .foregroundStyle(Color.rm.textSecondary)
                         .contentTransition(.opacity)

@@ -54,6 +54,7 @@ struct UnavailablePush: CloudPush {
     func register() {}
     func unregister() async throws {}
     func incomingAlert(ownerUID: String, emergencyID: String) async -> IncomingAlert? { nil }
+    func incomingMedical(ownerUID: String, emergencyID: String) async -> IncomingMedical? { nil }
 }
 
 struct UnavailableLocation: LocationService {

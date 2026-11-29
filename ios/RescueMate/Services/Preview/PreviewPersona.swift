@@ -39,6 +39,8 @@ enum PreviewPersona {
     static func incomingAlert(at date: Date = .now) -> IncomingAlert {
         IncomingAlert(id: "preview-incoming", senderName: "Maya Rivera", kind: .fallDetected,
                       location: Coordinate(latitude: 37.80258, longitude: -122.40576, accuracy: 9, timestamp: date),
-                      receivedAt: date)
+                      receivedAt: date,
+                      medical: IncomingMedical(bloodType: "O+", conditions: ["Type 1 diabetes"],
+                                               medications: ["Insulin"], allergies: ["Penicillin"]))
     }
 }

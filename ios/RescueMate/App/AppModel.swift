@@ -10,6 +10,8 @@ struct IncomingAlert: Identifiable, Equatable {
     var kind: TriggerKind
     var location: Coordinate?
     var receivedAt: Date
+    /// What they chose to share for this alert; loaded after the alert is on screen, so it may arrive late.
+    var medical: IncomingMedical?
 }
 
 /// One thing that stops RescueMate from working fully, with what fixes it.
@@ -273,9 +275,16 @@ final class AppModel {
             break // The emergency layer covers the app whenever an emergency is active.
         case .incoming(let ownerUID, let emergencyID):
             Task { [weak self] in
-                guard let self, let alert = await env.push.incomingAlert(ownerUID: ownerUID, emergencyID: emergencyID)
+                guard let self, var alert = await env.push.incomingAlert(ownerUID: ownerUID, emergencyID: emergencyID)
                 else { return }
+                // A second push for the same alert keeps what is already on screen.
+                if incomingAlert?.id == alert.id { alert.medical = incomingAlert?.medical }
                 incomingAlert = alert
+                // Never in front of the alert: shown only if that alert is still the one on screen.
+                guard alert.medical == nil,
+                      let medical = await env.push.incomingMedical(ownerUID: ownerUID, emergencyID: emergencyID),
+                      incomingAlert?.id == alert.id else { return }
+                incomingAlert?.medical = medical
             }
         }
     }

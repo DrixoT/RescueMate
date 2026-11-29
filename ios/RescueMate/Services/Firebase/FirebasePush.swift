@@ -97,6 +97,20 @@ final class FirebasePush: NSObject, CloudPush, @preconcurrency MessagingDelegate
         }
     }
 
+    func incomingMedical(ownerUID: String, emergencyID: String) async -> IncomingMedical? {
+        guard IncomingEmergency.isUID(ownerUID), IncomingEmergency.isEmergencyID(emergencyID) else { return nil }
+        let document = Firestore.firestore().document("users/\(ownerUID)/emergencies/\(emergencyID)/shared/medical")
+        do {
+            // Absent when nothing was shared; refused once the emergency is over. Both mean nothing to show.
+            return try await withTimeout(10) {
+                try await document.getDocument().data().map(FirebaseCloud.plain).flatMap { IncomingMedical(fields: $0) }
+            }
+        } catch {
+            FirebaseCloud.log.error("Shared medical details unreadable: \((error as NSError).code, privacy: .public)")
+            return nil
+        }
+    }
+
     /// The two ids of an `emergencyAlert` push; `nil` for anything else.
     static func incoming(from userInfo: [AnyHashable: Any]) -> NotificationAction? {
         guard userInfo["kind"] as? String == "emergencyAlert",
