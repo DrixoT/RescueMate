@@ -2,8 +2,8 @@ import RescueMateCore
 import SwiftUI
 
 /// Four-step guided setup over the ambient Eclipse, ending as the Eclipse morphs into `guard` on
-/// "You're protected", or "Almost there" and the first thing to fix while Guard would still need
-/// attention; "Start using RescueMate" hands off to the main tabs (DESIGN.md §7.3).
+/// "You're protected", or "Almost there" with the first thing to fix and the button that fixes it while
+/// Guard would still need attention; "Start using RescueMate" hands off to the main tabs (DESIGN.md §7.3).
 struct SetupView: View {
     enum Step: Int, CaseIterable, Equatable {
         case you = 0
@@ -30,6 +30,7 @@ struct SetupView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openURL) private var openURL
 
     @State private var step: Step
     @State private var isAdvancing = true
@@ -59,6 +60,7 @@ struct SetupView: View {
 
     // Completion moment
     @State private var hasRevealedComplete = false
+    @State private var isFixing = false
 
     init(initialStep: Step? = nil) {
         _step = State(initialValue: initialStep ?? Self.launchStep() ?? .you)
@@ -326,12 +328,23 @@ struct SetupView: View {
 
                     Spacer(minLength: Spacing.section)
 
-                    PrimaryButton("Start using RescueMate") {
-                        Haptics.shared.selection()
-                        model.completeSetup()
+                    VStack(spacing: Spacing.s) {
+                        if !isProtected, let item = openItem, let fix = item.fix {
+                            PrimaryButton(fixLabel(for: item), isLoading: isFixing) {
+                                performFix(fix)
+                            }
+                            QuietButton("Start using RescueMate") {
+                                startUsing()
+                            }
+                        } else {
+                            PrimaryButton("Start using RescueMate") {
+                                startUsing()
+                            }
+                        }
                     }
                     .padding(.bottom, screen.safeAreaInsets.bottom + Spacing.l)
                 }
+                .animation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion), value: isProtected)
                 .padding(.horizontal, Spacing.gutter)
                 .frame(minHeight: screen.size.height)
             }
@@ -356,10 +369,47 @@ struct SetupView: View {
         }
     }
 
-    /// The first open item, said as what to do and what it gives the person.
+    /// The open item setup names and offers to fix: the first one this iPhone can fix, else the first.
+    private var openItem: ReadinessItem? {
+        model.readiness.first { $0.fix != nil } ?? model.readiness.first
+    }
+
+    /// The fix button says what it turns on, where Guard's row beside its title can just say "Turn on".
+    private func fixLabel(for item: ReadinessItem) -> String {
+        switch item.id {
+        case .noContacts: "Add a contact"
+        case .offline: "Connect"
+        case .location:
+            model.permissions[.location] == .granted ? "Turn on precise location" : "Turn on location"
+        case .notifications: "Turn on notifications"
+        case .motion: "Turn on Motion & Fitness"
+        case .sensor: item.fix == .connectSensor ? "Reconnect your sensor" : "Turn on Bluetooth"
+        }
+    }
+
+    /// Guard's fix for the same item. Once it lands the screen reads "You're protected"; adding a contact
+    /// or pairing a sensor happens in the app's tabs, so those end setup there.
+    private func performFix(_ fix: ReadinessItem.Fix) {
+        guard !isFixing else { return }
+        isFixing = true
+        Task {
+            await model.performReadinessFix(fix, openURL: openURL)
+            isFixing = false
+            if fix == .addContact || fix == .connectSensor {
+                model.completeSetup()
+            }
+        }
+    }
+
+    private func startUsing() {
+        Haptics.shared.selection()
+        model.completeSetup()
+    }
+
+    /// The open item, said as what to do and what it gives the person.
     private func firstThingToFix(firstName: String?) -> String {
         let circle = firstName ?? "your circle"
-        guard let item = model.readiness.first else {
+        guard let item = openItem else {
             // Only a saved-details problem is open; Guard shows it in full.
             return "Your saved details need attention. You'll see what to do on the next screen."
         }
