@@ -58,7 +58,23 @@ public enum Validation {
         guard let first = digits.first, first != "0", (7...15).contains(digits.count) else {
             throw .invalid("This doesn't look like a full phone number.")
         }
+        if first == "1" { try northAmerican(digits) }
         return "+" + digits
+    }
+
+    /// The backend alerts only personal numbers it can dial, so a +1 number must have the plan's shape
+    /// (1, a 3-digit area code and a 7-digit number, neither starting with 0 or 1, no N11 area code) and must
+    /// not be toll-free or premium.
+    // ponytail: other countries only get the E.164 shape here; the backend's libphonenumber check is the real gate.
+    private static func northAmerican(_ digits: String) throws(ValidationError) {
+        let d = Array(digits.utf8).map { Int($0) - 48 }
+        guard d.count == 11, d[1] >= 2, d[4] >= 2, !(d[2] == 1 && d[3] == 1) else {
+            throw .invalid("This doesn't look like a full phone number.")
+        }
+        let area = digits.dropFirst().prefix(3)
+        guard !["800", "833", "844", "855", "866", "877", "888", "900"].contains(area) else {
+            throw .invalid("Use a personal number. Toll-free and premium numbers can't get alerts.")
+        }
     }
 
     /// An optional email address, trimmed and lowercased. `nil` when empty. Max 100 (Android `validateEmail`).

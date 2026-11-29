@@ -37,6 +37,16 @@ import Testing
     }
 }
 
+extension Phone {
+    /// The backend refuses numbers that are not personal, dialable ones (libphonenumber); a +1 number that
+    /// breaks the North American plan's shape, or is toll-free or premium, is refused here before it is saved.
+    @Test(arguments: ["+1234567", "+1415555010", "+11234567890", "+14151234567", "+19115551234",
+                      "+18005551234", "+18885551234", "+19005551234"])
+    func northAmericanNumbersMatchTheBackendsDialableRule(raw: String) {
+        #expect(throws: ValidationError.self) { try Validation.phone(raw) }
+    }
+}
+
 @Suite struct Fields {
     @Test func namesAcceptEveryScript() throws {
         #expect(try Validation.name("  José Álvarez ") == "José Álvarez")
