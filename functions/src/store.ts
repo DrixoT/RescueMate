@@ -11,16 +11,30 @@ export interface StoredEmergency extends EmergencyDocument<Timestamp> {
 export interface StoredAttempt extends EmergencyAttempt<Timestamp> {
   /** SHA-256 of the webhook token in this attempt's callback URLs. */
   tokenHash: string;
+  /** Hashes of earlier claims' tokens: their sends may still call back. */
+  priorTokenHashes?: string[];
   /** Unix ms of the latest send claim; 0 means resend on the next run. */
   claimedAt: number;
   /** How many times a send was claimed. */
   sends: number;
   /** True once the provider answered definitively (accepted or refused). */
   submitted: boolean;
+  /**
+   * True while some request for this attempt may have reached the provider
+   * with no answer (a timeout, or a worker that died mid-request). Absent on
+   * older attempts: read it as `!submitted`.
+   */
+  uncertain?: boolean;
 }
 
-/** `smsRoutes/{sha256(phone)}`: which emergency a reply from that phone answers. */
+/**
+ * `smsRoutes/{id}`: one emergency whose alert text Twilio accepted for this
+ * phone. A phone can have several; a reply is applied only when exactly one
+ * of them is still alerting.
+ */
 export interface SmsRoute {
+  /** sha256 of the contact's E.164 phone. */
+  phoneHash: string;
   uid: string;
   emergencyId: string;
   contactIndex: number;
@@ -54,11 +68,20 @@ export const privateRef = (emergency: DocumentReference) => emergency.collection
 export const sharedMedicalRef = (emergency: DocumentReference) => emergency.collection("shared").doc("medical");
 export const attemptRef = (emergency: DocumentReference, attemptId: string) =>
   emergency.collection("attempts").doc(attemptId);
-export const limitsRef = (db: Firestore, uid: string) => db.doc(`users/${uid}/private/limits`);
+/** Outside users/{uid}, so deleting the account data never resets its budget. TTL removes it once idle. */
+export const limitsRef = (db: Firestore, uid: string) => db.doc(`limits/${uid}`);
+/** Written before an account's data is erased; arming checks it in the same transaction. */
+export const deletedUserRef = (db: Firestore, uid: string) => db.doc(`deletedUsers/${uid}`);
 
 /** Left when a cancel or an all-clear arrives before its own arm, so that arm alerts nobody when it lands. */
 export const endedEarlyRef = (db: Firestore, uid: string, id: string) => db.doc(`users/${uid}/private/ended-${id}`);
-export const smsRouteRef = (db: Firestore, phone: string) => db.collection("smsRoutes").doc(sha256(phone));
+export const smsRouteRef = (db: Firestore, phone: string, uid: string, id: string) =>
+  db.collection("smsRoutes").doc(sha256(`${phone}|${uid}/${id}`));
+/** Every route recorded for replies from this phone. */
+export const smsRoutesFrom = (db: Firestore, phone: string) =>
+  // ponytail: a phone with more than 50 routes in a day misses the rest (the reply is then not applied, which
+  // never stops a call chain); index (phoneHash, expiresAt) and filter live ones if a contact ever has that many.
+  db.collection("smsRoutes").where("phoneHash", "==", sha256(phone)).limit(50);
 
 /** Cloud Tasks ids are global per queue, so they are derived from owner and id together. */
 export function taskId(task: Task, name: string): string {

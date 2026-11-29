@@ -4,7 +4,9 @@ import * as callables from "../../src/callables";
 import { advance } from "../../src/dispatch";
 import { MINUTE } from "../../src/state";
 import { callStatusWebhook, messageStatusWebhook, smsReplyWebhook, voiceWebhook } from "../../src/webhooks";
-import { BASE_URL, PHONES, armRequest, attempts, db, emergency, twilioRequest, uid, withQuery, world } from "./helpers";
+import {
+  BASE_URL, PHONES, armRequest, attempts, db, emergency, forgetReplyRoutes, twilioRequest, uid, withQuery, world,
+} from "./helpers";
 
 async function started() {
   const w = world();
@@ -122,6 +124,7 @@ test("an undelivered text records a safe reason", async () => {
 });
 
 test("an SMS reply from the contact marks them reached; strangers and STOP do nothing", async () => {
+  await forgetReplyRoutes();
   const { w, owner, request } = await started();
   const url = `${BASE_URL}/twilioSmsReply`;
   const reply = async (From: string, Body: string) => {
@@ -157,4 +160,85 @@ test("a call answered after the owner is safe says so and offers nothing", async
   assert.match(out.body, /marked themselves safe/);
   assert.doesNotMatch(out.body, /<Gather/);
   w.clock.tick(MINUTE);
+});
+
+test("sharedContactReplyCannotAcknowledgeTheWrongConcurrentEmergency", async () => {
+  await forgetReplyRoutes();
+  const w = world();
+  const shared = [{ name: "Ana", phone: PHONES[0], relationship: "Friend" }];
+  const alerting = async (name: string) => {
+    const owner = uid();
+    const request = armRequest(w.clock, { contacts: shared, person: { name }, deadline: w.clock.now - MINUTE });
+    await callables.armEmergency(w.deps, owner, request);
+    await advance(w.deps, { uid: owner, id: request.id });
+    return { owner, id: request.id };
+  };
+  const reply = async () => {
+    const { req, res, out } = twilioRequest(`${BASE_URL}/twilioSmsReply`, { From: PHONES[0]!, Body: "On my way", MessageSid: "SMin" });
+    await smsReplyWebhook(w.webhooks, req, res);
+    return out.body;
+  };
+  const responded = async (e: { owner: string; id: string }) => (await emergency(e.owner, e.id))?.firstResponseAt !== undefined;
+
+  // Bob's text to the shared contact was refused: it cannot take Alice's reply.
+  const alice = await alerting("Alice");
+  w.telephony.script = (channel) => (channel === "sms" ? { ok: false, kind: "rejected", code: 21610 } : undefined);
+  const bob = await alerting("Bob");
+  w.telephony.script = undefined;
+  assert.match(await reply(), /Alice has been told/);
+  assert.equal(await responded(alice), true);
+  assert.equal(await responded(bob), false);
+
+  // Two live alerts to one phone: a reply cannot say which, so it acknowledges nobody.
+  const carol = await alerting("Carol");
+  const dave = await alerting("Dave");
+  const answer = await reply();
+  assert.match(answer, /call the person directly/);
+  assert.doesNotMatch(answer, /Carol|Dave|Alice|Bob/, "no names in an ambiguous reply");
+  assert.equal(await responded(carol), false);
+  assert.equal(await responded(dave), false, "an ambiguous reply never stops a call chain");
+
+  // Once one of them is over, the other is the only one the reply can answer.
+  await callables.resolveEmergency(w.deps, carol.owner, { id: carol.id, outcome: "safe" });
+  await callables.resolveEmergency(w.deps, alice.owner, { id: alice.id, outcome: "safe" });
+  assert.match(await reply(), /Dave has been told/);
+  assert.equal(await responded(dave), true);
+});
+
+test("voiceProvidesLocationAndDoesNotClaimTextDeliveryWhenSMSFailed", async () => {
+  const w = world();
+  // Contact 0 is a landline: the text is refused, the call goes through.
+  w.telephony.script = (channel, to) =>
+    channel === "sms" && to === PHONES[0] ? { ok: false, kind: "rejected", code: 21614 } : undefined;
+  const owner = uid();
+  const request = armRequest(w.clock);
+  await callables.armEmergency(w.deps, owner, request);
+  await callables.alertNow(w.deps, owner, { id: request.id });
+  await advance(w.deps, { uid: owner, id: request.id });
+  const voiceUrl = w.telephony.sent.find((s) => s.channel === "call")!.urls[0]!;
+  const speak = async (url: string, body: Record<string, string> = {}) => {
+    const { req, res, out } = twilioRequest(url, body);
+    await voiceWebhook(w.webhooks, req, res);
+    return out.body;
+  };
+  const answered = await speak(voiceUrl);
+  assert.doesNotMatch(answered, /text message/i, "the text was never confirmed");
+  assert.match(answered, /latitude 37\.7749, longitude -122\.4194/, "so the location itself is spoken");
+  const goodbye = await speak(withQuery(voiceUrl, { s: "g", r: "3" }));
+  assert.match(goodbye, /<Hangup/);
+  assert.doesNotMatch(goodbye, /text message/i);
+  assert.match(goodbye, /latitude 37\.7749/);
+  const pressed = await speak(withQuery(voiceUrl, { s: "g", r: "1" }), { Digits: "1" });
+  assert.match(pressed, /will be told you are responding/);
+  assert.doesNotMatch(pressed, /text message/i);
+  assert.match(pressed, /latitude 37\.7749/);
+
+  // Once the carrier confirms that contact's text, the call may say so.
+  const { w: v, voiceUrl: confirmedUrl } = await started();
+  const sms = v.telephony.to(PHONES[0]!, "sms")[0]!;
+  const delivered = twilioRequest(sms.urls[0]!, { MessageSid: sms.sid, MessageStatus: "delivered" });
+  await messageStatusWebhook(v.webhooks, delivered.req, delivered.res);
+  const { req, res, out } = twilioRequest(confirmedUrl, {});
+  await voiceWebhook(v.webhooks, req, res);
+  assert.match(out.body, /sent to you by text message/);
 });

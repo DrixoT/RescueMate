@@ -6,25 +6,45 @@ import type {
   RegisterDeviceResponse,
 } from "./contract";
 import {
-  ARM_LIMITS, EmergencyAction, LATE_ARM_LIMIT, Limit, RETENTION, TOKEN_LIMITS, admit, transition,
+  ARM_LIMITS, DAY, EmergencyAction, LATE_ARM_LIMIT, Limit, RETENTION, TOKEN_LIMITS, admit, transition,
 } from "./state";
-import { Deps, StoredEmergency, emergencyRef, endedEarlyRef, limitsRef, privateRef, sha256, sharedMedicalRef, ts } from "./store";
+import {
+  Deps, StoredEmergency, deletedUserRef, emergencyRef, endedEarlyRef, limitsRef, privateRef, sha256, sharedMedicalRef, ts,
+} from "./store";
 import { armFrom, deviceFrom, idFrom, locationFrom, refuse, requireEmpty, resolveFrom } from "./validation";
 
 // The logic behind each callable. `uid` is always the verified Auth uid.
 
+/** Whether the account still exists, is enabled and has not revoked the token signed in at `authTime`. */
+export type AccountCheck = (uid: string, authTime: number | undefined) => Promise<boolean>;
+
+const SIGNED_OUT = "Your session has ended. Sign in again to continue.";
+
 /**
  * Auth, App Check and error hygiene around every callable: any refusal has a
  * contract reason, and anything unexpected becomes a transient "internal".
+ * With `live`, a deleted, disabled or revoked account is refused even though
+ * its unexpired JWT still verifies. An Auth outage lets the call through: the
+ * JWT itself was verified, and an alarm must not wait on Auth.
  */
 export async function guarded<T>(
-  request: { auth?: { uid: string }; app?: unknown; data: unknown }, enforceAppCheck: boolean,
-  handler: (uid: string, data: unknown) => Promise<T>,
+  request: { auth?: { uid: string; token?: { auth_time?: number } }; app?: unknown; data: unknown },
+  enforceAppCheck: boolean, handler: (uid: string, data: unknown) => Promise<T>, live?: AccountCheck,
 ): Promise<T> {
   if (!request.auth) refuse("unauthenticated", "unauthenticated", "Sign in to continue.");
   if (enforceAppCheck && !request.app) refuse("unauthenticated", "app-check", "This app could not be verified.");
+  const { uid } = request.auth;
+  if (live) {
+    let ok = true;
+    try {
+      ok = await live(uid, request.auth.token?.auth_time);
+    } catch (error) {
+      logger.warn("account check unavailable", { code: (error as { code?: unknown }).code ?? "unknown" });
+    }
+    if (!ok) refuse("unauthenticated", "unauthenticated", SIGNED_OUT);
+  }
   try {
-    return await handler(request.auth.uid, request.data);
+    return await handler(uid, request.data);
   } catch (error) {
     if (error instanceof HttpsError && (error.details as { reason?: unknown } | undefined)?.reason) throw error;
     // Codes only: provider and database errors can quote user data.
@@ -57,7 +77,7 @@ async function takeSlot(d: Deps, uid: string, field: "arms" | "tokens", limits: 
     const times = ((await tx.get(ref)).get(field) as number[] | undefined) ?? [];
     const next = admit(times, d.now(), limits);
     if (!next) refuse("resource-exhausted", "rate-limited", message);
-    tx.set(ref, { [field]: next }, { merge: true });
+    tx.set(ref, { [field]: next, expiresAt: ts(d.now() + DAY) }, { merge: true });
   });
 }
 
@@ -67,7 +87,10 @@ export async function armEmergency(d: Deps, uid: string, data: unknown): Promise
   const ref = emergencyRef(d.db, uid, request.id);
   const limits = limitsRef(d.db, uid);
   const emergency = await d.db.runTransaction(async (tx) => {
-    const [existing, limitSnap, endedEarly] = await tx.getAll(ref, limits, endedEarlyRef(d.db, uid, request.id));
+    const [existing, limitSnap, endedEarly, deleted] =
+      await tx.getAll(ref, limits, endedEarlyRef(d.db, uid, request.id), deletedUserRef(d.db, uid));
+    // Read in this transaction, so an arm racing deleteMyData is either erased by it or refused here.
+    if (deleted!.exists) refuse("unauthenticated", "unauthenticated", SIGNED_OUT);
     if (existing!.exists) {
       const stored = existing!.data() as StoredEmergency;
       // A repeat whose deadline has passed is the phone saying "alert now" after the first arm's reply was
@@ -106,7 +129,7 @@ export async function armEmergency(d: Deps, uid: string, data: unknown): Promise
       contacts: request.contacts, locale: request.locale,
       ...(request.person.medical ? { medical: request.person.medical } : {}),
     };
-    tx.set(limits, { arms }, { merge: true });
+    tx.set(limits, { arms, expiresAt: ts(now + DAY) }, { merge: true });
     tx.create(ref, created);
     tx.create(privateRef(ref), dispatch);
     if (request.person.medical && linkedUids.length) tx.create(sharedMedicalRef(ref), request.person.medical);
@@ -131,56 +154,72 @@ function refusal(action: EmergencyAction, status: EmergencyStatus): [ErrorReason
   if (action === "resolve" && status === "armed") {
     return ["not-alerted", "Contacts have not been alerted. Cancel the countdown instead."];
   }
-  if (action === "resolve" && status === "failed") {
-    return ["already-ended", "No contact was reached, so there is nobody to tell."];
-  }
   if (status === "cancelled") return ["already-ended", "This emergency was cancelled. Start a new one if you need help."];
   return ["already-ended", "This emergency has already ended."];
 }
 
-/** One state-machine step in a transaction. Repeats are no-ops; illegal moves are refused. */
-async function step(d: Deps, uid: string, id: string, action: EmergencyAction,
-  patch: (now: number) => Record<string, unknown>): Promise<{ emergency: StoredEmergency; moved: boolean }> {
+/**
+ * One state-machine step in a transaction. Repeats are no-ops; illegal moves
+ * are refused. `choose` may pick the action from the stored emergency and
+ * server time, so a time boundary is judged in the same transaction.
+ */
+async function step(d: Deps, uid: string, id: string, requested: EmergencyAction,
+  patch: (now: number, action: EmergencyAction) => Record<string, unknown>,
+  choose: (emergency: StoredEmergency, now: number) => EmergencyAction = () => requested,
+): Promise<{ emergency: StoredEmergency; moved: boolean; action: EmergencyAction }> {
   const ref = emergencyRef(d.db, uid, id);
   const found = await d.db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
+    const now = d.now();
     if (!snap.exists) {
       // A cancel or an all-clear can overtake its own arm. Record that the person ended it, so the arm
       // alerts nobody when it lands; the refusal below is thrown after this commits.
-      if (action === "cancel" || action === "resolve") {
-        const now = d.now();
+      if (requested === "cancel" || requested === "resolve") {
         tx.set(endedEarlyRef(d.db, uid, id), { at: ts(now), expiresAt: ts(now + RETENTION) });
       }
       return undefined;
     }
     const emergency = snap.data() as StoredEmergency;
+    const action = choose(emergency, now);
     const next = transition(emergency.status, action);
     if (!next) {
       const [reason, message] = refusal(action, emergency.status);
       refuse("failed-precondition", reason, message, { status: emergency.status });
     }
-    if (next === emergency.status && action !== "locate") return { emergency, moved: false };
-    const now = d.now();
-    const fields = { ...patch(now), status: next, updatedAt: ts(now) };
+    if (next === emergency.status && action !== "locate") return { emergency, moved: false, action };
+    const fields = { ...patch(now, action), status: next, updatedAt: ts(now) };
     tx.update(ref, fields);
-    return { emergency: { ...emergency, status: next }, moved: true };
+    return { emergency: { ...emergency, status: next }, moved: true, action };
   });
   if (!found) refuse("not-found", "not-found", "No such emergency.");
   return found!;
 }
 
+const alertPatch = (now: number) => ({ alertingAt: ts(now), nextCheckAt: now });
+
+/**
+ * Before the deadline (server time) a cancel stops the countdown. At or after
+ * it the alert is owed whether or not its task has run yet: the cancel starts
+ * the alert and is refused as already-alerting, so the phone marks safe.
+ */
 export async function cancelEmergency(d: Deps, uid: string, data: unknown): Promise<EmergencyResponse> {
   const id = idFrom(data);
-  const { emergency, moved } = await step(d, uid, id, "cancel", (now) => ({
-    expiresAt: ts(now + RETENTION), nextCheckAt: FieldValue.delete(),
-  }));
+  const { emergency, moved, action } = await step(d, uid, id, "cancel",
+    (now, chosen) => chosen === "alert" ? alertPatch(now) : { expiresAt: ts(now + RETENTION), nextCheckAt: FieldValue.delete() },
+    (stored, now) => stored.status === "armed" && stored.deadline.toMillis() <= now ? "alert" : "cancel");
+  if (action === "alert") {
+    logger.info("emergency alerting", { id, via: "lateCancel" });
+    await kick(d, uid, id, "now");
+    const [reason, message] = refusal("cancel", "alerting");
+    refuse("failed-precondition", reason, message, { status: emergency.status });
+  }
   if (moved) logger.info("emergency cancelled", { id });
   return response(emergency);
 }
 
 export async function alertNow(d: Deps, uid: string, data: unknown): Promise<EmergencyResponse> {
   const id = idFrom(data);
-  const { emergency, moved } = await step(d, uid, id, "alert", (now) => ({ alertingAt: ts(now), nextCheckAt: now }));
+  const { emergency, moved } = await step(d, uid, id, "alert", alertPatch);
   if (moved) {
     logger.info("emergency alerting", { id, via: "alertNow" });
     await kick(d, uid, id, "now");
@@ -197,7 +236,7 @@ export async function updateEmergencyLocation(d: Deps, uid: string, data: unknow
 export async function resolveEmergency(d: Deps, uid: string, data: unknown): Promise<EmergencyResponse> {
   const { id, outcome } = resolveFrom(data);
   const { emergency, moved } = await step(d, uid, id, "resolve", (now) => ({
-    outcome, resolvedAt: ts(now), expiresAt: ts(now + RETENTION), nextCheckAt: now,
+    outcome, resolvedAt: ts(now), expiresAt: ts(now + RETENTION), nextCheckAt: now, failureReason: FieldValue.delete(),
   }));
   if (moved) {
     logger.info("emergency resolved", { id });
@@ -212,16 +251,21 @@ export async function registerDevice(d: Deps, uid: string, data: unknown): Promi
   const mine = d.db.doc(`users/${uid}/devices/${deviceId}`);
   // A token belongs to one install; drop it from any account it was on before.
   const elsewhere = await d.db.collectionGroup("devices").where("token", "==", token).get();
-  const batch = d.db.batch();
-  for (const doc of elsewhere.docs) if (doc.ref.path !== mine.path) batch.delete(doc.ref);
-  batch.set(mine, { platform, token, updatedAt: ts(d.now()) });
-  await batch.commit();
+  await d.db.runTransaction(async (tx) => {
+    // Read in this transaction, so a registration racing deleteMyData is either erased by it or refused here.
+    if ((await tx.get(deletedUserRef(d.db, uid))).exists) refuse("unauthenticated", "unauthenticated", SIGNED_OUT);
+    for (const doc of elsewhere.docs) if (doc.ref.path !== mine.path) tx.delete(doc.ref);
+    tx.set(mine, { platform, token, updatedAt: ts(d.now()) });
+  });
   return { deviceId };
 }
 
 /** Firestore part of account deletion; index.ts also removes the photo and the Auth user. */
 export async function deleteUserData(d: Deps, uid: string, data: unknown): Promise<DeleteMyDataResponse> {
   requireEmpty(data);
+  // The barrier first, so nothing can recreate the data while it is erased. The rate limits are kept.
+  const now = d.now();
+  await deletedUserRef(d.db, uid).set({ at: ts(now), expiresAt: ts(now + RETENTION) });
   await d.db.recursiveDelete(d.db.doc(`users/${uid}`));
   const routes = await d.db.collection("smsRoutes").where("uid", "==", uid).get();
   await Promise.all(routes.docs.map((doc) => doc.ref.delete()));

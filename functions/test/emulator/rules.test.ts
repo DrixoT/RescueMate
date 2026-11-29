@@ -26,6 +26,8 @@ before(async () => {
     await setDoc(doc(db, "users/owner/private/limits"), { arms: [] });
     await setDoc(doc(db, "users/owner/devices/d1"), { token: "t" });
     await setDoc(doc(db, "smsRoutes/abc"), { uid: "owner" });
+    await setDoc(doc(db, "limits/owner"), { arms: [] });
+    await setDoc(doc(db, "deletedUsers/owner"), { at: 1 });
   });
 });
 
@@ -103,6 +105,11 @@ test("a linked contact reads the shared medical details only while the owner sti
 
 test("an owner cannot read, reset or delete their own rate limits", async () => {
   const db = env.authenticatedContext("owner").firestore();
+  for (const path of ["limits/owner", "deletedUsers/owner"]) {
+    await assertFails(getDoc(doc(db, path)));
+    await assertFails(setDoc(doc(db, path), { arms: [] }));
+    await assertFails(deleteDoc(doc(db, path)));
+  }
   await assertFails(getDoc(doc(db, "users/owner/private/limits")));
   await assertFails(setDoc(doc(db, "users/owner/private/limits"), { arms: [], tokens: [] }));
   await assertFails(updateDoc(doc(db, "users/owner/private/limits"), { arms: [] }));

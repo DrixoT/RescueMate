@@ -87,13 +87,14 @@ export function locationFrom(value: unknown): EmergencyLocation {
   return usableLocation(value) ?? invalid("location");
 }
 
+/** A saved contact. An undialable phone is kept in its place and refused per contact when alerting. */
 function contactFrom(value: unknown): EmergencyContact {
   const input = object(value, "contact");
-  if (!isDialable(input.phone)) invalid("contact phone");
+  const phone = text(input.phone, 32, "contact phone");
   if (input.uid !== undefined && !isUid(input.uid)) invalid("linked contact uid");
   return {
     name: text(input.name, 100, "contact name"),
-    phone: input.phone,
+    phone,
     relationship: text(input.relationship, 80, "relationship"),
     ...(input.uid === undefined ? {} : { uid: input.uid }),
   };
@@ -128,6 +129,8 @@ export function armFrom(value: unknown, now: number): ArmEmergencyRequest {
   if (!Array.isArray(input.contacts) || input.contacts.length < 1 || input.contacts.length > 5) invalid("contacts");
   const contacts = input.contacts.map(contactFrom);
   if (new Set(contacts.map(({ phone }) => phone)).size !== contacts.length) invalid("contacts: duplicate phone");
+  // One unusable saved number must not silence the rest of the circle.
+  if (!contacts.some(({ phone }) => isDialable(phone))) invalid("contact phone");
   const locale = text(input.locale, 35, "locale");
   try {
     Intl.getCanonicalLocales(locale);

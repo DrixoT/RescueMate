@@ -2,9 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as callables from "../../src/callables";
 import { advance } from "../../src/dispatch";
+import { readFileSync } from "node:fs";
+import { assertFails, assertSucceeds, initializeTestEnvironment } from "@firebase/rules-unit-testing";
+import { doc, getDoc } from "firebase/firestore";
 import { HttpsError } from "firebase-functions/v2/https";
 import { HOUR, MINUTE } from "../../src/state";
-import { armRequest, attempts, db, emergency, uid, world } from "./helpers";
+import { callStatusWebhook } from "../../src/webhooks";
+import { PHONES, armRequest, attempts, db, emergency, twilioRequest, uid, world } from "./helpers";
 
 /** Checks a refusal's code, contract reason and, optionally, its message and status. */
 const refused = (code: string, reason: string, message?: RegExp | string, status?: string) =>
@@ -25,7 +29,7 @@ test("arm is idempotent: same id returns the same emergency and schedules nothin
   assert.deepEqual(first, { id: request.id, status: "armed", deadline: request.deadline });
   const again = await callables.armEmergency(w.deps, owner, { ...request, deadline: request.deadline + MINUTE });
   assert.deepEqual(again, first);
-  const limits = (await db.doc(`users/${owner}/private/limits`).get()).data();
+  const limits = (await db.doc(`limits/${owner}`).get()).data();
   assert.equal(limits?.arms.length, 1, "a repeat does not count against the limit");
   assert.equal(w.scheduled.filter((s) => s.name === "deadline").length, 2, "repeat re-enqueues; Cloud Tasks dedupes by id");
   const stored = await emergency(owner, request.id);
@@ -253,7 +257,7 @@ test("a retry of a late arm returns the same emergency without a second dispatch
   assert.equal(w.telephony.to(request.contacts[0]!.phone, "sms").length, 1);
   assert.equal(w.telephony.to(request.contacts[0]!.phone, "call").length, 1);
   assert.equal(Object.keys(await attempts(owner, request.id)).filter((k) => k.startsWith("sms-")).length, 3);
-  const limits = (await db.doc(`users/${owner}/private/limits`).get()).data();
+  const limits = (await db.doc(`limits/${owner}`).get()).data();
   assert.equal(limits?.arms.length, 1);
   // Even once its deadline is over 6 hours old, the existing one is returned.
   w.clock.tick(7 * HOUR);
@@ -268,7 +272,7 @@ test("a first arm over 6 hours late is refused as too-old and stores nothing", a
     refused("failed-precondition", "too-old", "This emergency is too old to alert. Start a new one."));
   assert.equal(await emergency(owner, request.id), undefined);
   assert.equal(w.scheduled.length, 0);
-  assert.equal((await db.doc(`users/${owner}/private/limits`).get()).exists, false);
+  assert.equal((await db.doc(`limits/${owner}`).get()).exists, false);
 });
 
 test("late arms still count against the rate limit", async () => {
@@ -285,9 +289,9 @@ test("every state-machine refusal has a stable reason", async () => {
   const w = world();
   const owner = uid();
   const make = async () => {
+    w.clock.tick(HOUR + 1); // stay under the arm limit
     const request = armRequest(w.clock);
     await callables.armEmergency(w.deps, owner, request);
-    w.clock.tick(HOUR + 1); // stay under the arm limit
     return request.id;
   };
   const alerting = await make();
@@ -313,8 +317,6 @@ test("every state-machine refusal has a stable reason", async () => {
   w.telephony.script = () => ({ ok: false, kind: "rejected", code: 21211 });
   for (let i = 0; i < 3; i++) await advance(w.deps, { uid: owner, id: failed });
   assert.equal((await emergency(owner, failed))?.status, "failed");
-  await assert.rejects(callables.resolveEmergency(w.deps, owner, { id: failed, outcome: "safe" }),
-    refused("failed-precondition", "already-ended", /nobody to tell/, "failed"));
   await assert.rejects(callables.cancelEmergency(w.deps, owner, { id: failed }), refused("failed-precondition", "already-ended"));
 });
 
@@ -380,4 +382,164 @@ test("a repeat arm whose deadline has passed alerts now instead of waiting for t
   const third = await callables.armEmergency(w.deps, owner, { ...request, deadline: w.clock.now });
   assert.equal(third.status, "alerting");
   assert.equal(w.scheduled.filter((s) => s.name === "now").length, 1, "a further repeat dispatches nothing new");
+});
+
+test("deletedOrDisabledUserCannotSpendWithAnUnexpiredJWT", async () => {
+  // The callable runtime verifies the JWT without checking revocation; the guard asks about the account.
+  const auth = { uid: "u", token: { auth_time: 1_700_000_000 } };
+  let ran = 0;
+  const spend = async () => { ran++; return "sent"; };
+  await assert.rejects(callables.guarded({ auth, app: {}, data: {} }, true, spend, async () => false),
+    refused("unauthenticated", "unauthenticated"));
+  assert.equal(ran, 0, "nothing runs for a deleted, disabled or revoked account");
+  assert.equal(await callables.guarded({ auth, app: {}, data: {} }, true, spend, async () => true), "sent");
+  const down = async () => { throw new Error("auth backend unavailable"); };
+  assert.equal(await callables.guarded({ auth, app: {}, data: {} }, true, spend, down), "sent",
+    "an Auth outage never blocks an alarm; the JWT itself was verified");
+
+  // Deleting the data neither resets the budget nor lets a still-valid token arm again.
+  const w = world();
+  const owner = uid();
+  for (let i = 0; i < 3; i++) await callables.armEmergency(w.deps, owner, armRequest(w.clock));
+  await callables.deleteUserData(w.deps, owner, {});
+  await assert.rejects(callables.armEmergency(w.deps, owner, armRequest(w.clock)), refused("unauthenticated", "unauthenticated"));
+  assert.equal((await db.doc(`limits/${owner}`).get()).data()?.arms.length, 3, "the budget outlives the account data");
+  assert.equal((await db.collection(`users/${owner}/emergencies`).get()).size, 0);
+
+  // An arm racing the deletion either lands first and is erased, or is refused.
+  for (let round = 0; round < 3; round++) {
+    const racer = uid();
+    await Promise.allSettled([
+      callables.armEmergency(w.deps, racer, armRequest(w.clock)),
+      callables.deleteUserData(w.deps, racer, {}),
+    ]);
+    assert.equal((await db.collection(`users/${racer}/emergencies`).get()).size, 0, "nothing survives the deletion");
+  }
+});
+
+test("cancelAfterDeadlineBeforeTaskRunsCannotSuppressAnArmedAlert", async () => {
+  const w = world();
+  const owner = uid();
+  const request = armRequest(w.clock);
+  await callables.armEmergency(w.deps, owner, request);
+  // The deadline passes; its task is late. The cancel arrives first.
+  w.clock.now = request.deadline;
+  await assert.rejects(callables.cancelEmergency(w.deps, owner, { id: request.id }),
+    refused("failed-precondition", "already-alerting", /already being alerted/, "alerting"));
+  const stored = await emergency(owner, request.id);
+  assert.equal(stored?.status, "alerting", "the cancel that lost the deadline starts the alert");
+  assert.equal(stored?.nextCheckAt, w.clock.now);
+  assert.ok(w.scheduled.some((s) => s.name === "now"), "and dispatches it at once");
+  await advance(w.deps, { uid: owner, id: request.id });
+  assert.equal(w.telephony.to(request.contacts[0]!.phone, "sms").length, 1);
+  // A cancel just before the deadline still wins, and repeating it is a no-op.
+  const early = armRequest(w.clock);
+  await callables.armEmergency(w.deps, owner, early);
+  w.clock.now = early.deadline - 1;
+  assert.equal((await callables.cancelEmergency(w.deps, owner, { id: early.id })).status, "cancelled");
+  w.clock.now = early.deadline + MINUTE;
+  assert.equal((await callables.cancelEmergency(w.deps, owner, { id: early.id })).status, "cancelled");
+});
+
+test("failedEmergencyCanBeResolvedAndSharedMedicalAccessEnds", async () => {
+  const w = world();
+  const owner = uid();
+  const friend = uid();
+  const request = armRequest(w.clock);
+  request.contacts[0] = { ...request.contacts[0]!, uid: friend } as typeof request.contacts[number];
+  await callables.armEmergency(w.deps, owner, request);
+  await callables.alertNow(w.deps, owner, { id: request.id });
+  w.telephony.script = () => ({ ok: false, kind: "rejected", code: 21211 });
+  for (let i = 0; i < 3; i++) await advance(w.deps, { uid: owner, id: request.id });
+  assert.equal((await emergency(owner, request.id))?.status, "failed");
+
+  const [host, port] = process.env.FIRESTORE_EMULATOR_HOST!.split(":");
+  const env = await initializeTestEnvironment({
+    projectId: "demo-rescuemate",
+    firestore: { rules: readFileSync(`${__dirname}/../../../../firestore.rules`, "utf8"), host, port: Number(port) },
+  });
+  try {
+    const medical = doc(env.authenticatedContext(friend).firestore(), `users/${owner}/emergencies/${request.id}/shared/medical`);
+    await assertSucceeds(getDoc(medical));
+    const resolved = await callables.resolveEmergency(w.deps, owner, { id: request.id, outcome: "safe" });
+    assert.equal(resolved.status, "resolved");
+    await assertFails(getDoc(medical));
+    await assertSucceeds(getDoc(doc(env.authenticatedContext(friend).firestore(), `users/${owner}/emergencies/${request.id}`)));
+  } finally {
+    await env.cleanup();
+  }
+  await advance(w.deps, { uid: owner, id: request.id });
+  const stored = await emergency(owner, request.id);
+  assert.equal(stored?.status, "resolved");
+  assert.equal(stored?.outcome, "safe");
+  assert.equal(stored?.nextCheckAt, undefined, "nothing more to do");
+  assert.equal(w.telephony.sent.filter((s) => /safe/.test(s.body ?? "")).length, 0,
+    "no alert could have reached anyone, so nobody is told it is over");
+});
+
+test("oneUnsupportedSavedContactDoesNotSilenceTheValidCircle", async () => {
+  const w = world();
+  const owner = uid();
+  const contacts = [
+    { name: "Ana", phone: PHONES[0], relationship: "Friend" },
+    { name: "Short", phone: "+1234567", relationship: "Friend" }, // passes the app's shape check only
+    { name: "Hotline", phone: "+18005551234", relationship: "Work" }, // toll-free
+    { name: "Ben", phone: PHONES[1], relationship: "Brother" },
+  ];
+  const request = armRequest(w.clock, { contacts });
+  assert.equal((await callables.armEmergency(w.deps, owner, request)).status, "armed");
+  const snapshot = (await db.doc(`users/${owner}/emergencies/${request.id}/private/dispatch`).get()).data();
+  assert.deepEqual(snapshot?.contacts.map((c: { phone: string }) => c.phone), contacts.map((c) => c.phone),
+    "every contact keeps its place, so attempts line up with the app's circle");
+  assert.deepEqual(await attempts(owner, request.id), {}, "nothing shows during the countdown");
+
+  w.clock.tick(2 * MINUTE);
+  const task = { uid: owner, id: request.id };
+  await advance(w.deps, task);
+  const failedAsInvalid = async (channel: string) => {
+    const a = await attempts(owner, request.id);
+    for (const i of [1, 2]) {
+      assert.equal(a[`${channel}-${i}`]?.status, "failed", `${channel}-${i}`);
+      assert.equal(a[`${channel}-${i}`]?.failureReason, "This phone number is not valid.");
+      assert.equal(a[`${channel}-${i}`]?.contactIndex, i);
+    }
+  };
+  await failedAsInvalid("sms");
+  assert.equal(w.telephony.to(PHONES[0]!, "sms").length, 1);
+  assert.equal(w.telephony.to(PHONES[1]!, "sms").length, 1, "the valid circle is alerted");
+  assert.ok(w.telephony.sent.every((s) => s.to === PHONES[0] || s.to === PHONES[1]), "no request to a bad number");
+  const call = w.telephony.to(PHONES[0]!, "call")[0]!;
+  const { req, res } = twilioRequest(call.urls[1]!, { CallSid: call.sid, CallStatus: "no-answer" });
+  await callStatusWebhook(w.webhooks, req, res);
+  await advance(w.deps, task);
+  assert.equal(w.telephony.to(PHONES[1]!, "call").length, 1, "the call chain skips the bad numbers");
+  await failedAsInvalid("call");
+  assert.equal((await emergency(owner, request.id))?.status, "alerting");
+
+  await callables.resolveEmergency(w.deps, owner, { id: request.id, outcome: "safe" });
+  await advance(w.deps, task);
+  assert.ok(w.telephony.sent.every((s) => s.to === PHONES[0] || s.to === PHONES[1]), "no all-clear to a bad number");
+
+  // Refused only when nobody in the circle can be reached.
+  await assert.rejects(callables.armEmergency(w.deps, uid(), armRequest(w.clock, { contacts: contacts.slice(1, 3) })),
+    refused("invalid-argument", "invalid", "Invalid contact phone."));
+});
+
+test("lateRegisterCommitCannotResurrectSignedOutDevice: not after the account is deleted", async () => {
+  const w = world();
+  const token = `fcm-${"y".repeat(40)}`;
+  const gone = uid();
+  await callables.deleteUserData(w.deps, gone, {});
+  await assert.rejects(callables.registerDevice(w.deps, gone, { platform: "ios", token }),
+    refused("unauthenticated", "unauthenticated"));
+  assert.equal((await db.collection(`users/${gone}/devices`).get()).size, 0);
+  // A registration racing the deletion either lands first and is erased, or is refused.
+  for (let round = 0; round < 3; round++) {
+    const racer = uid();
+    await Promise.allSettled([
+      callables.registerDevice(w.deps, racer, { platform: "ios", token: `${token}${round}` }),
+      callables.deleteUserData(w.deps, racer, {}),
+    ]);
+    assert.equal((await db.collection(`users/${racer}/devices`).get()).size, 0, "no device outlives the account");
+  }
 });

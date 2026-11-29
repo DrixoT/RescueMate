@@ -13,6 +13,7 @@ import type { Response } from "express";
 import * as callables from "./callables";
 import { DispatchDeps, TICK, advance } from "./dispatch";
 import { elevenLabsToken, fcmPush, twilioTelephony } from "./providers";
+import { accountIsLive } from "./state";
 import { Deps, Schedule, Task, taskId } from "./store";
 import { isEmergencyId, isUid } from "./validation";
 import {
@@ -59,24 +60,40 @@ const dispatchDeps = (): DispatchDeps => ({
 
 const webhookDeps = (): WebhookDeps => ({ ...deps(), authToken: TWILIO_AUTH_TOKEN.value(), baseUrl: baseUrl() });
 
-/** Auth, App Check and error hygiene shared by every callable. */
-function callable<T>(handler: (uid: string, data: unknown) => Promise<T>, secrets: ReturnType<typeof defineSecret>[] = []) {
+/** The account check the callable runtime skips: the user exists, is enabled and has not revoked this token. */
+const live: callables.AccountCheck = async (uid, authTime) => {
+  try {
+    return accountIsLive(await getAuth().getUser(uid), authTime);
+  } catch (error) {
+    if ((error as { code?: string }).code === "auth/user-not-found") return false;
+    throw error;
+  }
+};
+
+/**
+ * Auth, App Check and error hygiene shared by every callable. `spends`
+ * callables (provider cost, devices, deletion) also need a live account.
+ * Cancel, resolve and location only stop, calm or update the caller's own
+ * emergency, so they never wait on that check.
+ */
+function callable<T>(handler: (uid: string, data: unknown) => Promise<T>,
+  { secrets = [], spends = false }: { secrets?: ReturnType<typeof defineSecret>[]; spends?: boolean } = {}) {
   // App Check is checked in the handler rather than the options so the parameter can turn it off at runtime.
   return onCall({ secrets, enforceAppCheck: false },
-    (request) => callables.guarded(request, ENFORCE_APP_CHECK.value(), handler));
+    (request) => callables.guarded(request, ENFORCE_APP_CHECK.value(), handler, spends ? live : undefined));
 }
 
-export const armEmergency = callable((uid, data) => callables.armEmergency(deps(), uid, data));
+export const armEmergency = callable((uid, data) => callables.armEmergency(deps(), uid, data), { spends: true });
 export const cancelEmergency = callable((uid, data) => callables.cancelEmergency(deps(), uid, data));
-export const alertNow = callable((uid, data) => callables.alertNow(deps(), uid, data));
+export const alertNow = callable((uid, data) => callables.alertNow(deps(), uid, data), { spends: true });
 export const updateEmergencyLocation = callable((uid, data) => callables.updateEmergencyLocation(deps(), uid, data));
 export const resolveEmergency = callable((uid, data) => callables.resolveEmergency(deps(), uid, data));
-export const registerDevice = callable((uid, data) => callables.registerDevice(deps(), uid, data));
+export const registerDevice = callable((uid, data) => callables.registerDevice(deps(), uid, data), { spends: true });
 
 export const getConversationToken = callable(async (uid, data) => {
   await callables.takeConversationSlot(deps(), uid, data);
   return { token: await elevenLabsToken(ELEVENLABS_API_KEY.value(), ELEVENLABS_AGENT_ID.value()) };
-}, [ELEVENLABS_API_KEY, ELEVENLABS_AGENT_ID]);
+}, { secrets: [ELEVENLABS_API_KEY, ELEVENLABS_AGENT_ID], spends: true });
 
 export const deleteMyData = callable(async (uid, data) => {
   const result = await callables.deleteUserData(deps(), uid, data);
@@ -85,7 +102,7 @@ export const deleteMyData = callable(async (uid, data) => {
     if (error.code !== "auth/user-not-found") throw error;
   });
   return result;
-});
+}, { spends: true });
 
 /** The dead-man switch and everything after it. Cloud Tasks retries a crashed run. */
 export const dispatchEmergency = onTaskDispatched<Task>({

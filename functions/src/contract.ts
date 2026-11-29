@@ -24,13 +24,16 @@
  *
  * | reason           | code                | permanent | meaning / what the client does |
  * |------------------|---------------------|-----------|--------------------------------|
- * | unauthenticated  | unauthenticated     | yes       | No Auth user. Sign in again. |
+ * | unauthenticated  | unauthenticated     | yes       | No Auth user, or (for arm, alertNow, registerDevice, |
+ * |                  |                     |           | getConversationToken, deleteMyData) the account was deleted, |
+ * |                  |                     |           | disabled or signed out everywhere. Sign in again. |
  * | app-check        | unauthenticated     | yes       | App Check token missing or invalid. |
  * | invalid          | invalid-argument    | yes       | The payload breaks a rule in this file. A client bug. |
  * | not-found        | not-found           | yes       | No emergency with that id belongs to the caller. |
  * |                  |                     |           | For a cancel or an all-clear the server remembers the id: a later arm for it alerts nobody. |
  * | already-alerting | failed-precondition | yes       | cancelEmergency after contacts were alerted: send resolveEmergency instead. |
- * | already-ended    | failed-precondition | yes       | The emergency is resolved, cancelled or failed; nothing more to do. |
+ * | already-ended    | failed-precondition | yes       | The emergency is resolved or cancelled (or failed, for anything but |
+ * |                  |                     |           | resolveEmergency); nothing more to do. |
  * | not-alerted      | failed-precondition | yes       | resolveEmergency while still armed: send cancelEmergency instead. |
  * | too-old          | failed-precondition | yes       | armEmergency with a deadline over 6 hours old. Start a new one. |
  * | rate-limited     | resource-exhausted  | yes       | A limit was hit. Tell the user to call their contacts or emergency services directly. |
@@ -66,9 +69,12 @@ export interface EmergencyContact {
   /** 1–100 characters. */
   name: string;
   /**
-   * E.164 (`+` and up to 15 digits) of a landline, mobile or VoIP number.
-   * Premium-rate, shared-cost, toll-free, personal, pager and short-code
-   * numbers are rejected.
+   * E.164 (`+` and up to 15 digits) of a landline, mobile or VoIP number,
+   * at most 32 characters. Premium-rate, shared-cost, toll-free, personal,
+   * pager, short-code and invalid numbers are not dialable: such a contact
+   * keeps its place, nothing is sent to it, and once alerting its `sms-{i}`
+   * and `call-{i}` attempts are failed with "This phone number is not
+   * valid." The arm is refused (invalid) only when no contact is dialable.
    */
   phone: string;
   /** 1–80 characters, for example "Mother". */
@@ -141,7 +147,12 @@ export interface ArmEmergencyRequest extends EmergencyIdRequest {
   locale: string;
 }
 
-/** `armed → cancelled`. Repeating it is fine. Fails with failed-precondition once alerting. */
+/**
+ * `armed → cancelled`, only before the deadline by server time. Repeating it
+ * is fine. Fails with already-alerting once alerting, and also at or after
+ * the deadline even if contacts are not alerted yet: that call starts the
+ * alert, so send resolveEmergency instead.
+ */
 export type CancelEmergencyRequest = EmergencyIdRequest;
 
 /**
@@ -161,9 +172,10 @@ export interface UpdateEmergencyLocationRequest extends EmergencyIdRequest {
 }
 
 /**
- * The user says they are safe: `alerting → resolved`. Every contact who was
- * reached, called or texted gets one all-clear text. Only the owner can
- * resolve; a contact responding never does.
+ * The user says they are safe: `alerting → resolved` or `failed → resolved`.
+ * Every contact any alert was accepted for, or may have reached, gets one
+ * all-clear text, after that alert. Linked contacts lose the shared medical
+ * details at once. Only the owner can resolve; a contact responding never does.
  */
 export interface ResolveEmergencyRequest extends EmergencyIdRequest {
   outcome: EmergencyOutcome;
@@ -220,7 +232,9 @@ export interface GetConversationTokenResponse {
 /**
  * Deletes everything under users/{uid}, the profile photo, the reply routes
  * of the caller's emergencies, and finally the Firebase Auth account itself.
- * Any armed or alerting emergency stops. Sign out locally afterwards.
+ * Any armed or alerting emergency stops. Sign out locally afterwards. The
+ * rate-limit log is kept until it ages out (a day), and a token of the deleted
+ * account cannot arm again.
  */
 export type DeleteMyDataRequest = EmptyRequest;
 
@@ -292,12 +306,15 @@ export type AttemptStatus =
  *
  * Status changes only on provider evidence:
  * - queued: recorded and submitted, not yet confirmed. Pushes stay queued
- *   because FCM gives no delivery receipt.
+ *   because FCM gives no delivery receipt. A call or text with no outcome
+ *   30 minutes after alerting (or after the all-clear) becomes failed with
+ *   "We could not confirm this went through."
  * - calling: Twilio accepted the call (ringing or in progress).
  * - texted: the carrier took the text. delivered: the handset confirmed it.
  * - reached: the contact pressed 1 on the call or replied to the text.
  * - noAnswer: the call ended (busy, unanswered, voicemail, hung up) without 1.
- * - failed: the provider refused or lost it; see failureReason.
+ * - failed: the provider refused or lost it, or it was never sent (the owner
+ *   marked safe first, or the number is not dialable); see failureReason.
  * Calls go one contact at a time and stop once any contact responds. Texts
  * go to everyone at once.
  */
