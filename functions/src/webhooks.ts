@@ -117,16 +117,22 @@ async function evidence(d: WebhookDeps, bound: Bound, status: AttemptStatus, pro
   return outcome;
 }
 
+const TEXT_CONFIRMED = new Set<AttemptStatus>(["texted", "delivered", "reached"]);
+
 /** TwiML for an answered alert call, and its keypad menu. */
 export const voiceWebhook: Handler = async (d, req, res) => {
   const bound = await bind(d, req, "twilioVoice", "call");
   if (!bound) return forbidden(res);
   const ref = emergencyRef(d.db, bound.uid, bound.id);
-  const [emergencySnap, dispatchSnap] = await d.db.getAll(ref, privateRef(ref));
+  const [emergencySnap, dispatchSnap, smsSnap] =
+    await d.db.getAll(ref, privateRef(ref), attemptRef(ref, `sms-${bound.attempt.contactIndex}`));
   const emergency = emergencySnap!.data() as StoredEmergency | undefined;
   const dispatch = dispatchSnap!.data() as EmergencyPrivateDocument | undefined;
   const contact = dispatch?.contacts[bound.attempt.contactIndex];
   if (!emergency || !dispatch || !contact) return twiml(res, endedTwiml());
+  // Say the location was texted only on the carrier's word for this contact's text.
+  const texted = TEXT_CONFIRMED.has((smsSnap!.data() as StoredAttempt | undefined)?.status ?? "queued");
+  const where = { location: emergency.location, texted };
   if (emergency.status !== "alerting") {
     return twiml(res, endedTwiml(emergency.status === "resolved" ? emergency.person.name : undefined));
   }
@@ -136,16 +142,16 @@ export const voiceWebhook: Handler = async (d, req, res) => {
     if (digits === "1") {
       await evidence(d, bound, "reached");
       logger.info("contact responding", { id: bound.id, attemptId: bound.attemptId, via: "call" });
-      return twiml(res, respondingTwiml(emergency.person.name));
+      return twiml(res, respondingTwiml(emergency.person.name, where));
     }
-    if (repeats >= 4 || (!digits && repeats >= 3)) return twiml(res, goodbyeTwiml());
+    if (repeats >= 4 || (!digits && repeats >= 3)) return twiml(res, goodbyeTwiml(where));
   }
   const query = new URLSearchParams({
     u: bound.uid, e: bound.id, a: bound.attemptId, t: bound.token, s: "g", r: String(repeats + 1),
   });
   twiml(res, alertTwiml({
     contactName: contact.name, person: emergency.person.name, trigger: emergency.trigger,
-    location: emergency.location, medical: dispatch.medical,
+    medical: dispatch.medical, ...where,
   }, `${d.baseUrl}/twilioVoice?${query}`));
 };
 

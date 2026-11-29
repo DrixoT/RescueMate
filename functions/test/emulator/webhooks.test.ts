@@ -204,3 +204,41 @@ test("sharedContactReplyCannotAcknowledgeTheWrongConcurrentEmergency", async () 
   assert.match(await reply(), /Dave has been told/);
   assert.equal(await responded(dave), true);
 });
+
+test("voiceProvidesLocationAndDoesNotClaimTextDeliveryWhenSMSFailed", async () => {
+  const w = world();
+  // Contact 0 is a landline: the text is refused, the call goes through.
+  w.telephony.script = (channel, to) =>
+    channel === "sms" && to === PHONES[0] ? { ok: false, kind: "rejected", code: 21614 } : undefined;
+  const owner = uid();
+  const request = armRequest(w.clock);
+  await callables.armEmergency(w.deps, owner, request);
+  await callables.alertNow(w.deps, owner, { id: request.id });
+  await advance(w.deps, { uid: owner, id: request.id });
+  const voiceUrl = w.telephony.sent.find((s) => s.channel === "call")!.urls[0]!;
+  const speak = async (url: string, body: Record<string, string> = {}) => {
+    const { req, res, out } = twilioRequest(url, body);
+    await voiceWebhook(w.webhooks, req, res);
+    return out.body;
+  };
+  const answered = await speak(voiceUrl);
+  assert.doesNotMatch(answered, /text message/i, "the text was never confirmed");
+  assert.match(answered, /latitude 37\.7749, longitude -122\.4194/, "so the location itself is spoken");
+  const goodbye = await speak(withQuery(voiceUrl, { s: "g", r: "3" }));
+  assert.match(goodbye, /<Hangup/);
+  assert.doesNotMatch(goodbye, /text message/i);
+  assert.match(goodbye, /latitude 37\.7749/);
+  const pressed = await speak(withQuery(voiceUrl, { s: "g", r: "1" }), { Digits: "1" });
+  assert.match(pressed, /will be told you are responding/);
+  assert.doesNotMatch(pressed, /text message/i);
+  assert.match(pressed, /latitude 37\.7749/);
+
+  // Once the carrier confirms that contact's text, the call may say so.
+  const { w: v, voiceUrl: confirmedUrl } = await started();
+  const sms = v.telephony.to(PHONES[0]!, "sms")[0]!;
+  const delivered = twilioRequest(sms.urls[0]!, { MessageSid: sms.sid, MessageStatus: "delivered" });
+  await messageStatusWebhook(v.webhooks, delivered.req, delivered.res);
+  const { req, res, out } = twilioRequest(confirmedUrl, {});
+  await voiceWebhook(v.webhooks, req, res);
+  assert.match(out.body, /sent to you by text message/);
+});

@@ -54,11 +54,30 @@ export function medicalSpeech(medical?: EmergencyMedical): string {
   return parts.length ? `Medical information they chose to share. ${parts.join(" ")}` : "";
 }
 
-export interface CallScript {
+/**
+ * Where the person is, as the call can honestly put it. `texted` is true only
+ * when the carrier confirmed this contact's alert text (texted, delivered or
+ * replied to); otherwise the call speaks the location itself.
+ */
+export interface Whereabouts {
+  location?: EmergencyLocation;
+  texted: boolean;
+}
+
+function spokenLocation({ location, texted }: Whereabouts): string {
+  if (location?.address) return `Their last known location is ${location.address}.`;
+  if (location && texted) return "Their location has been sent to you by text message.";
+  if (location) {
+    return `Their last known location is latitude ${location.latitude.toFixed(4)}, ` +
+      `longitude ${location.longitude.toFixed(4)}.`;
+  }
+  return "Their location is not available.";
+}
+
+export interface CallScript extends Whereabouts {
   contactName: string;
   person: string;
   trigger: EmergencyTrigger;
-  location?: EmergencyLocation;
   medical?: EmergencyMedical;
 }
 
@@ -66,27 +85,25 @@ export interface CallScript {
 export function alertTwiml(script: CallScript, action: string): string {
   const response = new twilio.twiml.VoiceResponse();
   const gather = response.gather({ numDigits: 1, timeout: 8, action, method: "POST", actionOnEmptyResult: true });
-  const where = script.location?.address
-    ? `Their last known location is ${script.location.address}.`
-    : script.location ? "Their location has been sent to you by text message." : "Their location is not available.";
   gather.say(VOICE, `This is an emergency call from RescueMate for ${script.contactName}.`);
   gather.pause({ length: 1 });
-  gather.say(VOICE, `${script.person} ${happened[script.trigger]}. ${where} ${medicalSpeech(script.medical)}`);
+  gather.say(VOICE, `${script.person} ${happened[script.trigger]}. ${spokenLocation(script)} ${medicalSpeech(script.medical)}`);
   gather.say(VOICE, "Press 1 if you are responding. Press 9 to hear this again.");
   return response.toString();
 }
 
-export function respondingTwiml(person: string): string {
+export function respondingTwiml(person: string, where: Whereabouts): string {
   const response = new twilio.twiml.VoiceResponse();
-  response.say(VOICE, `Thank you. ${person} will be told you are responding. ` +
-    "Their location is in the text message we sent you. Goodbye.");
+  const location = where.texted && where.location && !where.location.address
+    ? "Their location is in the text message we sent you." : spokenLocation(where);
+  response.say(VOICE, `Thank you. ${person} will be told you are responding. ${location} Goodbye.`);
   response.hangup();
   return response.toString();
 }
 
-export function goodbyeTwiml(): string {
+export function goodbyeTwiml(where: Whereabouts): string {
   const response = new twilio.twiml.VoiceResponse();
-  response.say(VOICE, "We have sent you the details by text message. Goodbye.");
+  response.say(VOICE, where.texted ? "We have sent you the details by text message. Goodbye." : `${spokenLocation(where)} Goodbye.`);
   response.hangup();
   return response.toString();
 }
