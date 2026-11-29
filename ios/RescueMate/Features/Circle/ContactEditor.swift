@@ -10,6 +10,7 @@ struct ContactDraft: Identifiable {
     var relationship = ""
     /// Numbers to choose from when the address book had more than one.
     var phoneChoices: [String] = []
+    var scannedCode: ContactCode?
 
     static func editing(_ contact: EmergencyContact) -> ContactDraft {
         ContactDraft(existingID: contact.id, name: contact.name, phone: contact.phone,
@@ -121,7 +122,7 @@ struct ContactEditor: View {
         relationship = draft.relationship.trimmingCharacters(in: .whitespacesAndNewlines)
         if relationship.isEmpty { relationshipError = "Say how you know them." }
         if phoneError == nil,
-           let twin = circle.first(where: { $0.phone == phone && $0.id != draft.existingID }) {
+           let twin = circle.first(where: { $0.id != draft.existingID && (try? Validation.phone($0.phone)) == phone }) {
             phoneError = "\(twin.name) already has this number in your circle."
         }
         guard !isFull, nameError == nil, phoneError == nil, relationshipError == nil else {
@@ -130,6 +131,11 @@ struct ContactEditor: View {
         }
         var contact = circle.first(where: { $0.id == draft.existingID })
             ?? EmergencyContact(id: draft.id.uuidString, name: name, phone: phone, relationship: relationship)
+        if let code = draft.scannedCode, code.phone == phone {
+            contact.linkedUID = code.uid
+        } else if (try? Validation.phone(contact.phone)) != phone {
+            contact.linkedUID = nil
+        }
         contact.name = name
         contact.phone = phone
         contact.relationship = relationship

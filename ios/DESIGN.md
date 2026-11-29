@@ -228,7 +228,9 @@ flow covers the tab bar entirely; nothing else is reachable until it resolves.
    of it, appears with `fluid` (opacity only under Reduce Motion), and is simply absent when nothing was
    shared or the alert is over: no placeholder.
 8. **Circle** (`ambient`): ordered list of contacts (drag to reorder; order is call order), add from Contacts,
-   by hand or by scanning a RescueMate QR; "My code" shows the user's own QR.
+   by hand or by scanning a RescueMate QR. Scanning a signed-in contact's code can also link their account
+   to their existing number. The linked row quietly says "Also alerted in the RescueMate app."
+   "Share my code" shows your QR and explains what someone gets when they scan it.
 9. **Assist** (`voice`): the orb listens and speaks; transcript below as it happens; a text field as fallback;
    a `StatusPill` says `ONLINE` or `ON DEVICE`.
 10. **You** (`ambient`): Medical ID card first, then Heart-rate sensor, Detection (fall detection,

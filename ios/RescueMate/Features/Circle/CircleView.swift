@@ -88,9 +88,7 @@ struct CircleView: View {
             editing = afterScan
             afterScan = nil
         }) {
-            CodeScannerSheet(onScan: { code in
-                afterScan = ContactDraft(name: code.name, phone: code.phone)
-            }, onEnterByHand: { afterScan = ContactDraft() })
+            CodeScannerSheet(onScan: prepareScannedContact, onEnterByHand: { afterScan = ContactDraft() })
         }
         .task(id: removed) {
             guard removed != nil else { return }
@@ -143,7 +141,7 @@ struct CircleView: View {
                 Image(systemName: "qrcode")
                     .font(.callout.weight(.semibold))
                     .accessibilityHidden(true)
-                Text("My code")
+                Text("Share my code")
                     .textStyle(.headline)
             }
             .foregroundStyle(Color.rm.textPrimary)
@@ -169,11 +167,14 @@ struct CircleView: View {
 
     @ViewBuilder private var footer: some View {
         if isFull {
-            Label("Your circle is full. RescueMate calls up to five people; remove someone to add another.",
-                  systemImage: "person.2.badge.minus")
-                .textStyle(.footnote)
-                .foregroundStyle(Color.rm.textTertiary)
-                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: Spacing.s) {
+                Label("Your circle is full. RescueMate calls up to five people; remove someone to add another.",
+                      systemImage: "person.2.badge.minus")
+                    .textStyle(.footnote)
+                    .foregroundStyle(Color.rm.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+                QuietButton("Scan their code", systemImage: "qrcode.viewfinder") { isScanning = true }
+            }
         } else {
             Menu {
                 addOptions
@@ -242,6 +243,17 @@ struct CircleView: View {
 
     // MARK: - Changes
 
+    private func prepareScannedContact(_ code: ContactCode) {
+        var draft = ContactDraft(name: code.name, phone: code.phone)
+        if code.uid != nil {
+            if let existing = contacts.first(where: { (try? Validation.phone($0.phone)) == code.phone }) {
+                draft = .editing(existing)
+            }
+            draft.scannedCode = code
+        }
+        afterScan = draft
+    }
+
     private func move(from source: IndexSet, to destination: Int) {
         Haptics.shared.selection()
         model.update { $0.contacts.move(fromOffsets: source, toOffset: destination) }
@@ -308,6 +320,11 @@ struct CircleContactRow: View {
     let onMove: (Int) -> Void
     let onRemove: () -> Void
 
+    private var linkDetail: String? {
+        guard let uid = contact.linkedUID, ArmPayload.Contact.acceptsUID(uid) else { return nil }
+        return "Also alerted in the RescueMate app."
+    }
+
     var body: some View {
         Button(action: onEdit) {
             // ContactRow brings its own vertical padding when embedded.
@@ -318,7 +335,8 @@ struct CircleContactRow: View {
                         .foregroundStyle(index == 0 ? Color.rm.textPrimary : Color.rm.textTertiary)
                         .contentTransition(.numericText(value: Double(index)))
                         .frame(minWidth: Spacing.l)
-                    ContactRow(name: contact.name, relationship: contact.relationship, isEmbedded: true)
+                    ContactRow(name: contact.name, relationship: contact.relationship, statusDetail: linkDetail,
+                               isEmbedded: true)
                     Spacer(minLength: 0)
                     Image(systemName: "line.3.horizontal")
                         .font(.body.weight(.medium))
@@ -330,7 +348,8 @@ struct CircleContactRow: View {
         }
         .buttonStyle(PressableCardStyle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(contact.relationship.isEmpty ? contact.name : "\(contact.name), \(contact.relationship)")
+        .accessibilityLabel([contact.name, contact.relationship, linkDetail].compactMap { $0 }
+            .filter { !$0.isEmpty }.joined(separator: ", "))
         .accessibilityValue(index == 0 ? "Called first" : "Called number \(index + 1)")
         .accessibilityHint("Double-tap to edit.")
         .accessibilityAction(named: "Move up") { onMove(-1) }

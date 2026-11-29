@@ -1,7 +1,7 @@
 import RescueMateCore
 import SwiftUI
 
-/// The user's own code: their name and number, for someone else to add them to their circle.
+/// The user's own code, for someone else to add them to their circle.
 struct MyCodeSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -17,7 +17,8 @@ struct MyCodeSheet: View {
     private var code: ContactCode? {
         guard let user = model.data.user, let name = try? Validation.name(user.name),
               let phone = user.phone, let valid = try? Validation.phone(phone) else { return nil }
-        return ContactCode(name: name, phone: valid)
+        let uid: String? = if case .signedIn(let account) = model.session { account.id } else { nil }
+        return ContactCode(name: name, phone: valid, uid: uid)
     }
 
     var body: some View {
@@ -25,7 +26,9 @@ struct MyCodeSheet: View {
             ScreenScaffold(title: "My code") {
                 VStack(alignment: .leading, spacing: Spacing.xxl) {
                     if let code {
-                        Text("Others scan this to add you to their circle. It holds only your name and number.")
+                        Text(code.uid != nil
+                             ? "They can scan this to add you to their circle, and you'll get their alerts in the app too."
+                             : "They can scan this to add you to their circle. It shares your name and number.")
                             .textStyle(.callout)
                             .foregroundStyle(Color.rm.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)

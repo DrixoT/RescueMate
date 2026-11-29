@@ -45,6 +45,17 @@ public struct ArmPayload: Encodable, Equatable, Sendable {
         public var name: String
         public var phone: String
         public var relationship: String
+        public var uid: String? = nil
+
+        /// Whether the arm callable accepts this account id.
+        public static func acceptsUID(_ uid: String) -> Bool {
+            // The callable also counts UTF-16 code units and reserves double-underscore document IDs.
+            let units = uid.utf16
+            guard IncomingEmergency.isUID(uid), units.count <= 128 else { return false }
+            let underscores = "__".utf16
+            return !(units.count >= 4 && units.starts(with: underscores)
+                && units.suffix(2).elementsEqual(underscores))
+        }
     }
 
     public struct Medical: Encodable, Equatable, Sendable {
@@ -84,8 +95,9 @@ public struct ArmPayload: Encodable, Equatable, Sendable {
         contacts = circle.compactMap { contact -> Contact? in
             let phone = contact.phone.trimmingCharacters(in: .whitespaces)
             guard !phone.isEmpty, phones.insert(phone).inserted else { return nil }
+            let uid = contact.linkedUID.flatMap { Contact.acceptsUID($0) ? $0 : nil }
             return Contact(name: Self.text(contact.name, 100) ?? "Contact", phone: phone,
-                           relationship: Self.text(contact.relationship, 80) ?? "Contact")
+                           relationship: Self.text(contact.relationship, 80) ?? "Contact", uid: uid)
         }
         contacts = Array(contacts.prefix(Self.maxContacts))
         person = Person(name: Self.text(senderName, 100) ?? "A RescueMate user", medical: medical.flatMap(Self.medical))

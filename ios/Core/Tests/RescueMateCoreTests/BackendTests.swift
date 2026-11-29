@@ -66,6 +66,30 @@ import Testing
         #expect((json?["person"] as? [String: Any])?["medical"] == nil)
     }
 
+    @Test(arguments: [nil, "invalid/id", "__\u{0301}reserved__", String(repeating: "🌍", count: 65)] as [String?])
+    func unlinkedAndInvalidContactsOmitTheUID(_ uid: String?) throws {
+        var person = contact(1)
+        person.linkedUID = uid
+        let request = ArmRequest(event: event, deadline: .now)
+        let payload = try #require(ArmPayload(request, senderName: "Alex", circle: [person, contact(2)],
+                                              medical: nil, locale: "en-GB"))
+        let json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(payload)) as? [String: Any])
+        let contacts = try #require(json["contacts"] as? [[String: Any]])
+        #expect(contacts.count == 2)
+        #expect(contacts.allSatisfy { !$0.keys.contains("uid") })
+    }
+
+    @Test func linkedContactEncodesItsUID() throws {
+        var person = contact(1)
+        person.linkedUID = "linked-account"
+        let request = ArmRequest(event: event, deadline: .now)
+        let payload = try #require(ArmPayload(request, senderName: "Alex", circle: [person],
+                                              medical: nil, locale: "en-GB"))
+        let json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(payload)) as? [String: Any])
+        let contacts = try #require(json["contacts"] as? [[String: Any]])
+        #expect(contacts.first?["uid"] as? String == "linked-account")
+    }
+
     @Test func triggersMapOneToOne() {
         #expect(ArmPayload.trigger(.manualSOS) == "sos")
         #expect(ArmPayload.trigger(.fallDetected) == "fall")
@@ -292,6 +316,34 @@ import Testing
         #expect(record.contacts.map(\.id) == ["maya", "sam"])
         #expect(record.contacts.map(\.priority) == [1, 2])
         #expect(upload)
+    }
+
+    @Test func firstSyncRestoresALinkForTheSamePhone() {
+        var backedUpMaya = maya
+        backedUpMaya.id = "maya-other-device"
+        backedUpMaya.phone = "+1 (415) 555-0101"
+        backedUpMaya.linkedUID = "maya-account"
+        let (record, upload) = CloudMerge.reconcile(local: CloudRecord(contacts: [sam, maya]),
+                                                    remote: CloudRecord(contacts: [backedUpMaya]),
+                                                    isFirstSync: true, hasLocalChanges: false)
+        var expected = maya
+        expected.linkedUID = backedUpMaya.linkedUID
+        #expect(record.contacts == [sam, expected].renumbered())
+        #expect(upload)
+    }
+
+    @Test func syncKeepsALinkClearedAfterANumberChange() {
+        var backedUpMaya = maya
+        backedUpMaya.linkedUID = "maya-account"
+        var editedMaya = maya
+        editedMaya.phone = "+14155550104"
+        for first in [true, false] {
+            let (record, upload) = CloudMerge.reconcile(local: CloudRecord(contacts: [editedMaya]),
+                                                        remote: CloudRecord(contacts: [backedUpMaya]),
+                                                        isFirstSync: first, hasLocalChanges: true)
+            #expect(record.contacts == [editedMaya])
+            #expect(upload)
+        }
     }
 
     @Test func anEmptyServerNeverDeletesTheCircle() {
