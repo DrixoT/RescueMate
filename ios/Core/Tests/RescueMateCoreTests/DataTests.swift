@@ -38,12 +38,29 @@ import Testing
 }
 
 extension Phone {
-    /// The backend refuses numbers that are not personal, dialable ones (libphonenumber); a +1 number that
-    /// breaks the North American plan's shape, or is toll-free or premium, is refused here before it is saved.
-    @Test(arguments: ["+1234567", "+1415555010", "+11234567890", "+14151234567", "+19115551234",
-                      "+18005551234", "+18885551234", "+19005551234"])
-    func northAmericanNumbersMatchTheBackendsDialableRule(raw: String) {
-        #expect(throws: ValidationError.self) { try Validation.phone(raw) }
+    /// The numbers `functions/test/fixtures/phones.json` lists, which the backend's libphonenumber check is
+    /// tested against too: both sides accept `dialable` and refuse `notDialable`. `serverOnly` are refused by
+    /// the backend and accepted here (no metadata outside North America); the backend records them as failed
+    /// per contact instead of refusing the whole alert.
+    @Test func northAmericanNumbersMatchTheBackendsDialableRule() throws {
+        let url = URL(filePath: #filePath).deletingLastPathComponent()
+            .appending(path: "../../../../functions/test/fixtures/phones.json").standardized
+        let fixture = try JSONDecoder().decode([String: [String]].self, from: Data(contentsOf: url).filteredComment())
+        for phone in fixture["dialable"] ?? [] { #expect(throws: Never.self, "\(phone)") { try Validation.phone(phone) } }
+        for phone in fixture["notDialable"] ?? [] {
+            #expect(throws: ValidationError.self, "\(phone)") { try Validation.phone(phone) }
+        }
+        for phone in fixture["serverOnly"] ?? [] { #expect((try? Validation.phone(phone)) != nil, "known difference") }
+        #expect((fixture["dialable"]?.count ?? 0) > 10 && (fixture["notDialable"]?.count ?? 0) > 20)
+    }
+}
+
+private extension Data {
+    /// The fixture's "comment" is a string, not a list: drop it before decoding the lists.
+    func filteredComment() throws -> Data {
+        var object = try JSONSerialization.jsonObject(with: self) as? [String: Any] ?? [:]
+        object["comment"] = nil
+        return try JSONSerialization.data(withJSONObject: object)
     }
 }
 

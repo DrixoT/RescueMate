@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 import { MINUTE } from "../../src/state";
 import { armFrom, deviceFrom, isDialable, locationFrom } from "../../src/validation";
@@ -82,4 +84,11 @@ test("device tokens are bounded and platform is closed", () => {
   assert.throws(() => deviceFrom({ platform: "web", token: "a".repeat(40) }));
   assert.throws(() => deviceFrom({ platform: "ios", token: "short" }));
   assert.throws(() => deviceFrom({ platform: "ios", token: "a".repeat(30) + "<x>" }));
+});
+
+test("the shared phone fixture: the app and the backend agree on dialable and North American refusals", () => {
+  const fixture = JSON.parse(readFileSync(join(__dirname, "../../../test/fixtures/phones.json"), "utf8")) as
+    Record<"dialable" | "notDialable" | "serverOnly", string[]>;
+  for (const phone of fixture.dialable) assert.equal(isDialable(phone), true, phone);
+  for (const phone of [...fixture.notDialable, ...fixture.serverOnly]) assert.equal(isDialable(phone), false, phone);
 });
