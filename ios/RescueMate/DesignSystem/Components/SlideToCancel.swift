@@ -131,6 +131,7 @@ struct SlideToCancel: View {
                     .foregroundStyle(
                         Color.rm.textTertiary.opacity(Metrics.sliderChevronsRestOpacity)
                     )
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                     .accessibilityHidden(true)
             }
         }
@@ -148,6 +149,8 @@ struct SlideToCancel: View {
                 .font(.headline.weight(.bold))
                 .foregroundStyle(Color.rm.void)
                 .contentTransition(.symbolEffect(.replace))
+                // The thumb's size is fixed, so its glyph stops growing where the label does.
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         }
         .frame(width: size, height: size)
         .scaleEffect(isDragging && !reduceMotion ? Motion.pressScale : 1.0)
