@@ -85,7 +85,15 @@ public enum EmergencyState: Codable, Sendable, Equatable {
     /// The screen should offer a direct call and message: the circle is due to be alerted but the backend
     /// has not acknowledged it.
     public var canFallBackToDirectCall: Bool {
-        if case .alerting(_, _, _, let remote) = self { remote != .confirmed && remote != .noCircle } else { false }
+        guard case .alerting(_, _, _, let remote) = self, remote != .noCircle else { return false }
+        return remote != .confirmed || automatedAlertsFailed
+    }
+
+    /// The backend tried and reached nobody: every person's best attempt is a failure. The screen says so
+    /// and offers the direct call and message, whatever the backend acknowledged.
+    public var automatedAlertsFailed: Bool {
+        guard case .alerting(_, let attempts, _, _) = self, !attempts.isEmpty else { return false }
+        return attempts.allSatisfy { if case .failed = $0.status { true } else { false } }
     }
 
     /// Nobody can be alerted: the circle is empty. The screens offer the emergency number instead.
@@ -209,7 +217,8 @@ public struct EmergencyMachine: Sendable {
         case alertNow(at: Date)
         case deadlineReached(at: Date)
         /// The backend accepted `arm` or `alertNowRemote` for this event.
-        case armed(eventID: String)
+        /// The backend accepted an arm sent with `deadline`, or (`nil`) an `alertNowRemote`.
+        case armed(eventID: String, deadline: Date? = nil)
         case armFailed(eventID: String, reason: String)
         /// `alertNowRemote`, `cancelRemote` or `resolveRemote` failed and can be retried.
         case dispatchFailed(eventID: String, reason: String)
@@ -228,7 +237,7 @@ public struct EmergencyMachine: Sendable {
 
         var eventID: String? {
             switch self {
-            case .armed(let id), .armFailed(let id, _), .dispatchFailed(let id, _), .refused(let id, _),
+            case .armed(let id, _), .armFailed(let id, _), .dispatchFailed(let id, _), .refused(let id, _),
                  .resolutionDelivered(let id), .retryDue(let id, _), .attemptsUpdated(let id, _, _),
                  .cancelCountdown(let id, _): id
             default: nil
@@ -336,7 +345,7 @@ public struct EmergencyMachine: Sendable {
             // The backend's clock reached the deadline first; it is already alerting.
             return (.alerting(event, attempts: attempts, since: min(at, deadline), remote: .confirmed),
                     [.cancelNotifications])
-        case (.countdown(let event, let deadline, let remote), .armed(_)) where remote != .noCircle:
+        case (.countdown(let event, let deadline, let remote), .armed(_, _)) where remote != .noCircle:
             return (.countdown(event, deadline: deadline, remote: .confirmed), [])
         case (.countdown(let event, let deadline, let remote), .armFailed(_, let reason)),
              (.countdown(let event, let deadline, let remote), .dispatchFailed(_, let reason)):
@@ -355,7 +364,11 @@ public struct EmergencyMachine: Sendable {
         case (.alerting(let event, _, let since, let remote), .attemptsUpdated(_, let attempts, _))
             where remote != .noCircle:
             return (.alerting(event, attempts: attempts, since: since, remote: .confirmed), [])
-        case (.alerting(let event, let attempts, let since, let remote), .armed(_)) where remote != .noCircle:
+        case (.alerting(let event, let attempts, let since, let remote), .armed(_, let armedFor))
+            where remote != .noCircle:
+            // The answer to an arm sent during the countdown says the backend holds the old, later deadline.
+            // Only the arm sent for `since` (or an alert-now) confirms that it is alerting.
+            if let armedFor, armedFor > since { return (state, []) }
             return (.alerting(event, attempts: attempts, since: since, remote: .confirmed), [])
         case (.alerting(let event, let attempts, let since, let remote), .armFailed(_, let reason)),
              (.alerting(let event, let attempts, let since, let remote), .dispatchFailed(_, let reason)):

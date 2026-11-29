@@ -459,6 +459,7 @@ struct IncomingAlertView: View {
     IncomingAlertView(
         alert: IncomingAlert(
             id: "preview-no-loc",
+            ownerUID: PreviewPersona.mayaAccountID,
             senderName: "Maya Rivera",
             kind: .manualSOS,
             location: nil,

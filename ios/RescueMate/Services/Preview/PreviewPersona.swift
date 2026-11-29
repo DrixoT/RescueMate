@@ -20,9 +20,12 @@ enum PreviewPersona {
         emergencyNotes: "Inhaler in my left jacket pocket."
     )
 
+    /// Maya's own account: her contact is linked to it, and the demo's incoming alert comes from it.
+    static let mayaAccountID = "preview-maya-account"
+
     static let contacts = [
         EmergencyContact(id: "preview-maya", name: "Maya Rivera", phone: "+14155550101", relationship: "Sister",
-                         isVerified: true, isPrimary: true),
+                         isVerified: true, isPrimary: true, linkedUID: mayaAccountID),
         EmergencyContact(id: "preview-sam", name: "Sam Okafor", phone: "+14155550102", relationship: "Partner",
                          isVerified: true),
         EmergencyContact(id: "preview-jordan", name: "Jordan Lee", phone: "+14155550103", relationship: "Friend"),
@@ -37,7 +40,7 @@ enum PreviewPersona {
                                       contacts: contacts)
 
     static func incomingAlert(at date: Date = .now) -> IncomingAlert {
-        IncomingAlert(id: "preview-incoming", senderName: "Maya Rivera", kind: .fallDetected,
+        IncomingAlert(id: "preview-incoming", ownerUID: mayaAccountID, senderName: "Maya Rivera", kind: .fallDetected,
                       location: Coordinate(latitude: 37.80258, longitude: -122.40576, accuracy: 9, timestamp: date),
                       receivedAt: date,
                       medical: IncomingMedical(bloodType: "O+", conditions: ["Type 1 diabetes"],

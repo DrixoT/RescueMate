@@ -28,6 +28,8 @@ final class EmergencyCoordinator {
     private(set) var lastSharedLocation: SharedLocation?
     private(set) var allClearReceipts: [AllClearReceipt] = []
     private(set) var allClearAwaitsRecipients = false
+    /// The all-clear was accepted and there was nobody to text: no alert had reached anyone.
+    private(set) var allClearHadNobodyToTell = false
 
     @ObservationIgnored var context: () -> AlertContext = {
         AlertContext(senderName: "", circle: [], medical: nil, countdownSeconds: 60)
@@ -157,13 +159,14 @@ final class EmergencyCoordinator {
             let context = context()
             // A retry minutes later must not tell the circle the person is where they were at the trigger.
             if let location = request.location, !location.isFresh(at: env.clock.now()) { request.location = nil }
-            call(request.eventID, ok: EmergencyMachine.Input.armed, failed: EmergencyMachine.Input.armFailed) { [weak self] in
+            call(request.eventID, ok: { .armed(eventID: $0, deadline: request.deadline) },
+                 failed: EmergencyMachine.Input.armFailed) { [weak self] in
                 try await alerts.arm(request, senderName: context.senderName, circle: context.circle,
                                      medical: context.medical)
                 if let location = request.location { self?.shared(location, eventID: request.eventID) }
             }
         case .alertNowRemote(let id):
-            call(id, ok: EmergencyMachine.Input.armed, failed: EmergencyMachine.Input.dispatchFailed) {
+            call(id, ok: { .armed(eventID: $0) }, failed: EmergencyMachine.Input.dispatchFailed) {
                 try await alerts.alertNow(eventID: id)
             }
         case .cancelRemote(let id):
@@ -302,6 +305,7 @@ final class EmergencyCoordinator {
             cancel(.allClear)
             if !allClearReceipts.isEmpty { allClearReceipts = [] }
             if allClearAwaitsRecipients { allClearAwaitsRecipients = false }
+            if allClearHadNobodyToTell { allClearHadNobodyToTell = false }
             return
         }
         guard jobs[.allClear] == nil else { return }
@@ -312,6 +316,9 @@ final class EmergencyCoordinator {
                 if progress.receipts != allClearReceipts { allClearReceipts = progress.receipts }
                 if progress.awaitsRecipients != allClearAwaitsRecipients {
                     allClearAwaitsRecipients = progress.awaitsRecipients
+                }
+                if progress.hadNobodyToTell != allClearHadNobodyToTell {
+                    allClearHadNobodyToTell = progress.hadNobodyToTell
                 }
             }
         }

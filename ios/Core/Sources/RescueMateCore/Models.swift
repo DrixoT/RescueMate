@@ -281,11 +281,14 @@ public struct EmergencyContact: Codable, Sendable, Equatable, Identifiable {
     public var medicalKnowledge: MedicalKnowledge
     public var lastContacted: Date?
     public var responseHistory: [String]
+    /// This person's own RescueMate account (document field `linkedUid`), taken only from their scanned
+    /// code. A linked contact is also alerted in the app. `nil` for everyone added any other way.
+    public var linkedUID: String?
 
     public init(id: String, name: String, phone: String, relationship: String, priority: Int = 1,
                 isVerified: Bool = false, email: String? = nil, isPrimary: Bool = false, reach: Reach = .all,
                 medicalKnowledge: MedicalKnowledge = .basic, lastContacted: Date? = nil,
-                responseHistory: [String] = []) {
+                responseHistory: [String] = [], linkedUID: String? = nil) {
         self.id = id
         self.name = name
         self.phone = phone
@@ -298,10 +301,12 @@ public struct EmergencyContact: Codable, Sendable, Equatable, Identifiable {
         self.medicalKnowledge = medicalKnowledge
         self.lastContacted = lastContacted
         self.responseHistory = responseHistory
+        self.linkedUID = linkedUID
     }
 
     enum CodingKeys: String, CodingKey {
         case id, name, relationship, priority, email, medicalKnowledge, responseHistory
+        case linkedUID = "linkedUid"
         case phone = "phoneNumber"
         case isVerified = "verified"
         case isPrimary = "primaryContact"
@@ -324,6 +329,7 @@ public struct EmergencyContact: Codable, Sendable, Equatable, Identifiable {
         medicalKnowledge = c.lenient(.medicalKnowledge, .basic)
         lastContacted = c.millis(.lastContacted)
         responseHistory = c.lenient(.responseHistory, [])
+        linkedUID = c.lenient(.linkedUID, nil)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -341,6 +347,7 @@ public struct EmergencyContact: Codable, Sendable, Equatable, Identifiable {
         try c.encode(lastContacted.map { Int64(($0.timeIntervalSince1970 * 1000).rounded()) } ?? 0,
                      forKey: .lastContacted)
         try c.encode(responseHistory, forKey: .responseHistory)
+        try c.encodeIfPresent(linkedUID, forKey: .linkedUID)
     }
 }
 

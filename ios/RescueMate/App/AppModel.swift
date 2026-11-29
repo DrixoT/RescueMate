@@ -6,6 +6,9 @@ import RescueMateCore
 /// An alert from someone else in the circle, shown over everything until it is closed.
 struct IncomingAlert: Identifiable, Equatable {
     var id: String
+    /// The sender's account, verified by the server read. The call-back number comes from the contact linked
+    /// to it, never from a name.
+    var ownerUID: String
     var senderName: String
     var kind: TriggerKind
     var location: Coordinate?

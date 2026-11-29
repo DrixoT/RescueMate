@@ -683,3 +683,51 @@ private let trigger = Input.trigger(.fallDetected, id: "e1", at: t0, location: h
         #expect(SharedLocation.after(ack(fix: 9, at: 9), current: ack(fix: 1, at: 2), activeEventID: nil) == nil)
     }
 }
+
+@Suite struct AlertNowDuringASlowArm {
+    private let machine = EmergencyMachine(countdown: 60)
+    private let start = Date(timeIntervalSince1970: 1_000)
+
+    /// A countdown whose first arm is still in flight, then "Alert now" five seconds in.
+    private func alertingWhileTheFirstArmIsInFlight() -> (EmergencySnapshot, deadline: Date, since: Date) {
+        var snapshot = EmergencySnapshot()
+        snapshot = machine.reduce(snapshot, .trigger(.fallDetected, id: "e", at: start, location: nil, hasCircle: true)).snapshot
+        let since = start.addingTimeInterval(5)
+        snapshot = machine.reduce(snapshot, .alertNow(at: since)).snapshot
+        return (snapshot, start.addingTimeInterval(60), since)
+    }
+
+    @Test func theFirstArmsLateAnswerDoesNotConfirmAlerting() {
+        let (snapshot, deadline, _) = alertingWhileTheFirstArmIsInFlight()
+        let next = machine.reduce(snapshot, .armed(eventID: "e", deadline: deadline)).snapshot
+        #expect(next.current.canFallBackToDirectCall, "the backend still holds the old deadline")
+        #expect(next == snapshot)
+    }
+
+    @Test func theAnswerToTheArmSentForNowConfirmsIt() {
+        let (snapshot, _, since) = alertingWhileTheFirstArmIsInFlight()
+        let next = machine.reduce(snapshot, .armed(eventID: "e", deadline: since)).snapshot
+        #expect(!next.current.canFallBackToDirectCall)
+    }
+
+    @Test func aFailedAcceleratedArmIsRetriedEvenAfterTheFirstArmAnswered() {
+        let (snapshot, deadline, _) = alertingWhileTheFirstArmIsInFlight()
+        let afterStale = machine.reduce(snapshot, .armed(eventID: "e", deadline: deadline)).snapshot
+        let (next, effects) = machine.reduce(afterStale, .armFailed(eventID: "e", reason: "offline"))
+        #expect(next.current.canFallBackToDirectCall)
+        #expect(effects.contains { if case .retryDispatch = $0 { true } else { false } })
+    }
+
+    @Test func everyAttemptFailingOffersTheDirectCallEvenWhenTheBackendConfirmed() {
+        let (snapshot, _, since) = alertingWhileTheFirstArmIsInFlight()
+        var next = machine.reduce(snapshot, .armed(eventID: "e", deadline: since)).snapshot
+        let failed = [ContactAttempt(contactID: "a", status: .failed(reason: "No answer."), updatedAt: since),
+                      ContactAttempt(contactID: "b", status: .failed(reason: "No answer."), updatedAt: since)]
+        next = machine.reduce(next, .attemptsUpdated(eventID: "e", failed, at: since)).snapshot
+        #expect(next.current.automatedAlertsFailed)
+        #expect(next.current.canFallBackToDirectCall)
+        let mixed = [failed[0], ContactAttempt(contactID: "b", status: .texted, updatedAt: since)]
+        next = machine.reduce(next, .attemptsUpdated(eventID: "e", mixed, at: since)).snapshot
+        #expect(!next.current.canFallBackToDirectCall)
+    }
+}

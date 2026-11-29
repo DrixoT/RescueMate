@@ -79,6 +79,7 @@ private final class ProgressWatch {
     private var failureReason: String?
     private var armedContacts: [EmergencyContact]?
     private var attempts: [RemoteAttempt] = []
+    private var attemptsLoaded = false
 
     init(eventID: String) {
         self.eventID = eventID
@@ -126,6 +127,7 @@ private final class ProgressWatch {
             emergency.collection("attempts").addSnapshotListener { [weak self] snapshot, error in
                 guard let self, self.accept(error) else { return }
                 attempts = snapshot?.documents.compactMap { RemoteAttempt(FirebaseCloud.plain($0.data())) } ?? []
+                attemptsLoaded = snapshot != nil
                 publish()
             },
             emergency.collection("private").document("dispatch").addSnapshotListener { [weak self] snapshot, error in
@@ -191,6 +193,6 @@ private final class ProgressWatch {
         guard let armedContacts else { return nil }
         // Keep the armed name and number available even if the contact changed after the alert began.
         return AllClearProgress(armedPhones: armedContacts.map(\.phone), circle: circle + armedContacts,
-                                attempts: attempts)
+                                attempts: attempts, attemptsLoaded: attemptsLoaded)
     }
 }

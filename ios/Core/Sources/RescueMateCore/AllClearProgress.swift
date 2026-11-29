@@ -22,19 +22,25 @@ public struct AllClearProgress: Equatable, Sendable {
     public let receipts: [AllClearReceipt]
     /// The worker creates each text separately. An eligible recipient may still be awaiting an attempt.
     public let awaitsRecipients: Bool
+    /// The attempts are known and no alert had reached anyone, so the worker has nobody to text.
+    public let hadNobodyToTell: Bool
 
     public init(receipts: [AllClearReceipt]) {
         self.receipts = receipts
         awaitsRecipients = false
+        hadNobodyToTell = false
     }
 
-    public init(armedPhones: [String], circle: [EmergencyContact], attempts: [RemoteAttempt]) {
+    /// `attemptsLoaded` is false until the attempts have been read once: an empty list then proves nothing.
+    public init(armedPhones: [String], circle: [EmergencyContact], attempts: [RemoteAttempt],
+                attemptsLoaded: Bool = true) {
         receipts = Self.receipts(armedPhones: armedPhones, circle: circle, attempts: attempts)
         let started = Set(attempts.lazy.filter(Self.isAllClearText).map(\.contactIndex))
         awaitsRecipients = attempts.contains {
             $0.purpose == "alert" && $0.status != "failed" &&
                 armedPhones.indices.contains($0.contactIndex) && !started.contains($0.contactIndex)
         }
+        hadNobodyToTell = attemptsLoaded && receipts.isEmpty && !awaitsRecipients
     }
 
     /// All-clear texts only, in the order of the armed contacts.

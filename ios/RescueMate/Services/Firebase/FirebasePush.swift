@@ -89,7 +89,7 @@ final class FirebasePush: NSObject, CloudPush, @preconcurrency MessagingDelegate
                 return nil
             }
             guard emergency.needsHelp else { return nil }
-            return IncomingAlert(id: emergency.id, senderName: emergency.senderName, kind: emergency.kind,
+            return IncomingAlert(id: emergency.id, ownerUID: emergency.ownerUID, senderName: emergency.senderName, kind: emergency.kind,
                                  location: emergency.location, receivedAt: .now)
         } catch {
             FirebaseCloud.log.error("Incoming emergency unreadable: \((error as NSError).code, privacy: .public)")

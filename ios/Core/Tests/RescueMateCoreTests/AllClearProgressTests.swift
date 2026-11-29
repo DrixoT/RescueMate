@@ -69,3 +69,24 @@ struct AllClearProgressTests {
                       updatedAt: nil, failureReason: reason)
     }
 }
+
+@Suite struct NobodyToTell {
+    @Test func noAlertReachedAnyoneOnceTheAttemptsAreKnown() {
+        let failed = RemoteAttempt(["contactIndex": 0, "channel": "sms", "purpose": "alert", "status": "failed"])
+        let progress = AllClearProgress(armedPhones: ["+14155550101"], circle: [], attempts: [failed].compactMap(\.self))
+        #expect(progress.hadNobodyToTell)
+        #expect(AllClearProgress(armedPhones: ["+14155550101"], circle: [], attempts: []).hadNobodyToTell)
+    }
+
+    @Test func anEmptyListProvesNothingBeforeTheFirstRead() {
+        let progress = AllClearProgress(armedPhones: ["+14155550101"], circle: [], attempts: [], attemptsLoaded: false)
+        #expect(!progress.hadNobodyToTell)
+    }
+
+    @Test func someoneStillWaitingForTheirTextIsNotNobody() {
+        let texted = RemoteAttempt(["contactIndex": 0, "channel": "sms", "purpose": "alert", "status": "texted"])
+        let progress = AllClearProgress(armedPhones: ["+14155550101"], circle: [], attempts: [texted].compactMap(\.self))
+        #expect(progress.awaitsRecipients)
+        #expect(!progress.hadNobodyToTell)
+    }
+}
