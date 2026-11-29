@@ -88,7 +88,7 @@ struct CodeScannerSheet: View {
                 .multilineTextAlignment(.center)
                 .padding(Spacing.l)
                 .frame(maxWidth: .infinity)
-                .liquidGlassChrome(cornerRadius: Radius.card)
+                .glassSurface(cornerRadius: Radius.card)
                 .padding(Spacing.gutter)
         }
     }

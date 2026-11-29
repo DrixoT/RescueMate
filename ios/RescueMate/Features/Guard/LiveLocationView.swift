@@ -92,7 +92,7 @@ struct LiveLocationView: View {
                     .font(.body.weight(.semibold))
                     .foregroundStyle(Color.rm.textPrimary)
                     .frame(width: Metrics.minHitTarget, height: Metrics.minHitTarget)
-                    .liquidGlassChrome(cornerRadius: Radius.chip, interactive: true)
+                    .glassCapsule(interactive: true)
                     .padding(.trailing, Spacing.gutter)
                     .padding(.bottom, attributionLift + Spacing.xxl)
             }

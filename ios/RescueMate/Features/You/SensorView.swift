@@ -82,7 +82,7 @@ struct SensorView: View {
                 }
             }
         case .lost(let sensor):
-            GlassCard(borderColor: Color.rm.amber.opacity(Metrics.wordmarkInnerGlowOpacity)) {
+            GlassCard(edgeTint: Color.rm.amber) {
                 Label {
                     Text("Heart rate isn't being watched. RescueMate reconnects to \(sensor.name) when it's back in range.")
                         .fixedSize(horizontal: false, vertical: true)

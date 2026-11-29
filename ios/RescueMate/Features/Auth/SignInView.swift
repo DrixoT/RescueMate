@@ -555,7 +555,7 @@ struct SignInView: View {
             }
         }
         .padding(Spacing.xs)
-        .smokedGlass(cornerRadius: Radius.control, borderColor: Color.rm.line)
+        .glassSurface(cornerRadius: Radius.control)
     }
 
     @ViewBuilder
@@ -614,9 +614,7 @@ struct SignInView: View {
     private var offlineNotice: some View {
         GlassCard(
             padding: Spacing.m,
-            borderColor: contrast == .increased
-                ? Color.rm.amber
-                : Color.rm.amber.opacity(Metrics.wordmarkInnerGlowOpacity)
+            edgeTint: Color.rm.amber
         ) {
             HStack(alignment: .top, spacing: Spacing.m) {
                 Image(systemName: "wifi.slash")
@@ -636,9 +634,7 @@ struct SignInView: View {
     private func errorNotice(_ message: String) -> some View {
         GlassCard(
             padding: Spacing.m,
-            borderColor: contrast == .increased
-                ? Color.rm.amber
-                : Color.rm.amber.opacity(Metrics.wordmarkInnerGlowOpacity)
+            edgeTint: Color.rm.amber
         ) {
             HStack(alignment: .top, spacing: Spacing.m) {
                 Image(systemName: "exclamationmark.triangle.fill")

@@ -148,7 +148,7 @@ struct CircleView: View {
             .fixedSize()
             .padding(.horizontal, Spacing.l)
             .frame(height: Metrics.minHitTarget)
-            .liquidGlassChrome(cornerRadius: Radius.chip, interactive: true)
+            .glassCapsule(interactive: true)
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -229,7 +229,7 @@ struct CircleView: View {
             .padding(.leading, Spacing.l)
             .padding(.trailing, Spacing.xs)
             .padding(.vertical, Spacing.xs)
-            .liquidGlassChrome(cornerRadius: Radius.card, interactive: true)
+            .glassSurface(cornerRadius: Radius.card, interactive: true)
             .padding(.horizontal, Spacing.gutter)
             .padding(.bottom, Spacing.s)
             .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))

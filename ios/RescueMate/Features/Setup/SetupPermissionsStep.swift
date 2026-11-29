@@ -43,16 +43,7 @@ struct SetupPermissionsStep: View {
         let status = statuses[item.permission] ?? model.permissions[item.permission] ?? .notDetermined
         let isRequesting = requesting == item.permission
 
-        let borderColor: Color = {
-            if contrast == .increased {
-                return status == .denied ? Color.rm.amber : Color.rm.lineHighContrast
-            }
-            return status == .denied
-                ? Color.rm.amber.opacity(Metrics.wordmarkInnerGlowOpacity)
-                : Color.rm.line
-        }()
-
-        return GlassCard(padding: Spacing.l, borderColor: borderColor) {
+        return GlassCard(padding: Spacing.l, edgeTint: status == .denied ? Color.rm.amber : nil) {
             VStack(alignment: .leading, spacing: Spacing.m) {
                 if dynamicTypeSize.isAccessibilitySize {
                     VStack(alignment: .leading, spacing: Spacing.m) {

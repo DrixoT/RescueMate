@@ -244,7 +244,7 @@ struct AssistScreen: View {
                         .foregroundStyle(Color.rm.textPrimary)
                         .padding(.horizontal, Spacing.l)
                         .frame(minHeight: Metrics.minHitTarget)
-                        .liquidGlassChrome(cornerRadius: Radius.chip, interactive: true)
+                        .glassCapsule(interactive: true)
                 }
                 .buttonStyle(.plain)
                 .padding(.bottom, Spacing.s)
@@ -344,7 +344,7 @@ struct AssistScreen: View {
                 }
             }
         } else {
-            GlassCard(borderColor: Color.rm.amber.opacity(Metrics.wordmarkInnerGlowOpacity)) {
+            GlassCard(edgeTint: Color.rm.amber) {
                 HStack(alignment: .top, spacing: Spacing.m) {
                     Image(systemName: problem.symbol)
                         .font(.callout.weight(.semibold))
@@ -405,11 +405,7 @@ struct AssistScreen: View {
         .padding(.leading, Spacing.l)
         .padding(.trailing, (Metrics.fieldHeight - Metrics.minHitTarget) / 2)
         .frame(minHeight: Metrics.fieldHeight)
-        .smokedGlass(
-            cornerRadius: Radius.chip,
-            borderColor: isComposing ? Color.rm.lineStrong : Color.rm.line,
-            elevated: isComposing
-        )
+        .glassCapsule(edgeTint: isComposing ? Color.rm.textPrimary : nil)
     }
 
     private func send() {

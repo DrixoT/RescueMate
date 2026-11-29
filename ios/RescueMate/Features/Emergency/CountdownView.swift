@@ -19,15 +19,16 @@ struct CountdownView: View {
 
     private var eclipseState: EclipseState {
         switch model.emergency.state {
-        case .countdown:
+        case .countdown(let event, let deadline, _):
             // At accessibility sizes the text stacks through the orb's height, so the screen takes the
             // calm sky and every line sits on clean dark.
-            return dynamicTypeSize.isAccessibilitySize ? .ambient : .countdown
+            return dynamicTypeSize.isAccessibilitySize
+                ? .ambient
+                : .countdown(start: event.triggeredAt, deadline: deadline)
         case .resolved:
             // The cancelled screen stacks from the top at accessibility sizes, on the same calm sky.
             if dynamicTypeSize.isAccessibilitySize { return .ambient }
-            guard model.data.settings.isProtectionOn else { return .paused }
-            return .guarding(heartRate: model.emergency.heartRate.map { Double($0.bpm) })
+            return .safe(confirmed: cancelledDelivery.isConfirmed)
         case .alerting:
             return .alerting
         case .idle:
@@ -42,17 +43,17 @@ struct CountdownView: View {
             switch model.emergency.state {
             case .countdown(let event, let deadline, let remote):
                 activeCountdownView(event: event, deadline: deadline, remote: remote)
-                    .transition(.opacity)
+                    .transition(.handOff(reduceMotion: reduceMotion))
             case .resolved(_, .cancelled, _, _):
                 cancelledView
-                    .transition(.opacity)
+                    .transition(.handOff(reduceMotion: reduceMotion))
             default:
                 EmptyView()
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .eclipse(eclipseState)
-        .animation(Motion.resolved(Motion.morph, reduceMotion: reduceMotion), value: isResolved)
+        .animation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion), value: isResolved)
         .onChange(of: isResolved) { _, resolved in
             if resolved {
                 alarm.stop()
@@ -160,15 +161,8 @@ struct CountdownView: View {
                         .padding(.top, topSafe + Spacing.s)
                 }
 
-                // Header positioned cleanly above the countdown orb rim.
-                VStack(spacing: Spacing.xs) {
-                    Text(hasNobodyToAlert ? "Emergency countdown" : "Alerting your circle in")
-                        .textStyle(.sectionTitle)
-                        .foregroundStyle(Color.rm.textPrimary)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityAddTraits(.isHeader)
-                }
+                // Header positioned cleanly above the countdown orb rim: one telemetry line in glass.
+                countdownHeader(hasNobodyToAlert: hasNobodyToAlert)
                 .padding(.horizontal, Spacing.gutter)
                 .frame(maxWidth: .infinity)
                 .position(
@@ -271,8 +265,8 @@ struct CountdownView: View {
     private func reasonAndStatusBlock(event: EmergencyEvent, remote: RemoteStatus) -> some View {
         VStack(spacing: Spacing.s) {
             Text(event.kind.selfReason)
-                .textStyle(.callout)
-                .foregroundStyle(Color.rm.textSecondary)
+                .textStyle(.sectionTitle)
+                .foregroundStyle(Color.rm.textPrimary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -338,6 +332,26 @@ struct CountdownView: View {
         .eclipseScrim(.radial)
     }
 
+    /// "Alerting your circle in" as one live telemetry capsule, the way Guard's status reads.
+    private func countdownHeader(hasNobodyToAlert: Bool) -> some View {
+        HStack(spacing: Spacing.s) {
+            Image(systemName: hasNobodyToAlert ? "timer" : "dot.radiowaves.left.and.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Color.rm.ember)
+                .accessibilityHidden(true)
+            Text(hasNobodyToAlert ? "Emergency countdown" : "Alerting your circle in")
+                .textStyle(.telemetryLarge)
+                .foregroundStyle(Color.rm.textPrimary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, Spacing.l)
+        .padding(.vertical, Spacing.s)
+        .glassCapsule()
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+
     /// Calling emergency services silences the countdown's tone; the countdown itself keeps running.
     private var callControl: some View {
         EmergencyCallButton(number: model.emergencyNumber) {
@@ -399,11 +413,12 @@ struct CountdownView: View {
 
     // MARK: - Resolved (Cancelled)
 
+    private var cancelledDelivery: ResolutionDelivery {
+        ResolvedDemo.delivery ?? model.emergency.state.resolutionDelivery ?? .sending
+    }
+
     private var cancelledCopy: ResolvedCopy {
-        ResolvedCopy.cancelled(
-            ResolvedDemo.delivery ?? model.emergency.state.resolutionDelivery ?? .sending,
-            isProtectionOn: model.data.settings.isProtectionOn
-        )
+        ResolvedCopy.cancelled(cancelledDelivery, isProtectionOn: model.data.settings.isProtectionOn)
     }
 
     private var cancelledView: some View {

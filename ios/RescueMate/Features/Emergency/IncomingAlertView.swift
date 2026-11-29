@@ -175,7 +175,7 @@ struct IncomingAlertView: View {
         } else if let coordinate = validatedCoordinate {
             let mapCorner = Radius.concentric(outer: Radius.card, padding: Spacing.s)
 
-            GlassCard(padding: Spacing.s, borderColor: contrast == .increased ? Color.rm.lineHighContrast : Color.rm.lineStrong) {
+            GlassCard(padding: Spacing.s) {
                 VStack(alignment: .leading, spacing: Spacing.m) {
                     Map(position: $cameraPosition, interactionModes: [.pan, .zoom]) {
                         Annotation(senderDisplayName, coordinate: coordinate.clCoordinate) {
@@ -201,9 +201,7 @@ struct IncomingAlertView: View {
         } else {
             GlassCard(
                 padding: Spacing.l,
-                borderColor: contrast == .increased
-                    ? Color.rm.amber
-                    : Color.rm.amber.opacity(Metrics.wordmarkInnerGlowOpacity)
+                edgeTint: Color.rm.amber
             ) {
                 HStack(alignment: .top, spacing: Spacing.m) {
                     ZStack {

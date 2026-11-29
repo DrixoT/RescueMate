@@ -6,6 +6,7 @@ enum MainTab: Hashable {
 
 enum GuardRoute: Hashable {
     case liveLocation
+    case sensor
 }
 
 /// The four tabs, each with its own navigation stack. Stacks are see-through so the Eclipse shows.
@@ -21,6 +22,7 @@ struct MainTabs: View {
                         .navigationDestination(for: GuardRoute.self) { route in
                             switch route {
                             case .liveLocation: LiveLocationView().clearNavigationBackground()
+                            case .sensor: SensorView().clearNavigationBackground()
                             }
                         }
                         .clearNavigationBackground()
@@ -36,6 +38,8 @@ struct MainTabs: View {
                 NavigationStack { YouView().clearNavigationBackground() }
             }
         }
+        // The selected tab is the one pink thing in the glass bar.
+        .tint(Color.rm.pink)
     }
 }
 

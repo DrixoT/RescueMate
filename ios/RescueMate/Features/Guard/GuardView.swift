@@ -46,7 +46,9 @@ struct GuardView: View {
             return .charging(progress: holdProgress)
         }
         guard isProtectionOn else { return .paused }
-        return .guarding(heartRate: model.emergency.heartRate.map { Double($0.bpm) })
+        // The pulse ring and heartbeat line follow a real reading only; no sensor, no beat.
+        let heartRate = model.emergency.heartRate.map { Double($0.bpm) }
+        return needsAttention ? .attention(heartRate: heartRate) : .guarding(heartRate: heartRate)
     }
 
     private var needsAttention: Bool { model.needsAttention }
@@ -242,15 +244,13 @@ struct GuardView: View {
                         .staggerReveal(index: 0)
                     }
 
-                    if !model.readiness.isEmpty {
-                        readinessSection
-                    }
+                    readinessSection
 
                     vitalTilesRow
-                        .staggerReveal(index: model.readiness.count)
+                        .staggerReveal(index: 1)
 
                     circleSummaryCard
-                        .staggerReveal(index: model.readiness.count + 1)
+                        .staggerReveal(index: 2)
 
                     // The accelerometer is read only while the app is on screen; say so, never imply more.
                     if isProtectionOn && model.data.settings.isFallDetectionOn {
@@ -260,7 +260,7 @@ struct GuardView: View {
                             .multilineTextAlignment(.center)
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity)
-                            .staggerReveal(index: model.readiness.count + 2)
+                            .staggerReveal(index: 3)
                     }
                 }
                 .padding(.horizontal, Spacing.gutter)
@@ -336,7 +336,7 @@ struct GuardView: View {
                     .foregroundStyle(Color.rm.textPrimary)
                     .padding(.horizontal, Spacing.l)
                     .frame(minHeight: Metrics.minHitTarget)
-                    .smokedGlass(cornerRadius: Radius.control, borderColor: Color.rm.lineStrong, elevated: true)
+                    .glassCapsule(interactive: true)
                 }
                 .buttonStyle(TactileControlButtonStyle())
                 .fixedSize()
@@ -350,7 +350,6 @@ struct GuardView: View {
     private func sosControl(diameter: CGFloat) -> some View {
         SOSCore(
             diameter: diameter,
-            isPaused: !isProtectionOn,
             isLoading: isTriggeringSOS,
             // Covered by an incoming alert or the emergency layer: a hold in progress ends.
             isActive: isGuardVisible,
@@ -376,17 +375,20 @@ struct GuardView: View {
 
     // MARK: - Readiness Rows
 
+    /// One banner: the first open item and the action that fixes it. Fixing it brings up the next.
+    @ViewBuilder
     private var readinessSection: some View {
-        VStack(spacing: Spacing.m) {
-            ForEach(Array(model.readiness.enumerated()), id: \.element.id) { index, item in
-                readinessRow(for: item)
-                    .staggerReveal(index: index)
-            }
+        if let first = model.readiness.first {
+            let count = model.readiness.count
+            readinessRow(for: first, counter: count > 1 ? "1 of \(count)" : nil)
+                .id(first.id)
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: Motion.staggerRise)))
+                .staggerReveal(index: 0)
         }
     }
 
     @ViewBuilder
-    private func readinessRow(for item: ReadinessItem) -> some View {
+    private func readinessRow(for item: ReadinessItem, counter: String?) -> some View {
         let icon = readinessIcon(for: item.id)
         if let fix = item.fix {
             let actionLabel = readinessActionLabel(for: fix, kind: item.id)
@@ -401,7 +403,8 @@ struct GuardView: View {
                 detail: item.detail,
                 actionLabel: actionLabel,
                 systemImage: icon,
-                isLoading: isLoading
+                isLoading: isLoading,
+                counter: counter
             ) {
                 performReadinessFix(fix)
             }
@@ -474,7 +477,8 @@ struct GuardView: View {
                     value: nil,
                     emptyCaption: "Not watching",
                     accentColor: Color.rm.textTertiary,
-                    fillHeight: fillHeight
+                    fillHeight: fillHeight,
+                    action: openSensor
                 )
             }
             return VitalTile(
@@ -484,7 +488,8 @@ struct GuardView: View {
                 unit: "bpm",
                 traceSamples: heartSamples,
                 accentColor: Color.rm.signal,
-                fillHeight: fillHeight
+                fillHeight: fillHeight,
+                action: openSensor
             )
         }
 
@@ -523,11 +528,14 @@ struct GuardView: View {
             emptyCaption: emptyCaption,
             accentColor: accent,
             fillHeight: fillHeight,
-            isLoading: isLoading
-        ) {
-            Haptics.shared.selection()
-            model.selectedTab = .you
-        }
+            isLoading: isLoading,
+            action: openSensor
+        )
+    }
+
+    private func openSensor() {
+        Haptics.shared.selection()
+        model.guardPath.append(.sensor)
     }
 
     private func locationTile(fillHeight: Bool) -> some View {
@@ -570,20 +578,12 @@ struct GuardView: View {
         let contacts = model.data.contacts
         let isEmpty = contacts.isEmpty
         let firstContact = contacts.first
-        let borderColor: Color = {
-            if isEmpty {
-                return contrast == .increased
-                    ? Color.rm.amber
-                    : Color.rm.amber.opacity(Metrics.wordmarkInnerGlowOpacity)
-            }
-            return Color.rm.line
-        }()
 
         return Button {
             Haptics.shared.selection()
             model.selectedTab = .circle
         } label: {
-            GlassCard(padding: Spacing.l, borderColor: borderColor) {
+            GlassCard(padding: Spacing.l, edgeTint: isEmpty ? Color.rm.amber : nil, interactive: true) {
                 HStack(spacing: Spacing.m) {
                     if isEmpty {
                         ZStack {

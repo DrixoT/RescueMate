@@ -146,7 +146,7 @@ struct SetupMedicalStep: View {
             }
         }
         .padding(Spacing.xs)
-        .smokedGlass(cornerRadius: Radius.control, borderColor: Color.rm.line)
+        .glassSurface(cornerRadius: Radius.control)
     }
 
     private var selectedSummaryBar: some View {

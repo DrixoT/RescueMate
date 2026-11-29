@@ -29,14 +29,14 @@ struct RootView: View {
                     .allowsHitTesting(!isCovered)
                     .accessibilityHidden(isCovered)
                 if let layer {
+                    // Keyed by layer so countdown to alerting is a hand-off too, never a cross-fade.
                     emergencyLayer(layer)
-                        .transition(.asymmetric(insertion: .opacity.animation(arriving),
-                                                removal: .opacity.animation(leaving)))
+                        .id(layer)
+                        .transition(.handOff(reduceMotion: reduceMotion))
                 }
             }
         }
-        // Between emergency screens (countdown to alerting) the chrome cross-fades with the Eclipse.
-        .animation(Motion.resolved(Motion.morph, reduceMotion: reduceMotion), value: layer)
+        .animation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion), value: layer)
         .task { await model.start() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await model.sceneBecameActive() } }

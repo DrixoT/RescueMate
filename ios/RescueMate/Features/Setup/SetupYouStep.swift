@@ -80,7 +80,7 @@ struct SetupYouStep: View {
 
             GlassCard(
                 padding: Spacing.l,
-                borderColor: birthDateError != nil ? Color.rm.amber : Color.rm.line
+                edgeTint: birthDateError != nil ? Color.rm.amber : nil
             ) {
                 VStack(alignment: .leading, spacing: Spacing.m) {
                     let rowLayout = dynamicTypeSize.isAccessibilitySize
@@ -263,7 +263,7 @@ struct SetupYouStep: View {
                 } else {
                     ZStack {
                         shape.fill(.thinMaterial)
-                        shape.fill(Color.rm.inkSurface)
+                        shape.fill(Color.rm.glassTint)
                         if isSelected {
                             shape.fill(Color.rm.pinkSoft)
                         }

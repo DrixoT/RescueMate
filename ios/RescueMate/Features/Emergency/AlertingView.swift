@@ -26,10 +26,9 @@ struct AlertingView: View {
         case .resolved:
             // At accessibility sizes the marked-safe words stack from the top, so no ring sits behind them.
             if dynamicTypeSize.isAccessibilitySize { return .ambient }
-            guard model.data.settings.isProtectionOn else { return .paused }
-            return .guarding(heartRate: model.emergency.heartRate.map { Double($0.bpm) })
-        case .countdown:
-            return .countdown
+            return .safe(confirmed: delivery?.isConfirmed ?? false)
+        case .countdown(let event, let deadline, _):
+            return .countdown(start: event.triggeredAt, deadline: deadline)
         case .idle:
             return model.data.settings.isProtectionOn
                 ? .guarding(heartRate: model.emergency.heartRate.map { Double($0.bpm) })
@@ -57,17 +56,17 @@ struct AlertingView: View {
             switch model.emergency.state {
             case .alerting(let event, let attempts, let since, let remote):
                 activeAlertingView(event: event, attempts: attempts, since: since, remote: remote)
-                    .transition(.opacity)
+                    .transition(.handOff(reduceMotion: reduceMotion))
             case .resolved(_, .markedSafe, _, _):
                 markedSafeView
-                    .transition(.opacity)
+                    .transition(.handOff(reduceMotion: reduceMotion))
             default:
                 EmptyView()
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .eclipse(eclipseState)
-        .animation(Motion.resolved(Motion.morph, reduceMotion: reduceMotion), value: isResolved)
+        .animation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion), value: isResolved)
         .task(id: displayedLocation) {
             await resolveLocationName()
         }
@@ -256,11 +255,7 @@ struct AlertingView: View {
 
     private func directFallbackCard(event: EmergencyEvent, remote: RemoteStatus) -> some View {
         let firstContact = model.data.contacts.first
-        let borderColor = contrast == .increased
-            ? Color.rm.amber
-            : Color.rm.amber.opacity(Metrics.wordmarkInnerGlowOpacity)
-
-        return GlassCard(padding: Spacing.l, borderColor: borderColor, elevated: true) {
+        return GlassCard(padding: Spacing.l, edgeTint: Color.rm.amber) {
             VStack(alignment: .leading, spacing: Spacing.m) {
                 TelemetryLabel("Reach your circle now", color: Color.rm.amber, systemImage: "exclamationmark.triangle.fill")
 
