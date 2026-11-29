@@ -126,7 +126,8 @@ inline float rmStarLayer(
         // Stars live in the upper sky. Lower down they sit between cards and lines of text, where a lone
         // star reads as a stray pixel.
         float sky = smoothstep(0.58, 0.44, position.y / size.y);
-        col += RM_STAR * stars * smoothstep(26.0, 40.0, gutter) * sky;
+        // And none while alerting: that sky is hot and the screen under it is all text.
+        col += RM_STAR * stars * smoothstep(26.0, 40.0, gutter) * sky * (1.0 - emberMix);
 
         if (showNebula > 0.5) {
             float2 nebP = position * 0.0016 + float2(time * 0.012, time * 0.005);

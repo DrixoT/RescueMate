@@ -6,6 +6,7 @@ import SwiftUI
 /// Exposes an "I'm OK" accessibility action for VoiceOver, Switch Control, and Voice Control.
 struct SlideToCancel: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -119,7 +120,8 @@ struct SlideToCancel: View {
                 Text(label)
                     .textStyle(.headline)
                     .foregroundStyle(Color.rm.textSecondary)
-                    .lineLimit(2)
+                    // One line at the standard sizes; a second once the text is too large to shrink into one.
+                    .lineLimit(dynamicTypeSize >= .xxLarge ? 2 : 1)
                     .minimumScaleFactor(0.7)
                     // The track's height is fixed, so the label stops growing where two lines still fit.
                     .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
