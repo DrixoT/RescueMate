@@ -26,6 +26,14 @@ extension AppSnapshot {
 }
 
 extension MedicalProfile {
+    /// Every Firestore field the app writes on `medical_info/default`. The upload replaces exactly these, so a
+    /// field cleared here (the encoder omits it) is deleted there, while fields only Android writes survive.
+    public static let syncedFields = [
+        "userId", "dateOfBirth", "bloodType", "knownConditions", "currentMedications", "allergies",
+        "baselineHeartRate", "baselineBloodPressure", "emergencyNotes", "preferredHospital", "doctorName",
+        "doctorPhone", "insuranceInfo", "dnrStatus", "organDonor",
+    ]
+
     /// Nothing filled in (the account id and the default resting heart rate do not count).
     public var isEmpty: Bool {
         var blank = MedicalProfile()

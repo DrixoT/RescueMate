@@ -93,6 +93,33 @@ private func object(_ value: some Encodable) throws -> NSDictionary {
 }
 
 @Suite struct Firestore {
+    /// The upload writes the medical document with exactly these fields, so a field cleared here is deleted
+    /// there; an empty profile is uploaded as a blank one rather than skipped.
+    @Test func clearedMedicalProfileAndOptionalFieldsStayClearedAcrossSyncAndRelaunch() throws {
+        var full = MedicalProfile(userID: "u", dateOfBirth: BirthDate(day: 2, month: 1, year: 1990), bloodType: .oNegative,
+                                  conditions: ["Asthma"], medications: [Medication(name: "Inhaler")], allergies: ["Nuts"],
+                                  baselineBloodPressure: "120/80", emergencyNotes: "Notes", preferredHospital: "H",
+                                  doctorName: "D", doctorPhone: "+14155550101", insuranceInfo: "I", isDNR: true,
+                                  isOrganDonor: true)
+        let written = try JSONSerialization.jsonObject(with: JSONEncoder().encode(full)) as! [String: Any]
+        #expect(Set(written.keys) == Set(MedicalProfile.syncedFields), "every field the app writes is replaced or deleted")
+
+        // Clearing every detail on this phone is a local change the server must take, not "nothing to send".
+        let remote = CloudRecord(medical: full)
+        full = MedicalProfile(userID: "u")
+        let local = CloudRecord(medical: full.isEmpty ? nil : full)
+        let (record, upload) = CloudMerge.reconcile(local: local, remote: remote, isFirstSync: false, hasLocalChanges: true)
+        #expect(record.medical == nil && upload)
+
+        // Another phone that still holds the details takes the server's cleared (blank, present) document.
+        let other = CloudMerge.reconcile(local: remote, remote: CloudRecord(medical: MedicalProfile(userID: "u")),
+                                         isFirstSync: false, hasLocalChanges: false)
+        #expect(other.record.medical?.isEmpty == true && !other.upload)
+        var phone = AppSnapshot()
+        phone.cloudRecord = other.record
+        #expect(phone.medical.isEmpty && phone.cloudRecord.medical == nil)
+    }
+
     @Test func contact() throws {
         let json = """
         {"id":"c1","name":"Maya Rivera","phoneNumber":"+14155550101","relationship":"Sister","priority":2,

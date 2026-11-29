@@ -14,8 +14,9 @@ struct FirebaseCloudSync: CloudSync {
         let contacts = try await db.collection("users/\(uid)/contacts").getDocuments(source: .server).documents
         return CloudRecord(
             user: try user.flatMap { try FirebaseCloud.decode(UserProfile.self, from: $0) },
-            medical: try medical.flatMap { try FirebaseCloud.decode(MedicalProfile.self, from: $0) }
-                .flatMap { $0.isEmpty ? nil : $0 },
+            // A blank document is kept, not read as "none": it says the details were cleared on another phone,
+            // and the merge then clears them here too instead of keeping (and later re-uploading) the old ones.
+            medical: try medical.flatMap { try FirebaseCloud.decode(MedicalProfile.self, from: $0) },
             // A document the Core decoder rejects (no id) is skipped rather than failing the whole circle.
             contacts: contacts.compactMap { try? FirebaseCloud.decode(EmergencyContact.self, from: $0.data()) }
                 .sorted { $0.priority < $1.priority }
@@ -36,11 +37,14 @@ struct FirebaseCloudSync: CloudSync {
             batch.setData(try FirebaseCloud.fields(user).merging(synced) { $1 }, forDocument: db.document("users/\(uid)"),
                           merge: true)
         }
-        if var medical = record.medical {
-            medical.userID = uid
-            batch.setData(try FirebaseCloud.fields(medical).merging(synced) { $1 },
-                          forDocument: db.document("users/\(uid)/medical_info/default"), merge: true)
-        }
+        // Always written, a blank profile when every detail was cleared: skipping it left the old details on the
+        // server for the next sync to bring back. Only the fields this app models are replaced, and one it
+        // omits (cleared) is deleted.
+        var medical = record.medical ?? MedicalProfile()
+        medical.userID = uid
+        batch.setData(try FirebaseCloud.fields(medical).merging(synced) { $1 },
+                      forDocument: db.document("users/\(uid)/medical_info/default"),
+                      mergeFields: MedicalProfile.syncedFields + ["syncedAt"])
         for contact in record.contacts {
             batch.setData(try FirebaseCloud.fields(contact).merging(synced) { $1 }, forDocument: contacts.document(contact.id))
         }
