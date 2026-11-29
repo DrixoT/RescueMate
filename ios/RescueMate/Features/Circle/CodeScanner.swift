@@ -88,7 +88,8 @@ struct CodeScannerSheet: View {
                 .multilineTextAlignment(.center)
                 .padding(Spacing.l)
                 .frame(maxWidth: .infinity)
-                .glassSurface(cornerRadius: Radius.card)
+                // A rejected code rings the edge amber as well as saying why (DESIGN.md §4).
+                .glassSurface(cornerRadius: Radius.card, edgeTint: scanError != nil ? Color.rm.amber : nil)
                 .padding(Spacing.gutter)
         }
     }
