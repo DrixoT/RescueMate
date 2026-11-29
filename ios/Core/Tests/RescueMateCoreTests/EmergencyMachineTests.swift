@@ -175,6 +175,28 @@ private let trigger = Input.trigger(.fallDetected, id: "e1", at: t0, location: h
         let (result, _) = run(countdown(.confirmed), .userIsOK(at: after(59.9)), .deadlineReached(at: deadline))
         #expect(result.current == .resolved(event, outcome: .cancelled, at: after(59.9), remote: .pending))
     }
+
+    // The notification's "I'm OK": it may cancel a running countdown and nothing else.
+    @Test func theNotificationActionCancelsARunningCountdown() {
+        let (result, effects) = run(countdown(.confirmed), .cancelCountdown(eventID: "e1", at: after(30)))
+        #expect(result.current == .resolved(event, outcome: .cancelled, at: after(30), remote: .pending))
+        #expect(effects.contains(.cancelRemote(eventID: "e1")))
+    }
+
+    @Test func theNotificationActionNeverMarksAnAlertingPersonSafe() {
+        // Tapped at 59.9 s, but alerting began before the machine handled it.
+        let alerting = run(countdown(.confirmed), .deadlineReached(at: deadline))
+        let (result, effects) = run(countdown(.confirmed), .deadlineReached(at: deadline),
+                                    .cancelCountdown(eventID: "e1", at: after(59.9)))
+        #expect(result == alerting.0)
+        #expect(!effects.contains(.resolveRemote(eventID: "e1", .markedSafe)))
+        #expect(!effects.contains(.cancelRemote(eventID: "e1")))
+    }
+
+    @Test func theNotificationActionIsIgnoredAtTheDeadlineAndForAnotherEvent() {
+        #expect(run(countdown(.confirmed), .cancelCountdown(eventID: "e1", at: deadline)).0.current == countdown(.confirmed))
+        #expect(run(countdown(.confirmed), .cancelCountdown(eventID: "other", at: after(5))).0.current == countdown(.confirmed))
+    }
 }
 
 /// Finding 1: the cancel reaches the backend after it has started alerting.

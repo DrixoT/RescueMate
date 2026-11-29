@@ -46,7 +46,7 @@ struct SetupMedicalStep: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
 
-                Text("All optional. Shared with your circle and responders only when an emergency alert goes out.")
+                Text("All optional. Read out to your circle in the emergency call, only when an alert goes out.")
                     .textStyle(.callout)
                     .foregroundStyle(Color.rm.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -82,8 +82,8 @@ struct SetupMedicalStep: View {
 
                 Text(
                     sharesMedicalDetails
-                        ? "Included in emergency texts and calls if you need help."
-                        : "Kept on this iPhone for your Medical ID only."
+                        ? "Read out in the emergency call to your circle."
+                        : "Your emergency alerts won't include these details."
                 )
                 .textStyle(.footnote)
                 .foregroundStyle(Color.rm.textSecondary)

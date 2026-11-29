@@ -247,8 +247,8 @@ struct ResolvedCopy: Equatable {
     enum Mark: Equatable {
         /// A settled state: a still status pill.
         case status(String, tone: StatusTone, systemImage: String)
-        /// Still being sent: a quiet progress mark instead of a pill.
-        case working
+        /// Still being sent: the same pill with a breathing dot and one word for what is in flight.
+        case working(String)
     }
 
     var mark: Mark
@@ -273,9 +273,9 @@ struct ResolvedCopy: Equatable {
             )
         case .sending:
             ResolvedCopy(
-                mark: .working,
+                mark: .working("Cancelling"),
                 title: "Cancelling…",
-                detail: "Making sure our servers don't alert your circle.",
+                detail: "Making sure nobody in your circle gets an alert.",
                 keepsTrying: true
             )
         case .retrying:
@@ -313,9 +313,12 @@ struct ResolvedCopy: Equatable {
     static func markedSafe(_ delivery: ResolutionDelivery) -> ResolvedCopy {
         switch delivery {
         case .delivered:
+            // The server has the all-clear and is texting it; no text has been confirmed yet, so this says
+            // what is happening, not that anyone has read it.
             ResolvedCopy(
                 mark: .status("Marked safe", tone: .signal, systemImage: "checkmark.circle.fill"),
-                title: "Your circle has been told you're safe."
+                title: "You're marked safe",
+                detail: "Everyone who was alerted is being texted that you're OK."
             )
         case .notNeeded:
             ResolvedCopy(
@@ -324,12 +327,12 @@ struct ResolvedCopy: Equatable {
                 detail: "Nobody had been alerted, so there's nobody to tell."
             )
         case .sending:
-            ResolvedCopy(mark: .working, title: "Telling your circle you're safe…", keepsTrying: true)
+            ResolvedCopy(mark: .working("Sending"), title: "Telling your circle you're safe…", keepsTrying: true)
         case .retrying:
             ResolvedCopy(
                 mark: .status("Not sent yet", tone: .amber, systemImage: "exclamationmark.triangle.fill"),
-                title: "We haven't reached the server yet. Still trying to tell your circle.",
-                detail: "You can text them yourself in the meantime.",
+                title: "Still telling your circle you're safe",
+                detail: "Your phone hasn't got through yet. Text them so they don't worry.",
                 keepsTrying: true
             )
         case .refused(let refusal):
@@ -374,11 +377,8 @@ struct ResolvedEmergencyView<Actions: View>: View {
         switch copy.mark {
         case .status(let label, let tone, let systemImage):
             StatusPill(label, tone: tone, systemImage: systemImage, isLive: false)
-        case .working:
-            ProgressView()
-                .tint(Color.rm.textSecondary)
-                .controlSize(.large)
-                .accessibilityHidden(true)
+        case .working(let label):
+            StatusPill(label, tone: .neutral, isLive: true)
         }
     }
 
@@ -425,7 +425,7 @@ struct ResolvedEmergencyView<Actions: View>: View {
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.horizontal, Spacing.gutter)
-                    .padding(.top, orbBottom + Spacing.xxl)
+                    .padding(.top, orbBottom + Spacing.hero)
                     .padding(.bottom, Metrics.buttonHeight + Spacing.hero)
                 }
                 .scrollBounceBehavior(.basedOnSize)
@@ -530,6 +530,28 @@ struct MessageComposerSheet: UIViewControllerRepresentable {
         ) {
             controller.dismiss(animated: true)
             onFinish()
+        }
+    }
+}
+
+extension View {
+    /// Content that scrolls up fades out just below the alerting rim instead of crossing it. Nothing is
+    /// drawn over the rim itself, so it stays white-hot (a scrim there dims it to grey).
+    func fadesBelowAlertingRim(contentTop: CGFloat) -> some View {
+        mask {
+            VStack(spacing: 0) {
+                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                    .frame(height: Spacing.l)
+                    .padding(.top, max(0, contentTop - Spacing.l))
+                Color.black
+            }
+            .ignoresSafeArea(edges: .bottom)
+        }
+        // Only the status bar gets a scrim: the clock and battery sit where the rim leaves the screen.
+        .background(alignment: .top) {
+            EclipseScrim(placement: .top)
+                .frame(height: Spacing.m)
+                .ignoresSafeArea(edges: .top)
         }
     }
 }

@@ -100,7 +100,7 @@ struct AlertingView: View {
 
                     if needsDirectFallback {
                         directFallbackCard(event: event, remote: remote)
-                            .transition(.opacity.combined(with: .move(edge: .top)))
+                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
                     }
 
                     if !hasNobodyToAlert {
@@ -115,11 +115,7 @@ struct AlertingView: View {
             }
             .scrollContentBackground(.hidden)
             .scrollBounceBehavior(.basedOnSize)
-            .background(alignment: .top) {
-                EclipseScrim(placement: .top)
-                    .frame(height: Metrics.scrimEdgeHeight)
-                    .ignoresSafeArea(edges: .top)
-            }
+            .fadesBelowAlertingRim(contentTop: EmergencyHelpers.alertingContentTop(in: proxy))
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 activeBottomBar(hasNobodyToAlert: hasNobodyToAlert)
             }

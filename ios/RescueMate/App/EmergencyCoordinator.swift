@@ -73,7 +73,9 @@ final class EmergencyCoordinator {
             recheckDeadline() // Too late: move to alerting so the notification says so.
             return log.notice("Ignored a notification action for an emergency that is not counting down.")
         }
-        send(.userIsOK(at: now))
+        // The check above only decides what to log: inputs are queued, so the machine decides again when it
+        // handles this one, and by then alerting may have begun.
+        send(.cancelCountdown(eventID: eventID, at: now))
     }
 
     // MARK: - What the app calls

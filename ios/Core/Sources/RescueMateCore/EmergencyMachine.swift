@@ -203,6 +203,9 @@ public struct EmergencyMachine: Sendable {
         /// `hasCircle` is false when nobody is in the circle.
         case trigger(TriggerKind, id: String, at: Date, location: Coordinate?, hasCircle: Bool)
         case userIsOK(at: Date)
+        /// "I'm OK" from the deadline notification. It can only cancel that event's countdown before its
+        /// deadline; it never marks an alerting person safe, however late it is handled.
+        case cancelCountdown(eventID: String, at: Date)
         case alertNow(at: Date)
         case deadlineReached(at: Date)
         /// The backend accepted `arm` or `alertNowRemote` for this event.
@@ -226,7 +229,8 @@ public struct EmergencyMachine: Sendable {
         var eventID: String? {
             switch self {
             case .armed(let id), .armFailed(let id, _), .dispatchFailed(let id, _), .refused(let id, _),
-                 .resolutionDelivered(let id), .retryDue(let id, _), .attemptsUpdated(let id, _, _): id
+                 .resolutionDelivered(let id), .retryDue(let id, _), .attemptsUpdated(let id, _, _),
+                 .cancelCountdown(let id, _): id
             default: nil
             }
         }
@@ -320,6 +324,8 @@ public struct EmergencyMachine: Sendable {
              (.countdown(let event, let deadline, let remote), .markSafe(let at)):
             return resolve(event, at < deadline ? .cancelled : .markedSafe, at: at, attempts: [], remote: remote,
                            outbox: &outbox)
+        case (.countdown(let event, let deadline, let remote), .cancelCountdown(_, let at)) where at < deadline:
+            return resolve(event, .cancelled, at: at, attempts: [], remote: remote, outbox: &outbox)
         case (.countdown(let event, let deadline, let remote), .alertNow(let at)):
             return startAlerting(event, deadline: deadline, remote: remote, since: min(at, deadline))
         case (.countdown(let event, let deadline, let remote), .deadlineReached(let at)):

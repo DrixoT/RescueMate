@@ -68,11 +68,7 @@ struct IncomingAlertView: View {
             }
             .scrollContentBackground(.hidden)
             .scrollBounceBehavior(.basedOnSize)
-            .background(alignment: .top) {
-                EclipseScrim(placement: .top)
-                    .frame(height: Metrics.scrimEdgeHeight)
-                    .ignoresSafeArea(edges: .top)
-            }
+            .fadesBelowAlertingRim(contentTop: EmergencyHelpers.alertingContentTop(in: proxy))
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 bottomBar
             }
