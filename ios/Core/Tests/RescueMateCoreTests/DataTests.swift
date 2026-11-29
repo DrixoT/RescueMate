@@ -131,6 +131,23 @@ private func object(_ value: some Encodable) throws -> NSDictionary {
         let written = try JSONSerialization.jsonObject(with: JSONEncoder().encode(full)) as! [String: Any]
         #expect(Set(written.keys) == Set(MedicalProfile.syncedFields), "every field the app writes is replaced or deleted")
 
+        // The write itself: for a blank and a partly cleared profile every synced field is in the data (a field
+        // missing from it is what Firestore's mask refuses), and the cleared ones are delete markers.
+        let marker = "<delete>"
+        var partial = full
+        partial.doctorPhone = nil
+        partial.emergencyNotes = nil
+        for profile in [MedicalProfile(userID: "u"), partial] {
+            let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(profile)) as! [String: Any]
+            let fields = MedicalProfile.uploadFields(encoded: encoded, deleting: marker)
+            #expect(Set(fields.keys) == Set(MedicalProfile.syncedFields))
+            for field in MedicalProfile.syncedFields where encoded[field] == nil { #expect(fields[field] as? String == marker) }
+        }
+        let partialFields = MedicalProfile.uploadFields(
+            encoded: try JSONSerialization.jsonObject(with: JSONEncoder().encode(partial)) as! [String: Any], deleting: marker)
+        #expect(partialFields["doctorPhone"] as? String == marker && partialFields["emergencyNotes"] as? String == marker)
+        #expect(partialFields["doctorName"] as? String == "D", "a kept field is written as is")
+
         // Clearing every detail on this phone is a local change the server must take, not "nothing to send".
         let remote = CloudRecord(medical: full)
         full = MedicalProfile(userID: "u")
@@ -289,6 +306,13 @@ private func object(_ value: some Encodable) throws -> NSDictionary {
         let left = try FileManager.default.contentsOfDirectory(atPath: folder.path)
         #expect(left == ["unrelated.json"], "the snapshot and every set-aside copy are gone")
         #expect(try await store.load() == nil)
+    }
+
+    @Test func erasingANeverCreatedStoreSucceedsButAnUnreadableFolderIsReported() async throws {
+        try await LocalStore(directory: directory()).erase()
+        let file = directory()
+        try Data("x".utf8).write(to: file) // a file where the folder should be: it cannot be listed
+        await #expect(throws: LocalStoreError.self) { try await LocalStore(directory: file).erase() }
     }
 
     @Test func unreadableEmergencyIsNotSilentlyDropped() async throws {

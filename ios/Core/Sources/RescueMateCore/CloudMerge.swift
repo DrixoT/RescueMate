@@ -28,11 +28,21 @@ extension AppSnapshot {
 extension MedicalProfile {
     /// Every Firestore field the app writes on `medical_info/default`. The upload replaces exactly these, so a
     /// field cleared here (the encoder omits it) is deleted there, while fields only Android writes survive.
+    /// `uploadFields(encoded:deleting:)` builds that write.
     public static let syncedFields = [
         "userId", "dateOfBirth", "bloodType", "knownConditions", "currentMedications", "allergies",
         "baselineHeartRate", "baselineBloodPressure", "emergencyNotes", "preferredHospital", "doctorName",
         "doctorPhone", "insuranceInfo", "dnrStatus", "organDonor",
     ]
+
+    /// The merged write for an encoded profile: every synced field is present, the ones the encoder left out
+    /// (cleared, `nil`) as Firestore's delete marker `deleting`. A field mask would refuse such absent fields
+    /// with an exception Swift cannot catch, so the upload merges these instead.
+    public static func uploadFields(encoded: [String: Any], deleting: Any) -> [String: Any] {
+        var fields = encoded
+        for field in syncedFields where fields[field] == nil { fields[field] = deleting }
+        return fields
+    }
 
     /// Nothing filled in (the account id and the default resting heart rate do not count).
     public var isEmpty: Bool {

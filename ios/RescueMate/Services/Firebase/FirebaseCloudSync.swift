@@ -38,13 +38,13 @@ struct FirebaseCloudSync: CloudSync {
                           merge: true)
         }
         // Always written, a blank profile when every detail was cleared: skipping it left the old details on the
-        // server for the next sync to bring back. Only the fields this app models are replaced, and one it
-        // omits (cleared) is deleted.
+        // server for the next sync to bring back. Merged, with every field this app models present and the
+        // cleared ones as delete markers, so they go and Android-only fields stay.
         var medical = record.medical ?? MedicalProfile()
         medical.userID = uid
-        batch.setData(try FirebaseCloud.fields(medical).merging(synced) { $1 },
-                      forDocument: db.document("users/\(uid)/medical_info/default"),
-                      mergeFields: MedicalProfile.syncedFields + ["syncedAt"])
+        let fields = MedicalProfile.uploadFields(encoded: try FirebaseCloud.fields(medical), deleting: FieldValue.delete())
+        batch.setData(fields.merging(synced) { $1 }, forDocument: db.document("users/\(uid)/medical_info/default"),
+                      merge: true)
         for contact in record.contacts {
             batch.setData(try FirebaseCloud.fields(contact).merging(synced) { $1 }, forDocument: contacts.document(contact.id))
         }
