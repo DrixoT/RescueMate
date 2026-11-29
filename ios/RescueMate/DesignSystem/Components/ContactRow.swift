@@ -114,16 +114,13 @@ struct ContactRow: View {
     @ViewBuilder
     private var rowLayout: some View {
         if dynamicTypeSize.isAccessibilitySize {
+            // No avatar and no pill: at these sizes they crowd the name and push the status out of sight,
+            // so the status joins the second line and a row stays two lines.
             VStack(alignment: .leading, spacing: Spacing.m) {
-                HStack(spacing: Spacing.m) {
-                    avatar
-                    identityBlock
-                }
+                identityBlock
                 if isLoading {
                     ProgressView()
                         .tint(Color.rm.textSecondary)
-                } else if let status {
-                    statusBadge(for: status)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -173,16 +170,37 @@ struct ContactRow: View {
                 .textStyle(.headline)
                 .foregroundStyle(Color.rm.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
-            Text(relationship)
-                .textStyle(.footnote)
-                .foregroundStyle(Color.rm.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
+            relationshipLine
             if let statusDetail, !statusDetail.isEmpty {
                 Text(statusDetail)
                     .textStyle(.footnote)
                     .foregroundStyle(status == .failed ? Color.rm.amber : Color.rm.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+        }
+    }
+
+    /// "Sister", or at accessibility sizes during an alert "Sister · Reached" with the status's symbol.
+    @ViewBuilder
+    private var relationshipLine: some View {
+        if dynamicTypeSize.isAccessibilitySize, !isLoading, let status {
+            HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
+                Image(systemName: status.systemImage)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(status.color)
+                    .accessibilityHidden(true)
+                let word = Text(status.label)
+                    .foregroundStyle(status == .queued ? Color.rm.textSecondary : status.color)
+                Text("\(relationship) · \(word)")
+                    .textStyle(.footnote)
+                    .foregroundStyle(Color.rm.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        } else {
+            Text(relationship)
+                .textStyle(.footnote)
+                .foregroundStyle(Color.rm.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 

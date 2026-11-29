@@ -20,7 +20,9 @@ struct CountdownView: View {
     private var eclipseState: EclipseState {
         switch model.emergency.state {
         case .countdown:
-            return .countdown
+            // At accessibility sizes the text stacks through the orb's height, so the screen takes the
+            // calm sky and every line sits on clean dark.
+            return dynamicTypeSize.isAccessibilitySize ? .ambient : .countdown
         case .resolved:
             guard model.data.settings.isProtectionOn else { return .paused }
             return .guarding(heartRate: model.emergency.heartRate.map { Double($0.bpm) })
@@ -211,7 +213,8 @@ struct CountdownView: View {
         .ignoresSafeArea()
     }
 
-    /// Scrolling layout for AX1–AX5 so enlarged headings, reasons, and controls never overlap or clip.
+    /// Scrolling layout for AX1–AX5 on the calm sky: the title, the numerals, the reason and the reassurance
+    /// stack on clean dark above the pinned controls, which sit on opaque black.
     private func accessibleCountdownLayout(
         event: EmergencyEvent,
         remaining: Int,
@@ -231,7 +234,6 @@ struct CountdownView: View {
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
-                    .eclipseScrim(.radial)
 
                 CountdownNumerals(
                     seconds: remaining,
@@ -256,7 +258,7 @@ struct CountdownView: View {
             .padding(.top, Spacing.l)
             .padding(.bottom, Spacing.l)
             .background(alignment: .bottom) {
-                EclipseScrim(placement: .bottom)
+                BottomFade(feather: Spacing.xl)
                     .ignoresSafeArea(edges: .bottom)
             }
         }
@@ -273,11 +275,15 @@ struct CountdownView: View {
 
             switch remote {
             case .confirmed:
-                Text("Your circle will be alerted at zero even if you leave the app.")
-                    .textStyle(.footnote)
-                    .foregroundStyle(Color.rm.textTertiary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
+                Text(
+                    dynamicTypeSize.isAccessibilitySize
+                        ? "Alerting at zero, even if you leave the app."
+                        : "Your circle will be alerted at zero even if you leave the app."
+                )
+                .textStyle(.footnote)
+                .foregroundStyle(Color.rm.textTertiary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
 
             case .pending:
                 Text("Connecting to our servers. Your countdown is running on this iPhone.")
@@ -382,7 +388,8 @@ struct CountdownView: View {
         guard remaining > 0, lastTickSecond != remaining else { return }
         lastTickSecond = remaining
 
-        eclipse.pulse()
+        // The calm sky of the accessibility layout has no orb to send a shockwave from.
+        if !dynamicTypeSize.isAccessibilitySize { eclipse.pulse() }
         Haptics.shared.countdownTick(isFinalTen: remaining <= Metrics.countdownUrgentThreshold)
         alarm.tick(remaining: remaining, total: total)
     }

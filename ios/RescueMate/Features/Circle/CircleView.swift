@@ -231,7 +231,7 @@ struct CircleView: View {
             .liquidGlassChrome(cornerRadius: Radius.card, interactive: true)
             .padding(.horizontal, Spacing.gutter)
             .padding(.bottom, Spacing.s)
-            .transition(.move(edge: .bottom).combined(with: .opacity))
+            .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             .accessibilityElement(children: .contain)
         }
     }
