@@ -70,11 +70,19 @@ public enum CloudMerge {
         return (remote.updatedAt ?? .distantPast) > (local.updatedAt ?? .distantPast) ? remote : local
     }
 
-    /// Local contacts in their order, then the server's that match none of them by id or phone.
+    /// Keep local contact details and order. Restore a backed-up link only for the same phone number.
     static func union(_ local: [EmergencyContact], _ remote: [EmergencyContact]) -> [EmergencyContact] {
-        let ids = Set(local.map(\.id)), phones = Set(local.map(\.phone))
-        let extra = remote.sorted { $0.priority < $1.priority }
-            .filter { !ids.contains($0.id) && !phones.contains($0.phone) }
-        return local + extra
+        let ids = Set(local.map(\.id))
+        let phones = Set(local.map { (try? Validation.phone($0.phone)) ?? $0.phone })
+        let remote = remote.sorted { $0.priority < $1.priority }
+        let restored = local.map { contact in
+            guard contact.linkedUID == nil, let phone = try? Validation.phone(contact.phone) else { return contact }
+            var contact = contact
+            contact.linkedUID = remote.lazy.filter { (try? Validation.phone($0.phone)) == phone }
+                .compactMap(\.linkedUID).first(where: ArmPayload.Contact.acceptsUID)
+            return contact
+        }
+        let extra = remote.filter { !ids.contains($0.id) && !phones.contains((try? Validation.phone($0.phone)) ?? $0.phone) }
+        return restored + extra
     }
 }

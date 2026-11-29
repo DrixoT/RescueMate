@@ -97,14 +97,15 @@ private func object(_ value: some Encodable) throws -> NSDictionary {
         let json = """
         {"id":"c1","name":"Maya Rivera","phoneNumber":"+14155550101","relationship":"Sister","priority":2,
          "verified":true,"email":"maya@example.com","primaryContact":true,"notificationPreference":"SMS_ONLY",
-         "medicalKnowledge":"CERTIFIED","lastContactedTimestamp":1732800000000,"responseHistory":["USER_FINE"]}
+         "medicalKnowledge":"CERTIFIED","lastContactedTimestamp":1732800000000,"responseHistory":["USER_FINE"],
+         "linkedUid":"maya-account"}
         """
         let contact = try decode(EmergencyContact.self, json)
         #expect(contact == EmergencyContact(id: "c1", name: "Maya Rivera", phone: "+14155550101", relationship: "Sister",
                                             priority: 2, isVerified: true, email: "maya@example.com", isPrimary: true,
                                             reach: .smsOnly, medicalKnowledge: .certified,
                                             lastContacted: Date(timeIntervalSince1970: 1_732_800_000),
-                                            responseHistory: ["USER_FINE"]))
+                                            responseHistory: ["USER_FINE"], linkedUID: "maya-account"))
         #expect(try object(contact) == (try JSONSerialization.jsonObject(with: Data(json.utf8)) as! NSDictionary))
         #expect(try decode(EmergencyContact.self, String(data: JSONEncoder().encode(contact), encoding: .utf8)!) == contact)
     }
@@ -114,6 +115,8 @@ private func object(_ value: some Encodable) throws -> NSDictionary {
         #expect(contact.priority == 1)
         #expect(contact.reach == .all)
         #expect(contact.lastContacted == nil)
+        #expect(contact.linkedUID == nil)
+        #expect(try object(contact)["linkedUid"] == nil)
         #expect(try object(contact)["lastContactedTimestamp"] as? Int == 0)
     }
 
