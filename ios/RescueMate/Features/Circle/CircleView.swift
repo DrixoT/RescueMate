@@ -1,8 +1,9 @@
 import RescueMateCore
 import SwiftUI
+import UniformTypeIdentifiers
 
-/// The circle: the people RescueMate alerts, in call order. Drag to reorder, swipe to remove (with undo),
-/// tap to edit; add from Contacts, by hand or by scanning their code.
+/// The circle: the people RescueMate alerts, in call order. Hold and drag to reorder, tap to edit, hold for
+/// edit, move and remove (with undo); add from Contacts, by hand or by scanning their code.
 struct CircleView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -15,6 +16,10 @@ struct CircleView: View {
     @State private var importError: String?
     @State private var removed: Removed?
     @State private var afterScan: ContactDraft?
+    /// The person being dragged to a new place, while a drag is in flight.
+    @State private var draggingID: String?
+    /// Counts reorders, so each one lands with a light tap.
+    @State private var reorders = 0
 
     private struct Removed: Equatable {
         var contact: EmergencyContact
@@ -28,54 +33,34 @@ struct CircleView: View {
     private var isFull: Bool { contacts.count >= CircleLimit.max }
 
     var body: some View {
-        List {
-            header
-                .staggerReveal(index: 0)
-                .listRowInsets(rowInsets(top: Spacing.l, bottom: Spacing.xl))
-                .plainRow()
+        ScreenScaffold(title: "Your circle") {
+            VStack(alignment: .leading, spacing: Spacing.xl) {
+                intro
+                    .staggerReveal(index: 0)
 
-            if contacts.isEmpty {
-                EmptyState(message: "Add the people you trust. If you need help, RescueMate calls them in order.",
-                           actionTitle: "Add a contact", actionSystemImage: "person.badge.plus",
-                           isLoading: isImporting) { isChoosingSource = true }
-                    .staggerReveal(index: 1)
-                    .listRowInsets(rowInsets())
-                    .plainRow()
-            } else {
-                ForEach(Array(contacts.enumerated()), id: \.element.id) { index, contact in
-                    row(contact, at: index)
-                        .staggerReveal(index: index + 1)
-                        .listRowInsets(rowInsets())
-                        .plainRow()
-                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                            Button("Remove", systemImage: "trash", role: .destructive) { remove(contact) }
-                                .tint(Color.rm.pink)
-                        }
+                if contacts.isEmpty {
+                    EmptyState(message: "Add the people you trust. If you need help, RescueMate calls them in order.",
+                               actionTitle: "Add a contact", actionSystemImage: "person.badge.plus",
+                               isLoading: isImporting) { isChoosingSource = true }
+                        .staggerReveal(index: 1)
+                } else {
+                    people
+                    footer
+                        .staggerReveal(index: contacts.count + 1)
                 }
-                .onMove(perform: move)
 
-                footer
-                    .staggerReveal(index: contacts.count + 1)
-                    .listRowInsets(rowInsets(top: Spacing.m))
-                    .plainRow()
-            }
-
-            if let importError {
-                Label(importError, systemImage: "exclamationmark.triangle.fill")
-                    .textStyle(.footnote)
-                    .foregroundStyle(Color.rm.amber)
-                    .listRowInsets(rowInsets())
-                    .plainRow()
+                if let importError {
+                    Label(importError, systemImage: "exclamationmark.triangle.fill")
+                        .textStyle(.footnote)
+                        .foregroundStyle(Color.rm.amber)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .contentMargins(.top, 0, for: .scrollContent)
-        .contentMargins(.bottom, Spacing.hero, for: .scrollContent)
-        .animation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion), value: contacts.map(\.id))
         .overlay(alignment: .bottom) { undoBar }
         // Tab roots carry no navigation bar, so the title sits at the same height on Circle, Assist and You.
         .toolbar(.hidden, for: .navigationBar)
+        .sensoryFeedback(.impact(weight: .light), trigger: reorders)
         .confirmationDialog("Add a contact", isPresented: $isChoosingSource, titleVisibility: .visible) {
             addOptions
         }
@@ -100,20 +85,9 @@ struct CircleView: View {
 
     // MARK: - Pieces
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: Spacing.s) {
-            // Baseline-aligned, so the title's top stays where `ScreenScaffold` puts every other tab's title.
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .firstTextBaseline, spacing: Spacing.m) {
-                    title
-                    Spacer(minLength: Spacing.s)
-                    myCodeButton
-                }
-                VStack(alignment: .leading, spacing: Spacing.s) {
-                    title
-                    myCodeButton
-                }
-            }
+    private var intro: some View {
+        VStack(alignment: .leading, spacing: Spacing.l) {
+            myCodeButton
             Text(contacts.count > 1
                  ? "We call in this order, then text everyone your location. Hold and drag to change it."
                  : "If you need help, we call your circle in order and text everyone your location.")
@@ -124,35 +98,49 @@ struct CircleView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var title: some View {
-        Text("Your circle")
-            .textStyle(.screenTitle)
-            .foregroundStyle(Color.rm.textPrimary)
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityAddTraits(.isHeader)
-    }
-
     /// Shows the person's own QR code, for someone else to scan into their circle.
     private var myCodeButton: some View {
         Button { isShowingCode = true } label: {
-            // An explicit row at a fixed height: a `Label` here collapsed to its icon and stretched
-            // to the height of the header beside the baseline-aligned title.
             HStack(spacing: Spacing.s) {
                 Image(systemName: "qrcode")
                     .font(.callout.weight(.semibold))
                     .accessibilityHidden(true)
                 Text("Share my code")
                     .textStyle(.headline)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .foregroundStyle(Color.rm.textPrimary)
-            .fixedSize()
             .padding(.horizontal, Spacing.l)
-            .frame(height: Metrics.minHitTarget)
+            .padding(.vertical, Spacing.s)
+            .frame(minHeight: Metrics.minHitTarget)
             .glassCapsule(interactive: true)
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityHint("Shows your code so someone can add you to their circle.")
+    }
+
+    /// Everyone in the call order on one glass surface, divided by hairlines. Hold a row to lift it; the
+    /// others make room on the `fluid` spring as it passes over them.
+    private var people: some View {
+        GlassCard(padding: 0) {
+            VStack(spacing: 0) {
+                ForEach(Array(contacts.enumerated()), id: \.element.id) { index, contact in
+                    row(contact, at: index)
+                        .overlay(alignment: .top) {
+                            if index > 0 {
+                                Rectangle()
+                                    .fill(Color.rm.line)
+                                    .frame(height: Stroke.hairline)
+                                    .padding(.horizontal, Spacing.l)
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                        .staggerReveal(index: index + 1)
+                }
+            }
+        }
+        .animation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion), value: contacts.map(\.id))
     }
 
     private func row(_ contact: EmergencyContact, at index: Int) -> some View {
@@ -161,8 +149,30 @@ struct CircleView: View {
             index: index,
             onEdit: { editing = .editing(contact) },
             onMove: { moveBy(contact, $0) },
-            onRemove: { remove(contact) }
+            onRemove: { remove(contact) },
+            isEmbedded: true
         )
+        .contextMenu {
+            Button("Edit", systemImage: "pencil") { editing = .editing(contact) }
+            if index > 0 {
+                Button("Move up", systemImage: "arrow.up") { moveBy(contact, -1) }
+            }
+            if index < contacts.count - 1 {
+                Button("Move down", systemImage: "arrow.down") { moveBy(contact, 1) }
+            }
+            Button("Remove", systemImage: "trash", role: .destructive) { remove(contact) }
+        }
+        .onDrag {
+            draggingID = contact.id
+            return NSItemProvider(object: contact.id as NSString)
+        } preview: {
+            CircleContactRow(contact: contact, index: index, onEdit: {}, onMove: { _ in }, onRemove: {},
+                             isEmbedded: true)
+                .background(Color.rm.ink, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+        }
+        .onDrop(of: [.text], delegate: ReorderDrop(over: contact.id, dragging: $draggingID) { dragged, over in
+            move(dragged, over: over)
+        })
     }
 
     @ViewBuilder private var footer: some View {
@@ -179,7 +189,8 @@ struct CircleView: View {
             Menu {
                 addOptions
             } label: {
-                GlassCard(padding: 0) {
+                // Interactive glass carries the press, so the label adds no scale of its own.
+                GlassCard(padding: 0, interactive: true) {
                     HStack(spacing: Spacing.m) {
                         if isImporting {
                             ProgressView().tint(Color.rm.textSecondary)
@@ -190,6 +201,7 @@ struct CircleView: View {
                                 .foregroundStyle(Color.rm.pink)
                                 .frame(width: Metrics.avatarSize, height: Metrics.avatarSize)
                                 .background(Circle().fill(Color.rm.pinkSoft))
+                                .accessibilityHidden(true)
                         }
                         VStack(alignment: .leading, spacing: Spacing.xs) {
                             Text("Add a contact")
@@ -200,13 +212,15 @@ struct CircleView: View {
                                 .foregroundStyle(Color.rm.textSecondary)
                                 .contentTransition(.numericText())
                         }
+                        .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
                     }
                     .padding(.horizontal, Spacing.l)
                     .padding(.vertical, Spacing.m)
                 }
+                .contentShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
             }
-            .buttonStyle(PressableCardStyle())
+            .buttonStyle(.plain)
             .disabled(isImporting)
         }
     }
@@ -237,10 +251,6 @@ struct CircleView: View {
         }
     }
 
-    private func rowInsets(top: CGFloat = Spacing.xs, bottom: CGFloat = Spacing.xs) -> EdgeInsets {
-        EdgeInsets(top: top, leading: Spacing.gutter, bottom: bottom, trailing: Spacing.gutter)
-    }
-
     // MARK: - Changes
 
     private func prepareScannedContact(_ code: ContactCode) {
@@ -255,8 +265,15 @@ struct CircleView: View {
     }
 
     private func move(from source: IndexSet, to destination: Int) {
-        Haptics.shared.selection()
+        reorders += 1
         model.update { $0.contacts.move(fromOffsets: source, toOffset: destination) }
+    }
+
+    /// Puts the dragged person in the place of the one they're over.
+    private func move(_ id: String, over targetID: String) {
+        guard let from = contacts.firstIndex(where: { $0.id == id }),
+              let to = contacts.firstIndex(where: { $0.id == targetID }), from != to else { return }
+        move(from: [from], to: to > from ? to + 1 : to)
     }
 
     private func moveBy(_ contact: EmergencyContact, _ step: Int) {
@@ -309,7 +326,30 @@ struct CircleView: View {
     }
 }
 
-/// Press feedback for whole-card buttons: scale 0.97 on the press spring.
+/// Moves the lifted person into each row they pass over, so the order changes under the finger and the
+/// drop only lets go.
+private struct ReorderDrop: DropDelegate {
+    let over: String
+    @Binding var dragging: String?
+    let move: (_ dragged: String, _ over: String) -> Void
+
+    // ponytail: `dragging` is only cleared by a drop on a row; a drag cancelled elsewhere leaves it set until
+    // the next drag replaces it, which matters only if text from another app is dropped on a row meanwhile.
+    func validateDrop(info: DropInfo) -> Bool { dragging != nil }
+
+    func dropEntered(info: DropInfo) {
+        guard let dragging, dragging != over else { return }
+        move(dragging, over)
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+
+    func performDrop(info: DropInfo) -> Bool {
+        dragging = nil
+        return true
+    }
+}
+
 /// One person in the call order, drawn the same on the Circle tab and in setup: position, who they are,
 /// and the drag handle. Tap edits; VoiceOver can move them up or down, or remove them.
 struct CircleContactRow: View {
@@ -319,6 +359,8 @@ struct CircleContactRow: View {
     /// -1 moves up one place, 1 moves down one.
     let onMove: (Int) -> Void
     let onRemove: () -> Void
+    /// Drawn flat, for a row inside a glass group; otherwise the row is its own glass card.
+    var isEmbedded = false
 
     private var linkDetail: String? {
         guard let uid = contact.linkedUID, ArmPayload.Contact.acceptsUID(uid) else { return nil }
@@ -327,25 +369,16 @@ struct CircleContactRow: View {
 
     var body: some View {
         Button(action: onEdit) {
-            // ContactRow brings its own vertical padding when embedded.
-            GlassCard(padding: 0) {
-                HStack(spacing: Spacing.m) {
-                    Text("\(index + 1)")
-                        .textStyle(.telemetryLarge)
-                        .foregroundStyle(index == 0 ? Color.rm.textPrimary : Color.rm.textTertiary)
-                        .contentTransition(.numericText(value: Double(index)))
-                        .frame(minWidth: Spacing.l)
-                    // The whole width, so the linked line stays on one line beside the handle.
-                    ContactRow(name: contact.name, relationship: contact.relationship, statusDetail: linkDetail,
-                               isEmbedded: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Image(systemName: "line.3.horizontal")
-                        .font(.body.weight(.medium))
-                        .foregroundStyle(Color.rm.textTertiary)
+            Group {
+                if isEmbedded {
+                    content
+                } else {
+                    GlassCard(padding: 0) { content }
                 }
-                .padding(.horizontal, Spacing.l)
             }
-            .contentShape(.dragPreview, RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
+            .contentShape(Rectangle())
+            .contentShape(.dragPreview, previewShape)
+            .contentShape(.contextMenuPreview, previewShape)
         }
         .buttonStyle(PressableCardStyle())
         .accessibilityElement(children: .ignore)
@@ -357,8 +390,32 @@ struct CircleContactRow: View {
         .accessibilityAction(named: "Move down") { onMove(1) }
         .accessibilityAction(named: "Remove") { onRemove() }
     }
+
+    private var previewShape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: isEmbedded ? Radius.control : Radius.card, style: .continuous)
+    }
+
+    private var content: some View {
+        // ContactRow brings its own vertical padding when embedded.
+        HStack(spacing: Spacing.m) {
+            Text("\(index + 1)")
+                .textStyle(.telemetryLarge)
+                .foregroundStyle(index == 0 ? Color.rm.textPrimary : Color.rm.textTertiary)
+                .contentTransition(.numericText(value: Double(index)))
+                .frame(minWidth: Spacing.l)
+            // The whole width, so the linked line stays on one line beside the handle.
+            ContactRow(name: contact.name, relationship: contact.relationship, statusDetail: linkDetail,
+                       isEmbedded: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Image(systemName: "line.3.horizontal")
+                .font(.body.weight(.medium))
+                .foregroundStyle(Color.rm.textTertiary)
+        }
+        .padding(.horizontal, Spacing.l)
+    }
 }
 
+/// Press feedback for whole-card buttons: scale 0.97 on the press spring.
 struct PressableCardStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -367,13 +424,6 @@ struct PressableCardStyle: ButtonStyle {
             .scaleEffect(configuration.isPressed && !reduceMotion ? Motion.pressScale : 1)
             .opacity(configuration.isPressed ? Metrics.pressedOpacity : 1)
             .animation(Motion.resolved(Motion.press, reduceMotion: reduceMotion), value: configuration.isPressed)
-    }
-}
-
-extension View {
-    /// A list row with no background or separator, so the card is all you see.
-    func plainRow() -> some View {
-        listRowBackground(Color.clear).listRowSeparator(.hidden)
     }
 }
 
