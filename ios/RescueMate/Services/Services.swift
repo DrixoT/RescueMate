@@ -64,6 +64,9 @@ protocol CloudPush: Sendable {
     /// The medical details that person shared with this alert. `nil` when they shared none, or once the
     /// emergency is no longer alerting (the server refuses the read then); never worth waiting for.
     func incomingMedical(ownerUID: String, emergencyID: String) async -> IncomingMedical?
+    /// Yields once and ends when that person's emergency is resolved (they marked themselves safe). Ends
+    /// without yielding when it can no longer be read or the consumer stops.
+    func incomingResolved(ownerUID: String, emergencyID: String) -> AsyncStream<Void>
 }
 
 // MARK: - Alerting

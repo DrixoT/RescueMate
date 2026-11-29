@@ -111,6 +111,26 @@ final class FirebasePush: NSObject, CloudPush, @preconcurrency MessagingDelegate
         }
     }
 
+    func incomingResolved(ownerUID: String, emergencyID: String) -> AsyncStream<Void> {
+        AsyncStream { continuation in
+            guard IncomingEmergency.isUID(ownerUID), IncomingEmergency.isEmergencyID(emergencyID) else {
+                return continuation.finish()
+            }
+            let document = Firestore.firestore().document("users/\(ownerUID)/emergencies/\(emergencyID)")
+            // Removed once, from the stream's termination; `remove()` is safe from any thread.
+            nonisolated(unsafe) let listener = document.addSnapshotListener { snapshot, error in
+                if let error {
+                    FirebaseCloud.log.error("Incoming emergency watch ended: \((error as NSError).code, privacy: .public)")
+                    return continuation.finish()
+                }
+                guard snapshot?.data()?["status"] as? String == "resolved" else { return }
+                continuation.yield()
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in listener.remove() }
+        }
+    }
+
     /// The two ids of an `emergencyAlert` push; `nil` for anything else.
     static func incoming(from userInfo: [AnyHashable: Any]) -> NotificationAction? {
         guard userInfo["kind"] as? String == "emergencyAlert",

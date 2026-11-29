@@ -21,6 +21,8 @@ before(async () => {
     await setDoc(doc(db, "users/owner/emergencies/e2/shared/medical"), { bloodType: "O+" });
     await setDoc(doc(db, "users/owner/emergencies/ended"), { status: "resolved", linkedUids: ["friend"] });
     await setDoc(doc(db, "users/owner/emergencies/ended/shared/medical"), { bloodType: "O+" });
+    await setDoc(doc(db, "users/owner/emergencies/unreached"), { status: "failed", linkedUids: ["friend"] });
+    await setDoc(doc(db, "users/owner/emergencies/unreached/shared/medical"), { bloodType: "O+" });
     await setDoc(doc(db, "users/owner/private/limits"), { arms: [] });
     await setDoc(doc(db, "users/owner/devices/d1"), { token: "t" });
     await setDoc(doc(db, "smsRoutes/abc"), { uid: "owner" });
@@ -82,9 +84,10 @@ test("a linked contact may get the alerting emergency by path, and nothing else"
   await assertFails(getDoc(doc(db, "users/owner")));
 });
 
-test("a linked contact reads the shared medical details only while the emergency is alerting", async () => {
+test("a linked contact reads the shared medical details only while the owner still needs help", async () => {
   const friend = env.authenticatedContext("friend").firestore();
   await assertSucceeds(getDoc(doc(friend, "users/owner/emergencies/e1/shared/medical")));
+  await assertSucceeds(getDoc(doc(friend, "users/owner/emergencies/unreached/shared/medical"))); // nobody else was reached
   await assertFails(getDoc(doc(friend, "users/owner/emergencies/e2/shared/medical"))); // only armed
   await assertSucceeds(getDoc(doc(friend, "users/owner/emergencies/ended"))); // may see that it ended
   await assertFails(getDoc(doc(friend, "users/owner/emergencies/ended/shared/medical"))); // but no longer the details

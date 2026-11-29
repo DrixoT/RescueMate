@@ -45,15 +45,17 @@ service cloud.firestore {
         }
         // What the owner chose to share with the people alerted (medical
         // details). A linked contact may fetch it by path only while the
-        // emergency is alerting; once it ends the read is refused again.
+        // owner still needs help: alerting, or failed (nobody was reached by
+        // call or text, so the person with the app is the help). Once the
+        // owner is safe the read is refused again.
         match /shared/{docId} {
           allow read: if isOwner(uid);
-          allow get: if request.auth != null && isAlertingFor(request.auth.uid);
+          allow get: if request.auth != null && needsHelpFrom(request.auth.uid);
         }
 
-        function isAlertingFor(viewer) {
+        function needsHelpFrom(viewer) {
           let emergency = get(/databases/$(database)/documents/users/$(uid)/emergencies/$(emergencyId)).data;
-          return emergency.status == 'alerting' && viewer in emergency.linkedUids;
+          return emergency.status in ['alerting', 'failed'] && viewer in emergency.linkedUids;
         }
       }
     }

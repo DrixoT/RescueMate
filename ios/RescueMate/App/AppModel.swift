@@ -14,7 +14,10 @@ struct IncomingAlert: Identifiable, Equatable {
     var location: Coordinate?
     var receivedAt: Date
     /// What they chose to share for this alert; loaded after the alert is on screen, so it may arrive late.
+    /// Cleared when they mark themselves safe: it is shared for as long as they need help.
     var medical: IncomingMedical?
+    /// They marked themselves safe while this alert was open.
+    var isResolved = false
 }
 
 /// One thing that stops RescueMate from working fully, with what fixes it.
@@ -58,7 +61,10 @@ final class AppModel {
     /// `false` after the last cloud sync failed. The phone's copy is still what alerts use.
     private(set) var isBackedUp = true
     private(set) var location: Coordinate?
-    var incomingAlert: IncomingAlert?
+    var incomingAlert: IncomingAlert? {
+        didSet { if incomingAlert?.id != oldValue?.id { incomingWatch?.cancel() } }
+    }
+    @ObservationIgnored private var incomingWatch: Task<Void, Never>?
 
     var selectedTab: MainTab = .guard
     var guardPath: [GuardRoute] = []
@@ -282,12 +288,27 @@ final class AppModel {
                 else { return }
                 // A second push for the same alert keeps what is already on screen.
                 if incomingAlert?.id == alert.id { alert.medical = incomingAlert?.medical }
+                let isNew = incomingAlert?.id != alert.id
                 incomingAlert = alert
+                if isNew { watchIncoming(alert, ownerUID: ownerUID, emergencyID: emergencyID) }
                 // Never in front of the alert: shown only if that alert is still the one on screen.
                 guard alert.medical == nil,
                       let medical = await env.push.incomingMedical(ownerUID: ownerUID, emergencyID: emergencyID),
-                      incomingAlert?.id == alert.id else { return }
+                      incomingAlert?.id == alert.id, incomingAlert?.isResolved == false else { return }
                 incomingAlert?.medical = medical
+            }
+        }
+    }
+
+    /// While an incoming alert is open: once its sender is safe the screen says so and their medical details
+    /// go, since they were shared for as long as they needed help. Stops when the alert is closed or replaced.
+    private func watchIncoming(_ alert: IncomingAlert, ownerUID: String, emergencyID: String) {
+        let resolved = env.push.incomingResolved(ownerUID: ownerUID, emergencyID: emergencyID)
+        incomingWatch = Task { [weak self] in
+            for await _ in resolved {
+                guard let self, !Task.isCancelled, incomingAlert?.id == alert.id else { return }
+                incomingAlert?.medical = nil
+                incomingAlert?.isResolved = true
             }
         }
     }

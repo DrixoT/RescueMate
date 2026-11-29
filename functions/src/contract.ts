@@ -95,7 +95,7 @@ export interface EmergencyPerson {
   name: string;
   /**
    * Spoken on calls, and readable by linked contacts in the app while the
-   * emergency is alerting (see EmergencySharedMedical). Never texted or
+   * owner still needs help (see EmergencySharedMedical). Never texted or
    * pushed. Send only what the user agreed to share with their contacts.
    */
   medical?: EmergencyMedical;
@@ -274,7 +274,8 @@ export interface EmergencyPrivateDocument {
  * `users/{ownerUid}/emergencies/{id}/shared/medical`. Written when arming if
  * the request carried medical details and at least one contact is linked.
  * The owner may read it; a linked contact may get it by path only while the
- * emergency is alerting. Absent when nothing was shared.
+ * emergency is alerting or failed (the owner still needs help), never once
+ * it is resolved. Absent when nothing was shared.
  */
 export type EmergencySharedMedical = EmergencyMedical;
 
