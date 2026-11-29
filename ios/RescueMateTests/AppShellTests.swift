@@ -41,6 +41,29 @@ import RescueMateCore
         #expect(fixes[.noContacts] == nil, "the persona has a circle")
     }
 
+    @Test func neverHavingPairedASensorIsNotAProblem() async {
+        let model = AppModel(env: .preview(attention: true))
+        await model.start()
+        #expect(model.sensor == .none)
+        #expect(!model.readiness.contains { $0.id == .sensor })
+    }
+
+    @Test func aPairedSensorThatDroppedIsAProblem() async {
+        var env = AppEnvironment.preview()
+        env.heartRate = FixedHeartRate(state: .lost(PreviewHeartRate.sensor), radioState: .ready)
+        let model = AppModel(env: env)
+        await model.start()
+        #expect(await eventually { model.readiness.contains { $0.id == .sensor && $0.fix == .connectSensor } })
+    }
+
+    @Test func bluetoothOffWithAPairedSensorIsAProblem() async {
+        var env = AppEnvironment.preview()
+        env.heartRate = FixedHeartRate(state: .lost(PreviewHeartRate.sensor), radioState: .off)
+        let model = AppModel(env: env)
+        await model.start()
+        #expect(await eventually { model.readiness.contains { $0.id == .sensor && $0.title == "Bluetooth is off" } })
+    }
+
     @Test func aFreshInstallAsksForACircle() async {
         var env = AppEnvironment.preview()
         env.initialSnapshot = AppSnapshot(hasSeenOnboarding: true)
@@ -51,16 +74,42 @@ import RescueMateCore
     }
 }
 
+/// Waits up to a second for `condition`.
+@MainActor private func eventually(_ condition: () -> Bool) async -> Bool {
+    for _ in 0..<100 {
+        if condition() { return true }
+        try? await Task.sleep(for: .milliseconds(10))
+    }
+    return condition()
+}
+
+/// A sensor that stays in one state.
+private struct FixedHeartRate: HeartRateService {
+    var state: SensorConnection
+    var radioState: BluetoothRadio
+    func scan() -> AsyncStream<[HeartRateSensor]> { AsyncStream { $0.finish() } }
+    func connect(_ sensor: HeartRateSensor) async throws {}
+    func forget() async {}
+    func connection() -> AsyncStream<SensorConnection> { AsyncStream { $0.yield(state) } }
+    func radio() -> AsyncStream<BluetoothRadio> { AsyncStream { $0.yield(radioState) } }
+    func heartRates() -> AsyncStream<HeartRateSample?> { AsyncStream { $0.finish() } }
+}
+
+/// The backend is unreachable: every call fails and can be retried.
+private struct OfflineDispatcher: AlertDispatcher {
+    struct Offline: Error {}
+    func arm(_ request: ArmRequest, senderName: String, circle: [EmergencyContact], medical: MedicalProfile?) async throws {
+        throw Offline()
+    }
+    func cancel(eventID: String) async throws { throw Offline() }
+    func alertNow(eventID: String) async throws { throw Offline() }
+    func updateLocation(eventID: String, _ location: Coordinate) async throws { throw Offline() }
+    func resolve(eventID: String, outcome: EmergencyOutcome) async throws { throw Offline() }
+    func status(eventID: String, circle: [EmergencyContact]) -> AsyncStream<[ContactAttempt]> { AsyncStream { _ in } }
+}
+
 @MainActor
 @Suite struct Coordinator {
-    /// Waits up to a second for `condition`.
-    private func eventually(_ condition: () -> Bool) async -> Bool {
-        for _ in 0..<100 {
-            if condition() { return true }
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-        return condition()
-    }
 
     @Test func aCountdownSavedBeforeADeadlineThatHasPassedRestoresAsAlerting() async {
         var env = AppEnvironment.preview()
@@ -85,5 +134,77 @@ import RescueMateCore
         #expect(model.data.history.first?.outcome == .cancelled)
         model.emergency.dismiss()
         #expect(await eventually { model.emergency.state.isIdle })
+    }
+}
+
+@MainActor
+@Suite struct Truthful {
+    @Test func theArmedLocationIsSharedAndClearedWhenTheEmergencyEnds() async {
+        let model = AppModel(env: .preview())
+        await model.start()
+        #expect(model.location != nil)
+        model.emergency.triggerSOS()
+        #expect(await eventually { model.emergency.lastSharedLocation != nil })
+        #expect(model.emergency.lastSharedLocation?.eventID == model.emergency.state.event?.id)
+        #expect(model.emergency.lastSharedLocation?.coordinate == model.emergency.state.event?.location)
+        model.emergency.imOK()
+        #expect(await eventually { model.emergency.state.resolutionDelivery == .delivered })
+        #expect(model.emergency.lastSharedLocation == nil)
+    }
+
+    @Test func anUnacknowledgedLocationIsNeverShared() async {
+        var env = AppEnvironment.preview()
+        env.alerts = OfflineDispatcher()
+        let model = AppModel(env: env)
+        await model.start()
+        model.emergency.triggerSOS()
+        #expect(await eventually {
+            if case .countdown(_, _, .failing) = model.emergency.state { true } else { false }
+        })
+        #expect(model.emergency.lastSharedLocation == nil)
+    }
+
+    @Test func aCancelThatCannotBeDeliveredSaysItIsBeingRetried() async {
+        var env = AppEnvironment.preview()
+        env.alerts = OfflineDispatcher()
+        let model = AppModel(env: env)
+        await model.start()
+        model.emergency.triggerSOS()
+        #expect(await eventually { if case .countdown = model.emergency.state { true } else { false } })
+        model.emergency.imOK()
+        #expect(await eventually { model.emergency.state.resolutionDelivery == .retrying(attempts: 1) })
+        #expect(model.emergency.outbox.map(\.delivery) == [.retrying(attempts: 1)])
+    }
+
+    @Test func theNotificationsImOKCancelsOnlyItsOwnRunningCountdown() async {
+        let model = AppModel(env: .preview())
+        await model.start()
+        model.emergency.triggerSOS()
+        #expect(await eventually { if case .countdown = model.emergency.state { true } else { false } })
+        let id = model.emergency.state.event?.id ?? ""
+        model.handle(.imOK(eventID: "another"))
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(model.emergency.state.resolutionDelivery == nil)
+        model.handle(.imOK(eventID: id))
+        #expect(await eventually {
+            if case .resolved(_, .cancelled, _, _) = model.emergency.state { true } else { false }
+        })
+    }
+
+    @Test func noNotificationActionMarksThemSafeOnceAlerting() async {
+        let model = AppModel(env: .preview())
+        await model.start()
+        model.emergency.triggerSOS()
+        #expect(await eventually { if case .countdown = model.emergency.state { true } else { false } })
+        model.emergency.alertNow()
+        #expect(await eventually { if case .alerting = model.emergency.state { true } else { false } })
+        model.handle(.imOK(eventID: model.emergency.state.event?.id ?? ""))
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(await eventually { if case .alerting = model.emergency.state { true } else { false } })
+    }
+
+    @Test func onlineSpeechLeavesThePhoneAndOnDeviceSpeechDoesNot() {
+        #expect(AssistantMode.onDevice.speechDestination == .staysOnDevice)
+        #expect(AssistantMode.online.speechDestination == .voiceProvider(name: "ElevenLabs"))
     }
 }
