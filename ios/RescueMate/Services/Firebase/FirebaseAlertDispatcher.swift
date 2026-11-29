@@ -13,6 +13,7 @@ final class FirebaseAlertDispatcher: AlertDispatcher {
     nonisolated private struct Reply: Decodable, Sendable { var status: String }
 
     private let backend = Backend()
+    private var watches: [String: ProgressWatch] = [:]
 
     func arm(_ request: ArmRequest, senderName: String, circle: [EmergencyContact], medical: MedicalProfile?) async throws {
         guard let payload = ArmPayload(request, senderName: senderName, circle: circle, medical: medical,
@@ -46,11 +47,20 @@ final class FirebaseAlertDispatcher: AlertDispatcher {
     }
 
     func status(eventID: String, circle: [EmergencyContact]) -> AsyncStream<[ContactAttempt]> {
-        AsyncStream { continuation in
-            let watch = ProgressWatch(eventID: eventID.lowercased(), circle: circle) { continuation.yield($0) }
-            watch.start()
-            continuation.onTermination = { _ in Task { @MainActor in watch.stop() } }
-        }
+        progress(eventID) { $0.alertProgress(circle: circle) }
+    }
+
+    func allClear(eventID: String, circle: [EmergencyContact]) -> AsyncStream<AllClearProgress> {
+        progress(eventID) { $0.allClearProgress(circle: circle) }
+    }
+
+    private func progress<Value: Equatable & Sendable>(
+        _ eventID: String, project: @escaping (ProgressWatch) -> Value?
+    ) -> AsyncStream<Value> {
+        let id = eventID.lowercased()
+        let watch = watches[id] ?? ProgressWatch(eventID: id)
+        watches[id] = watch
+        return watch.stream(project: project) { [weak self] in self?.watches[id] = nil }
     }
 }
 
@@ -59,8 +69,7 @@ final class FirebaseAlertDispatcher: AlertDispatcher {
 /// A listener error is logged by its code and every listener restarts after a growing pause.
 private final class ProgressWatch {
     private let eventID: String
-    private let circle: [EmergencyContact]
-    private let emit: ([ContactAttempt]) -> Void
+    private var observers: [UUID: (ProgressWatch) -> Void] = [:]
     private var listeners: [any ListenerRegistration] = []
     private var restart: Task<Void, Never>?
     private var failures = 0
@@ -68,17 +77,41 @@ private final class ProgressWatch {
 
     private var status: String?
     private var failureReason: String?
-    private var armedPhones: [String]?
+    private var armedContacts: [EmergencyContact]?
     private var attempts: [RemoteAttempt] = []
-    private var last: [ContactAttempt]?
 
-    init(eventID: String, circle: [EmergencyContact], emit: @escaping ([ContactAttempt]) -> Void) {
+    init(eventID: String) {
         self.eventID = eventID
-        self.circle = circle
-        self.emit = emit
     }
 
-    func start() {
+    func stream<Value: Equatable & Sendable>(project: @escaping (ProgressWatch) -> Value?,
+                                            onIdle: @escaping @MainActor () -> Void) -> AsyncStream<Value> {
+        let (stream, continuation) = AsyncStream.makeStream(of: Value.self)
+        let key = UUID()
+        let needsStart = observers.isEmpty
+        var last: Value?
+        let observe: (ProgressWatch) -> Void = { watch in
+            guard let value = project(watch), value != last else { return }
+            last = value
+            continuation.yield(value)
+        }
+        observers[key] = observe
+        continuation.onTermination = { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.observers[key] = nil
+                if self.observers.isEmpty {
+                    self.stop()
+                    onIdle()
+                }
+            }
+        }
+        observe(self)
+        if needsStart { start() }
+        return stream
+    }
+
+    private func start() {
         guard !isStopped else { return }
         guard let uid = try? FirebaseCloud.uid() else { return scheduleRestart() }
         let emergency = Firestore.firestore().document("users/\(uid)/emergencies/\(eventID)")
@@ -98,13 +131,17 @@ private final class ProgressWatch {
             emergency.collection("private").document("dispatch").addSnapshotListener { [weak self] snapshot, error in
                 guard let self, self.accept(error) else { return }
                 let contacts = snapshot?.data()?["contacts"] as? [[String: Any]]
-                armedPhones = contacts?.compactMap { $0["phone"] as? String }
+                armedContacts = contacts?.enumerated().map { index, fields in
+                    EmergencyContact(id: "armed-\(index)", name: fields["name"] as? String ?? "A contact",
+                                     phone: fields["phone"] as? String ?? "",
+                                     relationship: fields["relationship"] as? String ?? "")
+                }
                 publish()
             },
         ]
     }
 
-    func stop() {
+    private func stop() {
         isStopped = true
         restart?.cancel()
         detach()
@@ -117,6 +154,7 @@ private final class ProgressWatch {
 
     /// `false` (and a restart scheduled) when a listener failed.
     private func accept(_ error: (any Error)?) -> Bool {
+        guard !isStopped else { return false }
         guard let error else {
             failures = 0
             return true
@@ -140,12 +178,19 @@ private final class ProgressWatch {
     }
 
     private func publish() {
-        guard let status, let armedPhones,
-              let progress = EmergencyProgress.attempts(status: status, armedPhones: armedPhones, circle: circle,
-                                                        attempts: attempts, failureReason: failureReason,
-                                                        at: .now),
-              progress != last else { return }
-        last = progress
-        emit(progress)
+        for observe in observers.values { observe(self) }
+    }
+
+    func alertProgress(circle: [EmergencyContact]) -> [ContactAttempt]? {
+        guard let status, let armedContacts else { return nil }
+        return EmergencyProgress.attempts(status: status, armedPhones: armedContacts.map(\.phone), circle: circle,
+                                          attempts: attempts, failureReason: failureReason, at: .now)
+    }
+
+    func allClearProgress(circle: [EmergencyContact]) -> AllClearProgress? {
+        guard let armedContacts else { return nil }
+        // Keep the armed name and number available even if the contact changed after the alert began.
+        return AllClearProgress(armedPhones: armedContacts.map(\.phone), circle: circle + armedContacts,
+                                attempts: attempts)
     }
 }

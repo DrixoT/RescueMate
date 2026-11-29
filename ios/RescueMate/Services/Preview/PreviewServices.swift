@@ -6,14 +6,15 @@ import RescueMateCore
 
 extension AppEnvironment {
     /// `attention` turns off what Guard's readiness list reports (location, notifications) and unpairs the sensor.
-    static func preview(signedIn: Bool = true, attention: Bool = false) -> AppEnvironment {
+    static func preview(signedIn: Bool = true, attention: Bool = false,
+                        allClearPartiallyFails: Bool = false) -> AppEnvironment {
         let denied: Set<Permission> = attention ? [.location, .notifications] : []
         return AppEnvironment(
             store: LocalStore(directory: .temporaryDirectory.appending(path: "preview-\(UUID().uuidString)")),
             initialSnapshot: PreviewPersona.snapshot,
             auth: PreviewAuth(signedIn: signedIn),
             cloud: PreviewCloudSync(),
-            alerts: PreviewAlertDispatcher(),
+            alerts: PreviewAlertDispatcher(allClearPartiallyFails: allClearPartiallyFails),
             push: PreviewPush(),
             location: PreviewLocation(granted: attention ? .denied : .always),
             motion: PreviewMotion(),
@@ -78,9 +79,14 @@ struct PreviewCloudSync: CloudSync {
 /// Walks the circle the way the backend will: at the deadline everyone is queued, the first contact is
 /// called and answers, and the rest are texted.
 final class PreviewAlertDispatcher: AlertDispatcher {
+    private let allClearPartiallyFails: Bool
     private var circles: [String: [EmergencyContact]] = [:]
     private var runs: [String: Task<Void, Never>] = [:]
     private var statuses: [String: Broadcast<[ContactAttempt]>] = [:]
+
+    init(allClearPartiallyFails: Bool) {
+        self.allClearPartiallyFails = allClearPartiallyFails
+    }
 
     func arm(_ request: ArmRequest, senderName: String, circle: [EmergencyContact], medical: MedicalProfile?) async throws {
         circles[request.eventID] = circle
@@ -93,6 +99,28 @@ final class PreviewAlertDispatcher: AlertDispatcher {
     func resolve(eventID: String, outcome: EmergencyOutcome) async throws { runs[eventID]?.cancel() }
     func status(eventID: String, circle: [EmergencyContact]) -> AsyncStream<[ContactAttempt]> {
         broadcast(eventID).stream()
+    }
+
+    func allClear(eventID: String, circle: [EmergencyContact]) -> AsyncStream<AllClearProgress> {
+        let contacts = circles[eventID] ?? circle
+        let failedID = allClearPartiallyFails ? contacts.last?.id : nil
+        return AsyncStream { continuation in
+            continuation.yield(AllClearProgress(receipts: contacts.map {
+                AllClearReceipt(contactID: $0.id, state: .sending, contact: $0)
+            }))
+            let task = Task {
+                try? await Task.sleep(for: .milliseconds(750))
+                guard !Task.isCancelled else { return }
+                let receipts = contacts.map { contact in
+                    let state: AllClearReceipt.State = contact.id == failedID
+                        ? .failed(reason: "The carrier couldn't send the text.") : .sent
+                    return AllClearReceipt(contactID: contact.id, state: state, contact: contact)
+                }
+                continuation.yield(AllClearProgress(receipts: receipts))
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
     }
 
     private func broadcast(_ eventID: String) -> Broadcast<[ContactAttempt]> {

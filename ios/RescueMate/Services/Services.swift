@@ -88,6 +88,8 @@ protocol AlertDispatcher: Sendable {
     /// Live progress of each person in the circle, named from `circle`. Yields once the backend is alerting
     /// (also when its clock reached the deadline first) and when it gave up; ends when the consumer stops.
     func status(eventID: String, circle: [EmergencyContact]) -> AsyncStream<[ContactAttempt]>
+    /// Live progress of the all-clear texts after the backend accepts marking the emergency safe.
+    func allClear(eventID: String, circle: [EmergencyContact]) -> AsyncStream<AllClearProgress>
 }
 
 // MARK: - Sensors
