@@ -23,7 +23,7 @@ public struct IncomingAlert: Identifiable, Equatable, Sendable {
     public var ownerUID: String
     public var senderName: String
     public var kind: TriggerKind
-    /// Where they were at the last checked read. Its timestamp is never later than the write that carried it.
+    /// Where they were at the last checked read, with the fix's own time (`IncomingEmergency.location`).
     public var location: Coordinate?
     /// When their circle started being alerted, by the server's clock: the incident's time, however late the
     /// alert is opened.
@@ -75,7 +75,7 @@ public struct IncomingAlert: Identifiable, Equatable, Sendable {
                 isResolved = true
                 shared = nil
             }
-            follow(emergency.location, writtenAt: emergency.updatedAt)
+            location = emergency.location
         case .unverified:
             isLive = false
         case .lost:
@@ -83,17 +83,6 @@ public struct IncomingAlert: Identifiable, Equatable, Sendable {
             isLost = true
             shared = nil
         }
-    }
-
-    /// A fix that moved takes the time of the write that carried it (the server keeps no time per fix); one
-    /// that did not keeps its own, since `updatedAt` also moves for a contact's response.
-    private mutating func follow(_ next: Coordinate?, writtenAt: Date?) {
-        guard let next else { return location = nil }
-        if let location, location.latitude == next.latitude, location.longitude == next.longitude,
-           location.accuracy == next.accuracy { return }
-        var moved = next
-        if let writtenAt, writtenAt > next.timestamp { moved.timestamp = writtenAt }
-        location = moved
     }
 }
 

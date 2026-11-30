@@ -23,23 +23,41 @@ import Testing
 
     @Test func incomingAlertFollowsLocationAndPreservesOriginalIncidentAndFixAge() throws {
         // Opened hours later: the incident's time is the server's, not when the alert was opened.
-        var alert = try #require(IncomingAlert(read(["updatedAt": Date(timeIntervalSince1970: 9_000)]), isLive: true))
+        let armedFix = Date(timeIntervalSince1970: 1_001)
+        var alert = try #require(IncomingAlert(read(["updatedAt": Date(timeIntervalSince1970: 9_000),
+            "location": ["latitude": 37.8, "longitude": -122.4, "accuracy": 9.0, "at": armedFix]]), isLive: true))
         #expect(alert.alertedAt == alerting)
-        // The first read cannot say when its location was written, only that it was not before the arm.
-        #expect(alert.location?.timestamp == created)
+        // Each stored fix carries the server's time of accepting it.
+        #expect(alert.location?.timestamp == armedFix)
 
-        // A response bumps `updatedAt` without a new fix: the fix keeps its age.
-        alert.apply(.server(read(["updatedAt": Date(timeIntervalSince1970: 9_100)])))
-        #expect(alert.location?.timestamp == created)
-        #expect(alert.location?.latitude == 37.8)
-
-        // They moved: the screen follows, and the fix is as old as the write that carried it.
+        // They moved: the screen follows, with the fix's own time.
         let moved = Date(timeIntervalSince1970: 9_200)
-        alert.apply(.server(read(["location": ["latitude": 37.81, "longitude": -122.41, "accuracy": 5.0],
+        alert.apply(.server(read(["location": ["latitude": 37.81, "longitude": -122.41, "accuracy": 5.0, "at": moved],
                                   "updatedAt": moved])))
         #expect(alert.location == Coordinate(latitude: 37.81, longitude: -122.41, accuracy: 5, timestamp: moved))
         #expect(alert.alertedAt == alerting)
         #expect(alert.isLive)
+    }
+
+    /// sol 12: the rescuer saw L0, lost the connection; L1 was stored at t=100; a contact's response wrote the
+    /// document at t=500. The reconnect delivers one coalesced snapshot: L1 with `updatedAt` 500. The fix is as
+    /// old as L1, never as new as the unrelated write.
+    @Test func aCoalescedSnapshotAfterAReconnectKeepsTheFixsOwnTime() throws {
+        let l0 = ["latitude": 37.8, "longitude": -122.4, "accuracy": 9.0, "at": created] as [String: Any]
+        var alert = try #require(IncomingAlert(read(["location": l0]), isLive: true))
+        alert.apply(.unverified)
+        let l1At = Date(timeIntervalSince1970: 1_100)
+        alert.apply(.server(read(["location": ["latitude": 37.9, "longitude": -122.5, "accuracy": 6.0, "at": l1At],
+                                  "updatedAt": Date(timeIntervalSince1970: 1_500)])))
+        #expect(alert.location == Coordinate(latitude: 37.9, longitude: -122.5, accuracy: 6, timestamp: l1At))
+
+        // An older server stores no time with the fix: it is dated by the emergency's creation, the earliest it
+        // can have been stored, never by `updatedAt`.
+        var older = try #require(IncomingAlert(read(), isLive: true))
+        #expect(older.location?.timestamp == created)
+        older.apply(.server(read(["location": ["latitude": 37.9, "longitude": -122.5, "accuracy": 6.0],
+                                  "updatedAt": Date(timeIntervalSince1970: 1_500)])))
+        #expect(older.location == Coordinate(latitude: 37.9, longitude: -122.5, accuracy: 6, timestamp: created))
     }
 
     @Test func incomingWatchFailureCannotLeaveMedicalIDPresentedAsCurrentlyShared() throws {
