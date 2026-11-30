@@ -94,8 +94,13 @@ export const resolveEmergency = callable((uid, data) => callables.resolveEmergen
 export const registerDevice = callable((uid, data) => callables.registerDevice(deps(), uid, data), { spends: true });
 
 export const getConversationToken = callable(async (uid, data) => {
-  await callables.takeConversationSlot(deps(), uid, data);
-  return { token: await elevenLabsToken(ELEVENLABS_API_KEY.value(), ELEVENLABS_AGENT_ID.value()) };
+  const slot = await callables.takeConversationSlot(deps(), uid, data);
+  try {
+    return { token: await elevenLabsToken(ELEVENLABS_API_KEY.value(), ELEVENLABS_AGENT_ID.value()) };
+  } catch (error) {
+    await callables.giveBackConversationSlot(deps(), uid, slot).catch(() => undefined);
+    throw error;
+  }
 }, { secrets: [ELEVENLABS_API_KEY, ELEVENLABS_AGENT_ID], spends: true });
 
 export const deleteMyData = callable(async (uid, data) => {

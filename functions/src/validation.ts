@@ -145,17 +145,30 @@ export function armFrom(value: unknown, now: number): ArmEmergencyRequest {
   if (new Set(contacts.map(({ phone }) => phone)).size !== contacts.length) invalid("contacts: duplicate phone");
   // One unusable saved number must not silence the rest of the circle.
   if (!contacts.some(({ phone }) => isDialable(phone))) invalid("contact phone");
-  const locale = text(input.locale, 35, "locale");
-  try {
-    Intl.getCanonicalLocales(locale);
-  } catch {
-    invalid("locale");
-  }
+  const locale = localeFrom(input.locale);
   const location = usableLocation(input.location);
   return {
     id, trigger, deadline, contacts, person: personFrom(input.person), locale,
     ...(location ? { location } : {}),
   };
+}
+
+const DEFAULT_LOCALE = "en-US";
+
+/**
+ * The language and region of the phone's locale, for the call and text copy. Never a reason to refuse an
+ * emergency: missing, overlong or unparseable becomes the default; extensions (calendar, hour cycle, units)
+ * are dropped.
+ */
+export function localeFrom(value: unknown): string {
+  if (typeof value !== "string" || !value.trim() || value.length > 200) return DEFAULT_LOCALE;
+  try {
+    const locale = new Intl.Locale(value.trim());
+    const tag = locale.region ? `${locale.language}-${locale.region}` : locale.language;
+    return /^[a-z]{2,3}(-[A-Z]{2}|-\d{3})?$/.test(tag) ? tag : DEFAULT_LOCALE;
+  } catch {
+    return DEFAULT_LOCALE;
+  }
 }
 
 export function resolveFrom(value: unknown): ResolveEmergencyRequest {

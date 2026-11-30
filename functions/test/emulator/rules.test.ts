@@ -15,7 +15,18 @@ before(async () => {
   });
   await env.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore();
-    await setDoc(doc(db, "users/owner/emergencies/e1"), { status: "alerting", linkedUids: ["friend"], location: { latitude: 1, longitude: 2 } });
+    const later = Timestamp.fromMillis(Date.now() + 86_400_000);
+    await setDoc(doc(db, "users/owner/emergencies/e1"), {
+      status: "alerting", linkedUids: ["friend"], location: { latitude: 1, longitude: 2 }, expiresAt: later,
+    });
+    // Alerting for longer than its retention: what it shares is no longer readable, even before TTL removes it.
+    await setDoc(doc(db, "users/owner/emergencies/stale"), {
+      status: "alerting", linkedUids: ["friend"], expiresAt: Timestamp.fromMillis(Date.now() - 1000),
+    });
+    await setDoc(doc(db, "users/owner/emergencies/stale/shared/medical"), { bloodType: "O+" });
+    // Written before alerting started to carry a retention deadline.
+    await setDoc(doc(db, "users/owner/emergencies/undated"), { status: "alerting", linkedUids: ["friend"] });
+    await setDoc(doc(db, "users/owner/emergencies/undated/shared/medical"), { bloodType: "O+" });
     await setDoc(doc(db, "users/owner/emergencies/e2"), { status: "armed", linkedUids: ["friend"] });
     await setDoc(doc(db, "users/owner/emergencies/e1/attempts/sms-0"), { status: "queued" });
     await setDoc(doc(db, "users/owner/emergencies/e1/private/dispatch"), { contacts: [] });
@@ -23,7 +34,7 @@ before(async () => {
     await setDoc(doc(db, "users/owner/emergencies/e2/shared/medical"), { bloodType: "O+" });
     await setDoc(doc(db, "users/owner/emergencies/ended"), { status: "resolved", linkedUids: ["friend"] });
     await setDoc(doc(db, "users/owner/emergencies/ended/shared/medical"), { bloodType: "O+" });
-    await setDoc(doc(db, "users/owner/emergencies/unreached"), { status: "failed", linkedUids: ["friend"] });
+    await setDoc(doc(db, "users/owner/emergencies/unreached"), { status: "failed", linkedUids: ["friend"], expiresAt: later });
     await setDoc(doc(db, "users/owner/emergencies/unreached/shared/medical"), { bloodType: "O+" });
     await setDoc(doc(db, "users/owner/private/limits"), { arms: [] });
     await setDoc(doc(db, "users/owner/devices/d1"), { token: "t" });
@@ -95,6 +106,8 @@ test("a linked contact reads the shared medical details only while the owner sti
   await assertFails(getDoc(doc(friend, "users/owner/emergencies/e2/shared/medical"))); // only armed
   await assertSucceeds(getDoc(doc(friend, "users/owner/emergencies/ended"))); // may see that it ended
   await assertFails(getDoc(doc(friend, "users/owner/emergencies/ended/shared/medical"))); // but no longer the details
+  await assertFails(getDoc(doc(friend, "users/owner/emergencies/stale/shared/medical"))); // past its retention
+  await assertFails(getDoc(doc(friend, "users/owner/emergencies/undated/shared/medical"))); // no retention deadline
   await assertFails(getDocs(collection(friend, "users/owner/emergencies/e1/shared")));
   await assertFails(setDoc(doc(friend, "users/owner/emergencies/e1/shared/medical"), { bloodType: "A-" }));
   const stranger = env.authenticatedContext("stranger").firestore();

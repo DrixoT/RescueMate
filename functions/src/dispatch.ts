@@ -145,7 +145,9 @@ async function fireIfDue(d: DispatchDeps, ref: DocumentReference): Promise<Store
     // Never before the deadline: until then the person may still cancel.
     if (emergency.status !== "armed" || emergency.deadline.toMillis() > now) return emergency;
     const status = transition("armed", "alert") as EmergencyStatus;
-    const patch = { status, alertingAt: ts(now), updatedAt: ts(now), nextCheckAt: now + TICK };
+    const patch = {
+      status, alertingAt: ts(now), updatedAt: ts(now), nextCheckAt: now + TICK, expiresAt: ts(now + RETENTION),
+    };
     tx.update(ref, patch);
     logger.info("emergency alerting", { id: emergency.id, via: "deadline" });
     return { ...emergency, ...patch };

@@ -53,7 +53,6 @@ test("arm rejects bad ids, deadlines, contact counts and duplicates", () => {
     { trigger: "boom" },
     { person: { name: "" } },
     { person: { name: "Sam\u0007" } },
-    { locale: "not a locale!" },
   ];
   for (const patch of cases) {
     assert.throws(() => armFrom({ ...base(), ...patch }, now), /Invalid/, JSON.stringify(patch));
@@ -94,4 +93,34 @@ test("the shared phone fixture: the app and the backend agree on dialable and No
     Record<"dialable" | "notDialable" | "serverOnly", string[]>;
   for (const phone of fixture.dialable) assert.equal(isDialable(phone), true, phone);
   for (const phone of [...fixture.notDialable, ...fixture.serverOnly]) assert.equal(isDialable(phone), false, phone);
+});
+
+test("a phone's locale never refuses an arm: language and region are kept, anything unusable becomes en-US", () => {
+  const cases: [unknown, string][] = [
+    ["en-GB", "en-GB"],
+    ["de-DE-u-ca-gregory-hc-h23-ms-metric-nu-latn-fw-mon", "de-DE"], // what iOS's bcp47 identifier can carry
+    ["fr", "fr"],
+    ["not a locale!", "en-US"],
+    ["", "en-US"],
+    [undefined, "en-US"],
+    [42, "en-US"],
+    ["x".repeat(400), "en-US"],
+  ];
+  for (const [locale, expected] of cases) {
+    assert.equal(armFrom({ ...base(), locale }, now).locale, expected, JSON.stringify(locale));
+  }
+});
+
+test("the shared text fixture: what the app sends for a long name or medical entry is accepted at its limit", () => {
+  const fixture = JSON.parse(readFileSync(join(__dirname, "../../../test/fixtures/texts.json"), "utf8")) as
+    { cases: { input: string; limit: number; clipped: string }[] };
+  for (const { input, limit, clipped } of fixture.cases) {
+    assert.ok(clipped.length <= limit && clipped.length > 0, `${limit}: ${clipped}`);
+    const person = limit === 100 ? { name: clipped } : { name: "Sam", medical: { allergies: [clipped] } };
+    assert.doesNotThrow(() => armFrom({ ...base(), person }, now), `${limit}: ${clipped}`);
+    if (input.trim().length > limit) {
+      const raw = limit === 100 ? { name: input } : { name: "Sam", medical: { allergies: [input] } };
+      assert.throws(() => armFrom({ ...base(), person: raw }, now), /Invalid/, "the unclipped text is over the limit");
+    }
+  }
 });

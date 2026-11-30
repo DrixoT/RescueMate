@@ -1,0 +1,45 @@
+{
+ "comment": "Shared by the backend (validation's UTF-16 length limits) and the iOS app (ArmPayload.text): clipped is what the app sends for input at limit, cut on a character boundary so its UTF-16 length is at most limit.",
+ "cases": [
+  {
+   "input": "👩‍👩‍👧‍👦👩‍👩‍👧‍👦👩‍👩‍👧‍👦👩‍👩‍👧‍👦👩‍👩‍👧‍👦👩‍👩‍👧‍👦👩‍👩‍👧‍👦👩‍👩‍👧‍👦👩‍👩‍👧‍👦👩‍👩‍👧‍👦👩‍👩‍👧‍👦👩‍👩‍👧‍👦👩‍👩‍👧‍👦👩‍👩‍👧‍👦👩‍👩‍👧‍👦👩‍👩‍👧‍👦👩‍👩‍👧‍👦👩‍👩‍👧‍👦👩‍👩‍👧‍👦👩‍👩‍👧‍👦👩‍👩‍👧‍👦👩‍👩‍👧‍👦👩‍👩‍👧‍👦👩‍👩‍👧‍👦👩‍👩‍👧‍👦👩‍👩‍👧‍👦👩‍👩‍👧‍👦👩‍👩‍👧‍👦👩‍👩‍👧‍👦👩‍👩‍👧‍👦",
+   "limit": 100,
+   "clipped": "👩‍👩‍👧‍👦👩‍👩‍👧‍👦👩‍👩‍👧‍👦👩‍👩‍👧‍👦👩‍👩‍👧‍👦👩‍👩‍👧‍👦👩‍👩‍👧‍👦👩‍👩‍👧‍👦👩‍👩‍👧‍👦"
+  },
+  {
+   "input": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+   "limit": 100,
+   "clipped": "éééééééééééééééééééééééééééééééééééééééééééééééééé"
+  },
+  {
+   "input": "क्षत्रिय क्षत्रिय क्षत्रिय क्षत्रिय क्षत्रिय क्षत्रिय क्षत्रिय क्षत्रिय क्षत्रिय क्षत्रिय क्षत्रिय क्षत्रिय क्षत्रिय क्षत्रिय क्षत्रिय क्षत्रिय क्षत्रिय क्षत्रिय क्षत्रिय क्षत्रिय क्षत्रिय क्षत्रिय क्षत्रिय क्षत्रिय क्षत्रिय क्षत्रिय क्षत्रिय क्षत्रिय क्षत्रिय क्षत्रिय ",
+   "limit": 100,
+   "clipped": "क्षत्रिय क्षत्रिय क्षत्रिय क्षत्रिय क्षत्रिय क्षत्रिय क्षत्रिय क्षत्रिय क्षत्रिय क्षत्रिय क्षत्रिय"
+  },
+  {
+   "input": "🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳",
+   "limit": 100,
+   "clipped": "🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳🇮🇳"
+  },
+  {
+   "input": "Ana María Ñúñez",
+   "limit": 100,
+   "clipped": "Ana María Ñúñez"
+  },
+  {
+   "input": "💊💊💊💊💊💊💊💊💊💊💊💊💊💊💊💊💊💊💊💊💊💊💊💊💊💊💊💊💊💊",
+   "limit": 45,
+   "clipped": "💊💊💊💊💊💊💊💊💊💊💊💊💊💊💊💊💊💊💊💊💊💊"
+  },
+  {
+   "input": "Penicillin allergy with a very long explanation here",
+   "limit": 45,
+   "clipped": "Penicillin allergy with a very long explanati"
+  },
+  {
+   "input": "à́̂à́̂à́̂à́̂à́̂à́̂à́̂à́̂à́̂à́̂à́̂à́̂à́̂à́̂à́̂à́̂à́̂à́̂à́̂à́̂",
+   "limit": 45,
+   "clipped": "à́̂à́̂à́̂à́̂à́̂à́̂à́̂à́̂à́̂à́̂à́̂"
+  }
+ ]
+}

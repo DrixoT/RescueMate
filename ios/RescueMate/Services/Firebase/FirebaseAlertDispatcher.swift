@@ -13,7 +13,7 @@ final class FirebaseAlertDispatcher: AlertDispatcher {
     func arm(_ request: ArmRequest, senderName: String, circle: [EmergencyContact],
              medical: MedicalProfile?) async throws -> EmergencyReply {
         guard let payload = ArmPayload(request, senderName: senderName, circle: circle, medical: medical,
-                                       locale: Locale.current.identifier(.bcp47)) else {
+                                       locale: ArmPayload.localeTag(.current)) else {
             throw AlertDispatchError.refused(code: "invalid", message: "This kind of alert can't be sent.")
         }
         return try await backend.call("armEmergency", payload, sendsAs: Self.only(request.ownerUID))

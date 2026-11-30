@@ -67,6 +67,7 @@ targets:
         NSMicrophoneUsageDescription: The assistant listens when you talk to it, so you can ask for help hands-free.
         NSSpeechRecognitionUsageDescription: Your words are turned into text on this iPhone so the assistant can understand you.
         NSBluetoothAlwaysUsageDescription: RescueMate connects to your heart-rate sensor to watch for an unusual heart rate.
+        NSCameraUsageDescription: RescueMate uses the camera only to scan a RescueMate code, so you can add that person to your circle.
         NSContactsUsageDescription: Choose people from your contacts to add to your circle. Only the people you pick are saved.
     settings:
       base:
