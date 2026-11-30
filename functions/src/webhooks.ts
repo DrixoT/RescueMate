@@ -4,13 +4,13 @@ import type { Response } from "express";
 import { logger } from "firebase-functions/v2";
 import twilio from "twilio";
 import type { AttemptStatus, EmergencyPrivateDocument } from "./contract";
-import { applyEvidence } from "./dispatch";
+import { applyEvidence, inFlight } from "./dispatch";
 import {
   alertTwiml, endedTwiml, goodbyeTwiml, messageTwiml, replyAmbiguousText, replyThanksText, respondingTwiml,
 } from "./messages";
 import { callStatusFrom, failureReason, messageStatusFrom, settled } from "./state";
 import {
-  Deps, SmsRoute, StoredAttempt, StoredEmergency, attemptRef, emergencyRef, privateRef, sha256, smsRoutesFrom,
+  Deps, SmsRoute, StoredAttempt, StoredEmergency, attemptRef, emergencyRef, privateRef, sha256, smsRoutesFrom, ts,
 } from "./store";
 import { isEmergencyId, isUid } from "./validation";
 
@@ -95,23 +95,37 @@ async function evidence(d: WebhookDeps, bound: Bound, status: AttemptStatus, pro
       return { changed: false, firstResponse: false };
     }
     const now = d.now();
+    const firstResponse = status === "reached" && owner.status === "alerting" && !owner.firstResponseAt &&
+      current.purpose === "alert";
+    const respond = () => {
+      if (!firstResponse) return;
+      tx.update(emergency, {
+        firstResponseAt: ts(now), respondingContactIndex: current.contactIndex, updatedAt: ts(now), nextCheckAt: now,
+      });
+    };
+    // A callback for an earlier claim of this attempt (its token is one of the prior ones) while a newer claim's
+    // request may still be on its way: it proves only that an earlier send reached the provider. It keeps that
+    // ("may have reached them", for the all-clear) but leaves the newer claim unanswered, so nothing that waits
+    // for it (an all-clear) goes before it. Once the newer claim is answered, callbacks apply as usual.
+    const earlier = bound.token !== "" && sha256(bound.token) !== current.tokenHash;
+    if (earlier && inFlight(current, now)) {
+      tx.update(ref, {
+        uncertain: true, updatedAt: ts(now),
+        earlierEvidence: { status, ...(providerSid ? { providerSid } : {}), at: ts(now) },
+      });
+      respond();
+      return { changed: false, firstResponse };
+    }
     const patch = applyEvidence(current, {
       status, providerSid, submitted: true,
       ...(errorCode ? { failureReason: failureReason(current.channel, errorCode) } : {}),
     }, now);
     const changed = patch.status !== current.status || (!!providerSid && !current.providerSid);
     if (changed) tx.update(ref, patch);
-    const firstResponse = status === "reached" && owner.status === "alerting" && !owner.firstResponseAt &&
-      current.purpose === "alert";
-    if (firstResponse) {
-      tx.update(emergency, {
-        firstResponseAt: patch.updatedAt, respondingContactIndex: current.contactIndex,
-        updatedAt: patch.updatedAt, nextCheckAt: now,
-      });
-    }
+    respond();
     return { changed, firstResponse };
   });
-  if (outcome.changed && (outcome.firstResponse || settled(bound.attempt.channel, status))) {
+  if (outcome.firstResponse || (outcome.changed && settled(bound.attempt.channel, status))) {
     await d.schedule({ uid: bound.uid, id: bound.id }, `${bound.attemptId}-${status}`);
   }
   return outcome;

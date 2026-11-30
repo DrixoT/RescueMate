@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { DocumentReference, Firestore, Timestamp } from "firebase-admin/firestore";
-import type { EmergencyAttempt, EmergencyDocument } from "./contract";
+import type { AttemptStatus, EmergencyAttempt, EmergencyDocument } from "./contract";
 
 /** Server-only fields ride along on the client-visible documents. */
 export interface StoredEmergency extends EmergencyDocument<Timestamp> {
@@ -27,6 +27,12 @@ export interface StoredAttempt extends EmergencyAttempt<Timestamp> {
   uncertain?: boolean;
   /** True once the worker holding the latest claim has returned, so nothing of it can still send. */
   workerDone?: boolean;
+  /**
+   * A callback for an earlier claim that landed while a newer claim's request
+   * was still in flight: that earlier send reached the provider. Kept apart,
+   * so it never ends the newer claim's wait.
+   */
+  earlierEvidence?: { status: AttemptStatus; providerSid?: string; at: Timestamp };
 }
 
 /**

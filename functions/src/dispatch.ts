@@ -290,8 +290,8 @@ function mayHaveSent(attempt: StoredAttempt): boolean {
   return attempt.uncertain ?? !attempt.submitted;
 }
 
-/** A claimed send whose worker may still be talking to the provider. */
-function inFlight(attempt: StoredAttempt | undefined, now: number): boolean {
+/** A claimed send whose worker may still be talking to the provider. Shared with the webhooks. */
+export function inFlight(attempt: StoredAttempt | undefined, now: number): boolean {
   return !!attempt && unconfirmed(attempt) && attempt.claimedAt > 0 && !attempt.workerDone &&
     now - attempt.claimedAt < LEASE;
 }

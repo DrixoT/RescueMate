@@ -649,3 +649,61 @@ test("acceptedQueuedSMSWithoutCallbacksIsReconciledOrFailsByWindowEnd", async ()
   assert.equal(a["clear-1"]?.failureReason, "We could not confirm this went through.");
   assert.equal((await emergency(owner, request.id))?.nextCheckAt, undefined);
 });
+
+test("aCallbackFromAnEarlierClaimCannotReleaseTheNewerOneBeforeTheAllClear", async () => {
+  const w = world();
+  w.telephony.script = (channel) => (channel === "call" ? { ok: false, kind: "rejected", code: 21215 } : undefined);
+  const events: string[] = [];
+  const realSms = w.telephony.sms.bind(w.telephony);
+  let releaseB!: () => void;
+  let enteredB!: () => void;
+  const inB = new Promise<void>((resolve) => (enteredB = resolve));
+  let alerts = 0;
+  w.telephony.sms = async (to, body, url) => {
+    if (to !== PHONES[0]) return realSms(to, body, url);
+    if (/safe/.test(body)) {
+      events.push("clear sms");
+      return realSms(to, body, url);
+    }
+    if (++alerts === 1) {
+      // Twilio took it, but the answer was lost: the first claim ends ambiguous.
+      events.push("alert sms 1 timed out");
+      await realSms(to, body, url);
+      return { ok: false, kind: "ambiguous" };
+    }
+    // The newer claim's request is still on its way to Twilio.
+    enteredB();
+    await new Promise<void>((resolve) => (releaseB = resolve));
+    events.push("alert sms 2 returned");
+    return realSms(to, body, url);
+  };
+  const owner = uid();
+  const request = armRequest(w.clock);
+  await callables.armEmergency(w.deps, owner, request);
+  w.clock.tick(2 * MINUTE);
+  const task = { uid: owner, id: request.id };
+  await advance(w.deps, task);
+  w.clock.tick(GRACE);
+  const second = advance(w.deps, task);
+  await inB;
+
+  // The first send's own status callback, carrying the first claim's token, lands now.
+  const first = w.telephony.sent.find((s) => s.to === PHONES[0] && s.channel === "sms")!;
+  const { req, res, out } = twilioRequest(first.urls[0]!, { MessageSid: first.sid, MessageStatus: "sent" });
+  await messageStatusWebhook(w.webhooks, req, res);
+  assert.equal(out.statusCode, 204);
+  let a = await attempts(owner, request.id);
+  assert.equal(a["sms-0"]?.status, "queued", "the newer claim is still unanswered");
+  assert.equal(a["sms-0"]?.submitted, false);
+  assert.equal(a["sms-0"]?.uncertain, true, "an earlier send reached Twilio: they may have the alert");
+
+  await callables.resolveEmergency(w.deps, owner, { id: request.id, outcome: "safe" });
+  await advance(w.deps, task);
+  assert.deepEqual(events, ["alert sms 1 timed out"], "no all-clear while the newer request may still send");
+  releaseB();
+  await second;
+  await advance(w.deps, task);
+  assert.deepEqual(events, ["alert sms 1 timed out", "alert sms 2 returned", "clear sms"]);
+  a = await attempts(owner, request.id);
+  assert.equal(a["sms-0"]?.providerSid, w.telephony.to(PHONES[0]!, "sms")[1]!.sid, "the newer claim keeps its own SID");
+});
