@@ -5,7 +5,6 @@ enum StatusTone: Sendable {
     case signal
     case amber
     case pink
-    case ice
     case neutral
 
     var foreground: Color {
@@ -13,7 +12,6 @@ enum StatusTone: Sendable {
         case .signal: Color.rm.signal
         case .amber: Color.rm.amber
         case .pink: Color.rm.pink
-        case .ice: Color.rm.ice
         case .neutral: Color.rm.textSecondary
         }
     }
@@ -23,7 +21,6 @@ enum StatusTone: Sendable {
         case .signal: Color.rm.signalSoft
         case .amber: Color.rm.amberSoft
         case .pink: Color.rm.pinkSoft
-        case .ice: Color.rm.iceSoft
         case .neutral: Color.rm.neutralSoft
         }
     }
@@ -33,7 +30,6 @@ enum StatusTone: Sendable {
         case .signal: "checkmark.shield.fill"
         case .amber: "exclamationmark.triangle.fill"
         case .pink: "exclamationmark.circle.fill"
-        case .ice: "waveform"
         case .neutral: "pause.circle.fill"
         }
     }
@@ -82,7 +78,7 @@ struct StatusPill: View {
     }
 
     static var onDevice: StatusPill {
-        StatusPill("On device", tone: .ice, systemImage: "cpu", isLive: true)
+        StatusPill("On device", tone: .neutral, systemImage: "iphone", isLive: true)
     }
 
     static var alerting: StatusPill {

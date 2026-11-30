@@ -49,7 +49,7 @@ struct TelemetryLabel: View {
         TelemetryLabel("Live location", prefixed: true, color: Color.rm.signal)
         TelemetryLabel("Sensor 72 bpm")
         TelemetryLabel("Emergency circle", large: true, color: Color.rm.textSecondary)
-        TelemetryLabel("Assistant speaking", color: Color.rm.ice, systemImage: "waveform")
+        TelemetryLabel("Assistant speaking", color: Color.rm.textSecondary, systemImage: "waveform")
     }
     .padding(Spacing.xl)
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)

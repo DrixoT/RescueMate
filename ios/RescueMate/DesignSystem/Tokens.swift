@@ -50,8 +50,6 @@ enum RescueMateColors {
     /// `#FFB020` — Needs attention: missing permission, sensor disconnected, offline.
     static let amber = Color(red: 1.0, green: 176.0 / 255.0, blue: 32.0 / 255.0)
 
-    /// `#00F3FF` — The assistant's voice (speaking indicator, its transcript label). Nothing else.
-    static let ice = Color(red: 0.0, green: 243.0 / 255.0, blue: 1.0)
 
     // Type
     /// `#FFFFFF` — Titles, values, body.
@@ -76,7 +74,6 @@ enum RescueMateColors {
     /// Semantic soft backgrounds derived at the same 16% opacity as `pinkSoft`.
     static let signalSoft = signal.opacity(0.14)
     static let amberSoft = amber.opacity(0.14)
-    static let iceSoft = ice.opacity(0.14)
     static let neutralSoft = Color.white.opacity(0.06)
 
     /// Scrim stops (pure `void` at tuned opacity) for legibility over the bright Eclipse rim.
