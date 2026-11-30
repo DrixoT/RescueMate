@@ -28,39 +28,51 @@ struct UnavailableAuth: AuthService {
     func sendPasswordReset(email: String) async throws { throw error }
     func signOut() async throws {}
     func deleteAccount() async throws { throw error }
+    func clearCloudCache() async throws {}
 }
 
 struct UnavailableCloudSync: CloudSync {
     private var error: ServiceUnavailable { unavailable("Backing up to your account isn't set up in this build.") }
-    func download() async throws -> CloudRecord { throw error }
-    func upload(_ record: CloudRecord) async throws { throw error }
+    func download(for uid: String) async throws -> CloudRecord { throw error }
+    func upload(_ record: CloudRecord, for uid: String) async throws { throw error }
 }
 
 struct UnavailableAlertDispatcher: AlertDispatcher {
     private var error: ServiceUnavailable {
         unavailable("Alerts can't reach your circle from this build. Call them directly.")
     }
-    func arm(_ request: ArmRequest, senderName: String, circle: [EmergencyContact], medical: MedicalProfile?) async throws {
+    func arm(_ request: ArmRequest, senderName: String, circle: [EmergencyContact],
+             medical: MedicalProfile?) async throws -> EmergencyReply {
         throw error
     }
-    func cancel(eventID: String) async throws { throw error }
-    func alertNow(eventID: String) async throws { throw error }
-    func updateLocation(eventID: String, _ location: Coordinate) async throws { throw error }
-    func resolve(eventID: String, outcome: EmergencyOutcome) async throws { throw error }
-    func status(eventID: String, circle: [EmergencyContact]) -> AsyncStream<[ContactAttempt]> { finished() }
+    func cancel(eventID: String, owner: String?) async throws -> EmergencyReply { throw error }
+    func alertNow(eventID: String, owner: String?) async throws -> EmergencyReply { throw error }
+    func updateLocation(eventID: String, owner: String?, _ location: Coordinate) async throws { throw error }
+    func resolve(eventID: String, owner: String?, outcome: EmergencyOutcome) async throws -> EmergencyReply {
+        throw error
+    }
+    func status(eventID: String, owner: String?, circle: [EmergencyContact]) -> AsyncStream<EmergencyProgress.Update> {
+        finished()
+    }
 }
 
 extension AlertDispatcher {
     /// The unavailable dispatcher and offline test doubles have no receipt progress to report.
-    func allClear(eventID: String, circle: [EmergencyContact]) -> AsyncStream<AllClearProgress> { finished() }
+    func allClear(eventID: String, owner: String?, circle: [EmergencyContact]) -> AsyncStream<AllClearProgress> {
+        finished()
+    }
 }
 
 struct UnavailablePush: CloudPush {
     func register() {}
+    func apnsRegistrationFailed() {}
+    func registration() -> AsyncStream<PushRegistration> { just(.idle) }
     func unregister() async throws {}
     func incomingAlert(ownerUID: String, emergencyID: String) async -> IncomingAlert? { nil }
     func incomingMedical(ownerUID: String, emergencyID: String) async -> IncomingMedical? { nil }
-    func incomingResolved(ownerUID: String, emergencyID: String) -> AsyncStream<Void> { finished() }
+    func incomingUpdates(ownerUID: String, emergencyID: String) -> AsyncStream<IncomingWatchEvent> {
+        just(.lost)
+    }
 }
 
 struct UnavailableLocation: LocationService {
@@ -75,6 +87,7 @@ struct UnavailableLocation: LocationService {
 struct UnavailableMotion: MotionService {
     var isAvailable: Bool { false }
     func accelerations() -> AsyncStream<AccelerationSample> { finished() }
+    func failures() -> AsyncStream<Void> { finished() }
 }
 
 struct UnavailableHeartRate: HeartRateService {

@@ -62,6 +62,28 @@ public actor LocalStore {
         }
     }
 
+    /// Forgets everything this store holds: the snapshot and every unreadable copy set aside, which still hold
+    /// a person's profile and medical details. For signing out and deleting the account.
+    public func erase() throws(LocalStoreError) {
+        let folder = fileURL.deletingLastPathComponent()
+        let stem = fileURL.deletingPathExtension().lastPathComponent
+        do {
+            let names: [String]
+            do {
+                names = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+            } catch CocoaError.fileReadNoSuchFile {
+                names = [] // Nothing was ever saved here. Any other failure means the copies may still be there.
+            }
+            for name in names where name == fileURL.lastPathComponent
+                || (name.hasPrefix("\(stem).unreadable-") && name.hasSuffix(".json")) {
+                try FileManager.default.removeItem(at: folder.appending(path: name))
+            }
+            isBlocked = false
+        } catch {
+            throw .writeFailed(error.localizedDescription)
+        }
+    }
+
     private func moveAside() -> LocalStoreError {
         let stamp = Int(Date().timeIntervalSince1970)
         let aside = fileURL.deletingPathExtension().appendingPathExtension("unreadable-\(stamp).json")

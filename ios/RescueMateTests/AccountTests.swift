@@ -14,6 +14,7 @@ import RescueMateCore
         #expect(model.data.contacts.isEmpty)
         #expect(model.data.medical.isEmpty)
         #expect(model.data.syncedAccount == nil)
+        #expect(model.data.account == nil)
         #expect(model.data.hasSeenOnboarding)
     }
 

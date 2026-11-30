@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { getApps, initializeApp } from "firebase-admin/app";
-import { getFirestore } from "firebase-admin/firestore";
+import { Firestore, getFirestore } from "firebase-admin/firestore";
 import twilio from "twilio";
 import type { Request } from "firebase-functions/v2/https";
 import type { Response } from "express";
@@ -15,6 +15,17 @@ if (!process.env.FIRESTORE_EMULATOR_HOST) {
 }
 if (!getApps().length) initializeApp({ projectId: "demo-rescuemate" });
 export const db = getFirestore();
+
+/** The test database with some of its methods replaced, to stall or kill a worker at an exact point. */
+export function dbWith(overrides: Partial<Record<keyof Firestore, unknown>>): Firestore {
+  return new Proxy(db, {
+    get(target, key) {
+      if (key in overrides) return overrides[key as keyof Firestore];
+      const value = Reflect.get(target, key, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
 
 export const AUTH_TOKEN = "test-auth-token";
 export const BASE_URL = "https://webhooks.test";
@@ -63,9 +74,13 @@ export class FakeTelephony implements Telephony {
     return this.send("sms", to, [statusUrl], body);
   }
 
-  async lookup(channel: "call" | "sms", { to, since, sid }: { to: string; since: number; sid?: string }) {
-    const hit = this.accepted.find((s) => s.channel === channel && s.to === to && (sid ? s.sid === sid : s.at >= since));
-    return hit ? { sid: hit.sid, status: (channel === "call" ? "calling" : "queued") as AttemptStatus } : null;
+  /** What the provider reports for each SID; unset means still calling/queued. */
+  statuses = new Map<string, AttemptStatus>();
+
+  /** By SID only, like the real adapter. */
+  async lookup(channel: "call" | "sms", sid: string) {
+    const hit = this.accepted.find((s) => s.channel === channel && s.sid === sid);
+    return hit ? { sid, status: this.statuses.get(sid) ?? (channel === "call" ? "calling" : "queued") as AttemptStatus } : null;
   }
 
   to(phone: string, channel: "call" | "sms") {
@@ -133,9 +148,28 @@ export function armRequest(clock: Clock, overrides: Record<string, unknown> = {}
   };
 }
 
+/** Earlier tests leave emergencies alerting to the same PHONES; a reply test starts without their routes. */
+export async function forgetReplyRoutes() {
+  const snap = await db.collection("smsRoutes").get();
+  await Promise.all(snap.docs.map((doc) => doc.ref.delete()));
+}
+
 export async function attempts(owner: string, id: string) {
   const snap = await db.collection(`users/${owner}/emergencies/${id}/attempts`).get();
   return Object.fromEntries(snap.docs.map((doc) => [doc.id, doc.data()]));
+}
+
+/** What AllClearProgress on the phone reads: nothing still owed, and whether anyone was told. */
+export function phoneProgress(stored: Record<string, Record<string, unknown>>) {
+  const values = Object.values(stored);
+  const cleared = new Set(values.filter((a) => a.purpose === "allClear").map((a) => a.contactIndex));
+  return {
+    awaitsRecipients: values.some((a) => a.purpose === "alert" && a.status !== "failed" && !cleared.has(a.contactIndex)),
+    hadNobodyToTell: cleared.size === 0,
+    allTerminal: values.every((a) => a.status !== "queued" || (a.channel === "push" && a.submitted === true)),
+    /** Claims nobody has answered for: the phone would show these as still sending. */
+    unanswered: Object.keys(stored).filter((id) => stored[id]!.status === "queued" && !stored[id]!.submitted),
+  };
 }
 
 export async function emergency(owner: string, id: string) {

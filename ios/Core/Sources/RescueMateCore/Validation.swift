@@ -58,7 +58,32 @@ public enum Validation {
         guard let first = digits.first, first != "0", (7...15).contains(digits.count) else {
             throw .invalid("This doesn't look like a full phone number.")
         }
+        if first == "1" { try northAmerican(digits) }
         return "+" + digits
+    }
+
+    /// The backend alerts only personal numbers it can dial, so a +1 number must have the plan's shape
+    /// (1, a 3-digit area code and a 7-digit number, neither starting with 0 or 1) and must not be in an area
+    /// code that is never a personal line: N11 service codes, the unassigned N00 codes (600 is Canadian and real), toll-free, premium,
+    /// personal-communication (5XX), 456 international inbound, 700 carrier and 710 government codes, and the
+    /// reserved 88X block. `functions/test/fixtures/phones.json` is checked against both sides.
+    // ponytail: unassigned geographic area codes and every non-North American rule need number metadata
+    // (libphonenumber); the backend's check stays the real gate, and per-contact failures cover the gap.
+    private static func northAmerican(_ digits: String) throws(ValidationError) {
+        let d = Array(digits.utf8).map { Int($0) - 48 }
+        guard d.count == 11, d[1] >= 2, d[4] >= 2, !(d[2] == 1 && d[3] == 1) else {
+            throw .invalid("This doesn't look like a full phone number.")
+        }
+        let area = String(digits.dropFirst().prefix(3))
+        let tollFreeOrPremium: Set<String> = ["800", "833", "844", "855", "866", "877", "888", "900"]
+        let notPersonal: Set<String> = ["200", "300", "400", "456", "500", "521", "522", "523", "524", "525", "526", "527", "528", "529",
+                                        "533", "544", "566", "577", "588", "700", "710"]
+        if tollFreeOrPremium.contains(area) {
+            throw .invalid("Use a personal number. Toll-free and premium numbers can't get alerts.")
+        }
+        if notPersonal.contains(area) || area.hasPrefix("88") {
+            throw .invalid("Use a personal mobile or landline number. This kind of number can't get alerts.")
+        }
     }
 
     /// An optional email address, trimmed and lowercased. `nil` when empty. Max 100 (Android `validateEmail`).

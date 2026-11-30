@@ -26,6 +26,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, @preconcurrency UNUser
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: any Error) {
         log.error("Remote notification registration failed: \((error as NSError).code, privacy: .public)")
         liveNotifications?.registrationFailed()
+        Self.model?.env.push.apnsRegistrationFailed()
     }
 
     /// The person's own emergency is already on screen; someone else's shows as a banner and opens.

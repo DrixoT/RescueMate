@@ -98,7 +98,8 @@ that cloud is not configured. Two files make it real; both are git-ignored and s
    Push Notifications, App Attest. Time Sensitive Notifications is enabled in Xcode › Signing & Capabilities
    (the entitlement is in `project.yml`).
 7. **App Check.** Firebase console › App Check › Apps › the iOS app › register App Attest. Release builds use
-   App Attest (DeviceCheck on devices without it). Debug builds use the debug provider: run once, copy the
+   App Attest (DeviceCheck on devices without it), in the production environment `project.yml` declares, even
+   when development-signed: Firebase rejects the sandbox. Debug builds use the debug provider: run once, copy the
    debug token Xcode's console prints (`Firebase App Check debug token: …`), and add it under App Check ›
    Apps › the iOS app › Manage debug tokens. The simulator needs this to call the backend.
 8. **Backend.** The callables in `functions/` must be deployed to the same project (region `us-central1`)

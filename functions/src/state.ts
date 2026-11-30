@@ -19,7 +19,8 @@ const transitions: Record<EmergencyStatus, Partial<Record<EmergencyAction, Emerg
   alerting: { alert: "alerting", resolve: "resolved", fail: "failed", locate: "alerting" },
   cancelled: { cancel: "cancelled" },
   resolved: { alert: "resolved", resolve: "resolved" },
-  failed: { alert: "failed", fail: "failed" },
+  // Nobody confirmed an alert, but the owner can still say they are safe: that ends shared access.
+  failed: { alert: "failed", fail: "failed", resolve: "resolved" },
 };
 
 export function transition(status: EmergencyStatus, action: EmergencyAction): EmergencyStatus | undefined {
@@ -28,6 +29,17 @@ export function transition(status: EmergencyStatus, action: EmergencyAction): Em
 
 export function isFinal(status: EmergencyStatus): boolean {
   return status === "resolved" || status === "cancelled" || status === "failed";
+}
+
+/**
+ * Whether the account behind a verified ID token may still act: not disabled,
+ * and the token not issued before a revocation. The same rule as Admin's
+ * verifyIdToken(token, true), which the callable runtime does not apply.
+ */
+export function accountIsLive(user: { disabled: boolean; tokensValidAfterTime?: string }, authTime?: number): boolean {
+  if (user.disabled) return false;
+  if (!user.tokensValidAfterTime || authTime === undefined) return true;
+  return authTime * 1000 >= new Date(user.tokensValidAfterTime).getTime();
 }
 
 export interface Limit { windowMs: number; max: number }

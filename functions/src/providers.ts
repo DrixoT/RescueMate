@@ -30,13 +30,15 @@ async function attempt(send: () => Promise<{ sid: string; status: AttemptStatus 
   }
 }
 
-export function twilioTelephony(accountSid: string, authToken: string, from: string): Telephony {
-  const client = twilio(accountSid, authToken, { timeout: 15_000, autoRetry: false });
+export function twilioTelephony(accountSid: string, authToken: string, from: string,
+  client = twilio(accountSid, authToken, { timeout: 15_000, autoRetry: false })): Telephony {
   return {
     call: (to, urls) => attempt(async () => {
       const call = await client.calls.create({
         to, from, url: urls.voice, method: "POST",
+        // Every stage, so a call whose create() timed out is confirmed by its own callback within seconds.
         statusCallback: urls.status, statusCallbackMethod: "POST",
+        statusCallbackEvent: ["initiated", "ringing", "answered", "completed"],
         timeout: 30, timeLimit: 300,
       });
       return { sid: call.sid, status: callStatusFrom(call.status) ?? "calling" };
@@ -45,15 +47,19 @@ export function twilioTelephony(accountSid: string, authToken: string, from: str
       const message = await client.messages.create({ to, from, body, statusCallback: statusUrl });
       return { sid: message.sid, status: messageStatusFrom(message.status) ?? "queued" };
     }),
-    async lookup(channel, { to, since, sid }) {
-      if (channel === "call") {
-        const calls = sid ? [await client.calls(sid).fetch()] : await client.calls.list({ to, from, limit: 20 });
-        const hit = calls.find((call) => sid || call.dateCreated.getTime() >= since);
-        return hit ? { sid: hit.sid, status: callStatusFrom(hit.status) ?? "calling" } : null;
+    // By SID only: a search by number would also find other people's alerts to the same contact.
+    async lookup(channel, sid) {
+      try {
+        if (channel === "call") {
+          const call = await client.calls(sid).fetch();
+          return { sid: call.sid, status: callStatusFrom(call.status) ?? "calling" };
+        }
+        const message = await client.messages(sid).fetch();
+        return { sid: message.sid, status: messageStatusFrom(message.status) ?? "queued" };
+      } catch (error) {
+        if ((error as { status?: unknown }).status === 404) return null;
+        throw error;
       }
-      const messages = sid ? [await client.messages(sid).fetch()] : await client.messages.list({ to, from, limit: 20 });
-      const hit = messages.find((message) => sid || message.dateCreated.getTime() >= since);
-      return hit ? { sid: hit.sid, status: messageStatusFrom(hit.status) ?? "queued" } : null;
     },
   };
 }

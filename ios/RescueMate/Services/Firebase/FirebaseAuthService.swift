@@ -2,6 +2,7 @@ import AuthenticationServices
 import CryptoKit
 import FirebaseAuth
 import FirebaseCore
+import FirebaseFirestore
 import FirebaseMessaging
 import Foundation
 import GoogleSignIn
@@ -29,9 +30,20 @@ final class FirebaseAuthService: AuthService {
     func states() -> AsyncStream<AuthState> { state.stream() }
 
     func signInWithApple() async throws {
+        let (credential, firebase) = try await appleAuthorization(scopes: [.fullName, .email])
+        let result = try await mapped { try await Auth.auth().signIn(with: firebase) }
+        // Apple shares the name only the first time; keep it on the account for the next phone.
+        if result.user.displayName == nil, let name = credential.fullName {
+            await Self.keepDisplayName(PersonNameComponentsFormatter().string(from: name))
+        }
+    }
+
+    /// One Sign in with Apple sheet with a fresh hashed nonce: Apple's credential and the matching Firebase one.
+    private func appleAuthorization(scopes: [ASAuthorization.Scope])
+        async throws -> (ASAuthorizationAppleIDCredential, AuthCredential) {
         let nonce = Self.nonce()
         let request = ASAuthorizationAppleIDProvider().createRequest()
-        request.requestedScopes = [.fullName, .email]
+        request.requestedScopes = scopes
         request.nonce = SHA256.hash(data: Data(nonce.utf8)).map { String(format: "%02x", $0) }.joined()
         guard Self.presenter() != nil else { throw AccountError.failed }
         let flow = AppleSignIn()
@@ -41,14 +53,13 @@ final class FirebaseAuthService: AuthService {
         guard let token = credential.identityToken.flatMap({ String(data: $0, encoding: .utf8) }) else {
             throw AccountError.failed
         }
-        let result = try await mapped {
-            try await Auth.auth().signIn(with: OAuthProvider.appleCredential(withIDToken: token, rawNonce: nonce,
-                                                                             fullName: credential.fullName))
-        }
-        // Apple shares the name only the first time; keep it on the account for the next phone.
-        if result.user.displayName == nil, let name = credential.fullName {
-            await Self.keepDisplayName(PersonNameComponentsFormatter().string(from: name))
-        }
+        return (credential, OAuthProvider.appleCredential(withIDToken: token, rawNonce: nonce,
+                                                          fullName: credential.fullName))
+    }
+
+    @concurrent nonisolated private static func reauthenticate(with credential: sending AuthCredential) async throws {
+        guard let user = Auth.auth().currentUser else { throw AccountError.deletionFailed }
+        _ = try await user.reauthenticate(with: credential)
     }
 
     @concurrent nonisolated private static func keepDisplayName(_ name: String) async {
@@ -96,9 +107,29 @@ final class FirebaseAuthService: AuthService {
         try mappedSync { try Auth.auth().signOut() }
     }
 
+    /// Firestore keeps a persistent copy of every document it read or wrote (profile, medical details, circle,
+    /// alerts). The next person on this phone must not inherit it: the instance is stopped and its cache
+    /// deleted; the next use starts a fresh one.
+    func clearCloudCache() async throws {
+        try await Self.terminateAndClearFirestore()
+    }
+
+    @concurrent nonisolated private static func terminateAndClearFirestore() async throws {
+        do {
+            try await Firestore.firestore().terminate()
+            try await Firestore.firestore().clearPersistence()
+        } catch {
+            FirebaseCloud.log.error("Cloud cache not cleared: \((error as NSError).code, privacy: .public)")
+            throw error
+        }
+    }
+
     /// The server deletes the data, the photo and the Auth user (`deleteMyData`); this phone then forgets
     /// its push token and the session.
     func deleteAccount() async throws {
+        if Auth.auth().currentUser?.providerData.contains(where: { $0.providerID == "apple.com" }) == true {
+            try await revokeApple()
+        }
         do {
             let _: Deleted = try await backend.call("deleteMyData", Empty(), timeout: 60)
         } catch {
@@ -106,8 +137,28 @@ final class FirebaseAuthService: AuthService {
             throw (error as NSError).domain == NSURLErrorDomain ? AccountError.offline : AccountError.deletionFailed
         }
         try? await withTimeout(10) { try await fcmRegistration().deleteRegistrationToken() }
-        try? await GIDSignIn.sharedInstance.disconnect()
+        do { try await GIDSignIn.sharedInstance.disconnect() } catch {
+            // Only Google users have a grant; the account and its data are already gone either way.
+            FirebaseCloud.log.notice("Google disconnect failed: \((error as NSError).code, privacy: .public)")
+        }
         try? Auth.auth().signOut()
+    }
+
+    /// Apple requires its grant to be revoked when the account is deleted, with the code from a fresh
+    /// authorization; signing in again also renews the session. Done before anything is deleted, so a failure
+    /// leaves the account whole and the person can try again. Closing the sheet cancels the deletion.
+    private func revokeApple() async throws {
+        let (credential, firebase) = try await appleAuthorization(scopes: [])
+        guard let code = credential.authorizationCode.flatMap({ String(data: $0, encoding: .utf8) }) else {
+            throw AccountError.deletionFailed
+        }
+        try await mapped { try await Self.reauthenticate(with: firebase) }
+        do {
+            try await Auth.auth().revokeToken(withAuthorizationCode: code)
+        } catch {
+            FirebaseCloud.log.error("Apple revocation failed: \((error as NSError).code, privacy: .public)")
+            throw (error as NSError).domain == NSURLErrorDomain ? AccountError.offline : AccountError.deletionFailed
+        }
     }
 
     // MARK: - Helpers
@@ -186,7 +237,10 @@ private final class AppleSignIn: NSObject, ASAuthorizationControllerDelegate,
     }
 
     func presentationAnchor(for controller: ASAuthorizationController) -> ASPresentationAnchor {
-        FirebaseAuthService.presenter()?.view.window ?? UIWindow(windowScene: FirebaseAuthService.scene()!)
+        // The scene can go between the presenter check and this call; never force-unwrap it.
+        FirebaseAuthService.presenter()?.view.window
+            ?? UIApplication.shared.connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+            ?? ASPresentationAnchor()
     }
 
     private func finish(_ result: Result<ASAuthorizationAppleIDCredential, any Error>) {

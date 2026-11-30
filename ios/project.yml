@@ -62,13 +62,12 @@ targets:
           - audio
           - remote-notification
         NSLocationWhenInUseUsageDescription: Your location is sent to the people in your circle only when you need help, so they can find you.
-        NSLocationAlwaysAndWhenInUseUsageDescription: If you fall or need help while RescueMate is in the background, your circle can still see where you are.
+        NSLocationAlwaysAndWhenInUseUsageDescription: During an emergency, RescueMate keeps sending your location to your circle while it is in the background, so they can find you.
         NSMotionUsageDescription: RescueMate uses motion to notice a hard fall, so it can check on you and alert your circle if you don't answer.
         NSMicrophoneUsageDescription: The assistant listens when you talk to it, so you can ask for help hands-free.
         NSSpeechRecognitionUsageDescription: Your words are turned into text on this iPhone so the assistant can understand you.
         NSBluetoothAlwaysUsageDescription: RescueMate connects to your heart-rate sensor to watch for an unusual heart rate.
         NSContactsUsageDescription: Choose people from your contacts to add to your circle. Only the people you pick are saved.
-        NSFaceIDUsageDescription: Face ID keeps your medical details private on this iPhone.
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.drixot.rescuemate.ios
@@ -98,6 +97,8 @@ targets:
           - Default
         aps-environment: development
         com.apple.developer.usernotifications.time-sensitive: true
+        # Firebase App Check accepts only production App Attest; a development-signed build would use the sandbox.
+        com.apple.developer.devicecheck.appattest-environment: production
   RescueMateTests:
     type: bundle.unit-test
     platform: iOS

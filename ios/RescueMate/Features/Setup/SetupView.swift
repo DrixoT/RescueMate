@@ -37,6 +37,8 @@ struct SetupView: View {
     @State private var step: Step
     @State private var isAdvancing = true
     @State private var hasHydrated = false
+    /// The saved details the draft was last filled from (`SetupDraft` says how untouched fields follow them).
+    @State private var hydrated: SetupDraft?
 
     // Step 1: You
     @State private var fullName = ""
@@ -102,6 +104,9 @@ struct SetupView: View {
         .animation(Motion.resolved(Motion.morph, reduceMotion: reduceMotion), value: step == .complete)
         .onAppear {
             hydrateFromModelIfNeeded()
+        }
+        .onChange(of: model.data.cloudRecord) { _, _ in
+            adoptSavedDetails()
         }
         .task {
             await refreshPermissionStatuses()
@@ -599,39 +604,62 @@ struct SetupView: View {
         }
     }
 
+    private var draft: SetupDraft {
+        get {
+            SetupDraft(name: fullName, birthDate: birthDate, bloodType: bloodType, conditions: selectedConditions,
+                       allergies: selectedAllergies, medications: selectedMedications)
+        }
+        nonmutating set {
+            fullName = newValue.name
+            birthDate = newValue.birthDate
+            bloodType = newValue.bloodType
+            selectedConditions = newValue.conditions
+            selectedAllergies = newValue.allergies
+            selectedMedications = newValue.medications
+            conditionOptions = Self.prioritizedOptions(base: MedicalOptions.conditions, selected: selectedConditions)
+            allergyOptions = Self.prioritizedOptions(base: MedicalOptions.allergies, selected: selectedAllergies)
+            medicationOptions = Self.prioritizedOptions(base: MedicalOptions.medications, selected: selectedMedications)
+        }
+    }
+
+    private var savedDraft: SetupDraft {
+        let snapshot = model.data
+        var name = snapshot.user?.name ?? ""
+        if name.isEmpty, case .signedIn(let authUser) = model.session, let authName = authUser.name { name = authName }
+        return SetupDraft(name: name, birthDate: snapshot.user?.dateOfBirth ?? snapshot.medical.dateOfBirth,
+                          bloodType: snapshot.medical.bloodType, conditions: Set(snapshot.medical.conditions),
+                          allergies: Set(snapshot.medical.allergies),
+                          medications: Set(snapshot.medical.medications.map(\.name)))
+    }
+
     private func hydrateFromModelIfNeeded() {
         guard !hasHydrated else { return }
         hasHydrated = true
-
-        let snapshot = model.data
-        if let savedName = snapshot.user?.name, !savedName.isEmpty {
-            fullName = savedName
-        } else if case .signedIn(let authUser) = model.session, let authName = authUser.name {
-            fullName = authName
-        }
-
-        birthDate = snapshot.user?.dateOfBirth ?? snapshot.medical.dateOfBirth
-        bloodType = snapshot.medical.bloodType
-
-        selectedConditions = Set(snapshot.medical.conditions)
-        conditionOptions = Self.prioritizedOptions(base: MedicalOptions.conditions, selected: selectedConditions)
-
-        selectedAllergies = Set(snapshot.medical.allergies)
-        allergyOptions = Self.prioritizedOptions(base: MedicalOptions.allergies, selected: selectedAllergies)
-
-        selectedMedications = Set(snapshot.medical.medications.map(\.name))
-        medicationOptions = Self.prioritizedOptions(base: MedicalOptions.medications, selected: selectedMedications)
-
-        sharesMedicalDetails = snapshot.settings.sharesMedicalDetails
+        let saved = savedDraft
+        draft = saved
+        hydrated = saved
+        sharesMedicalDetails = model.data.settings.sharesMedicalDetails
         permissionStatuses = model.permissions
     }
 
+    /// Saved details changed under the wizard (the first sign-in's restore finished): fields the person has
+    /// not touched take them; their own edits stay.
+    private func adoptSavedDetails() {
+        guard hasHydrated else { return }
+        let saved = savedDraft
+        let next = draft.adopting(saved, since: hydrated)
+        if next != draft { draft = next }
+        hydrated = saved
+    }
+
+    /// Writes only what the person changed: untouched fields would put the draft's first, possibly stale,
+    /// values over details restored since.
     private func persistInProgressDraft() {
         let trimmedName = fullName.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedName.isEmpty {
+        if !trimmedName.isEmpty, draft.changesYou(since: hydrated) {
             persistYou(name: trimmedName, birthDate: birthDate, bloodType: bloodType)
         }
-        persistMedical()
+        if draft.changesMedical(since: hydrated) { persistMedical() }
     }
 
     private func persistYou(name: String, birthDate: BirthDate?, bloodType: BloodType?) {

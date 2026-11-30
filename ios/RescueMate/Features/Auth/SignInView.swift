@@ -205,6 +205,11 @@ struct SignInView: View {
                             offlineNotice
                         }
 
+                        // A sign-out that could not erase everything says so here, where the phone lands.
+                        if let storageProblem = model.storageProblem {
+                            errorNotice(storageProblem)
+                        }
+
                         if let bannerError {
                             errorNotice(bannerError)
                         }
@@ -885,16 +890,16 @@ private enum LegalCopy {
 
     static let privacy: [LegalSection] = [
         LegalSection(
-            heading: "What stays on this iPhone",
-            body: "Your profile, medical details, and emergency contacts are saved locally so RescueMate can act quickly even when your connection is poor."
+            heading: "What is saved",
+            body: "Your profile, medical details, and emergency contacts are saved on this iPhone so RescueMate can act quickly even when your connection is poor, and backed up to your RescueMate account (Google Firebase) so they return when you sign in again. Turning off medical sharing keeps them backed up; alerts just leave them out."
         ),
         LegalSection(
             heading: "When details are shared",
-            body: "Your location and medical summary are shared with the people in your circle only while an emergency alert is active, and only if you choose to share medical details."
+            body: "When an alert goes out, your name, what happened, and your location go to the people in your circle by text and phone call (sent through Twilio), and to their RescueMate app if you linked them. Medical details you choose to share are read out in the call and shown in a linked person's app while you need help, never in a text. Ended alerts are deleted after 30 days."
         ),
         LegalSection(
             heading: "Permissions",
-            body: "RescueMate asks for location, notifications, motion, microphone, and Bluetooth only when you tap Allow. You can change any permission later in Settings."
+            body: "RescueMate asks for location, notifications, motion, microphone, and Bluetooth only when you tap Allow. You can change any permission later in Settings. The online voice assistant sends what you say to ElevenLabs while it is open."
         ),
     ]
 }

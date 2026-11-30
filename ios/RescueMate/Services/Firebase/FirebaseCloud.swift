@@ -85,12 +85,15 @@ nonisolated final class AttestProviderFactory: NSObject, AppCheckProviderFactory
 /// Transient: the call was not sent because the app is not ready to make it yet.
 enum NotReady: LocalizedError {
     case signedOut, appCheck, timedOut
+    /// Signed in as another account than the one the call belongs to: it waits for that account.
+    case otherAccount
 
     var errorDescription: String? {
         switch self {
         case .signedOut: "Not signed in yet."
         case .appCheck: "This app couldn't be verified yet."
         case .timedOut: "The server took too long to answer."
+        case .otherAccount: "Waiting for the account this emergency belongs to."
         }
     }
 }
@@ -100,13 +103,18 @@ enum NotReady: LocalizedError {
 nonisolated struct Backend: Sendable {
     private let functions = Functions.functions(region: "us-central1")
 
+    /// `sendsAs` is asked about the signed-in uid just before the call goes out; `false` makes it the transient
+    /// `NotReady.otherAccount`, so work that belongs to one account never runs as another.
     func call<Request: Encodable & Sendable, Response: Decodable & Sendable>(
-        _ name: String, _ request: Request, timeout: TimeInterval = 20
+        _ name: String, _ request: Request, timeout: TimeInterval = 20,
+        sendsAs: @Sendable (String) -> Bool = { _ in true }
     ) async throws -> Response {
         _ = try FirebaseCloud.uid()
         // Without a token the server refuses with "app-check", which the contract calls permanent. When
         // the token could not even be fetched here, that refusal only means "not ready yet".
         let hasAppCheckToken = (try? await AppCheck.appCheck().token(forcingRefresh: false)) != nil
+        // Checked after the wait for the token: the account can change meanwhile.
+        guard sendsAs(try FirebaseCloud.uid()) else { throw NotReady.otherAccount }
         var callable: Callable<Request, Response> = functions.httpsCallable(name)
         callable.timeoutInterval = timeout
         do {
@@ -126,17 +134,10 @@ nonisolated struct Backend: Sendable {
 /// `{}` for callables that take no arguments, and a reply whose fields the app does not need.
 nonisolated struct Empty: Codable, Sendable {}
 
-/// Runs `work`, or throws `NotReady.timedOut` after `seconds`. For Firestore writes, which wait for the
-/// server while offline instead of failing.
+/// Runs `work`, or throws `NotReady.timedOut` after `seconds`, even when `work` never returns (`withDeadline`).
+/// For Firestore writes, which wait for the server while offline instead of failing: a write abandoned at the
+/// deadline may still land later.
 nonisolated func withTimeout<T: Sendable>(_ seconds: Double, _ work: @escaping @Sendable () async throws -> T)
     async throws -> T {
-    try await withThrowingTaskGroup(of: T.self) { group in
-        group.addTask { try await work() }
-        group.addTask {
-            try await Task.sleep(for: .seconds(seconds))
-            throw NotReady.timedOut
-        }
-        defer { group.cancelAll() }
-        return try await group.next()!
-    }
+    try await withDeadline(seconds: seconds, orThrow: NotReady.timedOut, work)
 }

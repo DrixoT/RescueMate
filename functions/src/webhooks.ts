@@ -4,13 +4,13 @@ import type { Response } from "express";
 import { logger } from "firebase-functions/v2";
 import twilio from "twilio";
 import type { AttemptStatus, EmergencyPrivateDocument } from "./contract";
-import { applyEvidence } from "./dispatch";
+import { applyEvidence, inFlight } from "./dispatch";
 import {
-  alertTwiml, endedTwiml, goodbyeTwiml, messageTwiml, replyThanksText, respondingTwiml,
+  alertTwiml, endedTwiml, goodbyeTwiml, messageTwiml, replyAmbiguousText, replyThanksText, respondingTwiml,
 } from "./messages";
 import { callStatusFrom, failureReason, messageStatusFrom, settled } from "./state";
 import {
-  Deps, SmsRoute, StoredAttempt, StoredEmergency, attemptRef, emergencyRef, privateRef, sha256, smsRouteRef,
+  Deps, SmsRoute, StoredAttempt, StoredEmergency, attemptRef, emergencyRef, privateRef, sha256, smsRoutesFrom, ts,
 } from "./store";
 import { isEmergencyId, isUid } from "./validation";
 
@@ -61,10 +61,12 @@ async function bind(d: WebhookDeps, req: Request, fn: string, channel: "call" | 
   const snap = await attemptRef(emergencyRef(d.db, uid, id), attemptId).get();
   const attempt = snap.data() as StoredAttempt | undefined;
   if (!attempt || attempt.channel !== channel) return undefined;
-  const expected = Buffer.from(attempt.tokenHash, "hex");
   const actual = Buffer.from(sha256(token), "hex");
-  if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) return undefined;
-  return { uid, id, attemptId, token, attempt };
+  const matches = [attempt.tokenHash, ...(attempt.priorTokenHashes ?? [])].some((hash) => {
+    const expected = Buffer.from(hash, "hex");
+    return expected.length === actual.length && timingSafeEqual(expected, actual);
+  });
+  return matches ? { uid, id, attemptId, token, attempt } : undefined;
 }
 
 function forbidden(res: Response): void {
@@ -93,38 +95,58 @@ async function evidence(d: WebhookDeps, bound: Bound, status: AttemptStatus, pro
       return { changed: false, firstResponse: false };
     }
     const now = d.now();
+    const firstResponse = status === "reached" && owner.status === "alerting" && !owner.firstResponseAt &&
+      current.purpose === "alert";
+    const respond = () => {
+      if (!firstResponse) return;
+      tx.update(emergency, {
+        firstResponseAt: ts(now), respondingContactIndex: current.contactIndex, updatedAt: ts(now), nextCheckAt: now,
+      });
+    };
+    // A callback for an earlier claim of this attempt (its token is one of the prior ones) while a newer claim's
+    // request may still be on its way: it proves only that an earlier send reached the provider. It keeps that
+    // ("may have reached them", for the all-clear) but leaves the newer claim unanswered, so nothing that waits
+    // for it (an all-clear) goes before it. Once the newer claim is answered, callbacks apply as usual.
+    const earlier = bound.token !== "" && sha256(bound.token) !== current.tokenHash;
+    if (earlier && inFlight(current, now)) {
+      tx.update(ref, {
+        uncertain: true, updatedAt: ts(now),
+        earlierEvidence: { status, ...(providerSid ? { providerSid } : {}), at: ts(now) },
+      });
+      respond();
+      return { changed: false, firstResponse };
+    }
     const patch = applyEvidence(current, {
       status, providerSid, submitted: true,
       ...(errorCode ? { failureReason: failureReason(current.channel, errorCode) } : {}),
     }, now);
     const changed = patch.status !== current.status || (!!providerSid && !current.providerSid);
     if (changed) tx.update(ref, patch);
-    const firstResponse = status === "reached" && owner.status === "alerting" && !owner.firstResponseAt &&
-      current.purpose === "alert";
-    if (firstResponse) {
-      tx.update(emergency, {
-        firstResponseAt: patch.updatedAt, respondingContactIndex: current.contactIndex,
-        updatedAt: patch.updatedAt, nextCheckAt: now,
-      });
-    }
+    respond();
     return { changed, firstResponse };
   });
-  if (outcome.changed && (outcome.firstResponse || settled(bound.attempt.channel, status))) {
+  if (outcome.firstResponse || (outcome.changed && settled(bound.attempt.channel, status))) {
     await d.schedule({ uid: bound.uid, id: bound.id }, `${bound.attemptId}-${status}`);
   }
   return outcome;
 }
+
+const TEXT_CONFIRMED = new Set<AttemptStatus>(["texted", "delivered", "reached"]);
 
 /** TwiML for an answered alert call, and its keypad menu. */
 export const voiceWebhook: Handler = async (d, req, res) => {
   const bound = await bind(d, req, "twilioVoice", "call");
   if (!bound) return forbidden(res);
   const ref = emergencyRef(d.db, bound.uid, bound.id);
-  const [emergencySnap, dispatchSnap] = await d.db.getAll(ref, privateRef(ref));
+  const [emergencySnap, dispatchSnap, smsSnap] =
+    await d.db.getAll(ref, privateRef(ref), attemptRef(ref, `sms-${bound.attempt.contactIndex}`));
   const emergency = emergencySnap!.data() as StoredEmergency | undefined;
   const dispatch = dispatchSnap!.data() as EmergencyPrivateDocument | undefined;
   const contact = dispatch?.contacts[bound.attempt.contactIndex];
   if (!emergency || !dispatch || !contact) return twiml(res, endedTwiml());
+  // Say the location was texted only on the carrier's word for this contact's text.
+  const texted = TEXT_CONFIRMED.has((smsSnap!.data() as StoredAttempt | undefined)?.status ?? "queued");
+  const where = { location: emergency.location, texted };
   if (emergency.status !== "alerting") {
     return twiml(res, endedTwiml(emergency.status === "resolved" ? emergency.person.name : undefined));
   }
@@ -134,16 +156,16 @@ export const voiceWebhook: Handler = async (d, req, res) => {
     if (digits === "1") {
       await evidence(d, bound, "reached");
       logger.info("contact responding", { id: bound.id, attemptId: bound.attemptId, via: "call" });
-      return twiml(res, respondingTwiml(emergency.person.name));
+      return twiml(res, respondingTwiml(emergency.person.name, where));
     }
-    if (repeats >= 4 || (!digits && repeats >= 3)) return twiml(res, goodbyeTwiml());
+    if (repeats >= 4 || (!digits && repeats >= 3)) return twiml(res, goodbyeTwiml(where));
   }
   const query = new URLSearchParams({
     u: bound.uid, e: bound.id, a: bound.attemptId, t: bound.token, s: "g", r: String(repeats + 1),
   });
   twiml(res, alertTwiml({
     contactName: contact.name, person: emergency.person.name, trigger: emergency.trigger,
-    location: emergency.location, medical: dispatch.medical,
+    medical: dispatch.medical, ...where,
   }, `${d.baseUrl}/twilioVoice?${query}`));
 };
 
@@ -175,19 +197,8 @@ const KEYWORDS = new Set([
   "START", "UNSTOP", "YES", "HELP", "INFO",
 ]);
 
-/**
- * An inbound text to our number. It cannot carry a per-attempt token, so it
- * is bound by the Twilio-signed From number to the route the alert text
- * recorded, and the number must match that contact. Its only effect is
- * marking that contact reached.
- */
-export const smsReplyWebhook: Handler = async (d, req, res) => {
-  if (!verified(d, req, "twilioSmsReply")) return forbidden(res);
-  const from = param(req.body, "From") ?? "";
-  const body = (param(req.body, "Body") ?? "").trim().toUpperCase();
-  if (!/^\+[1-9]\d{6,14}$/.test(from) || KEYWORDS.has(body)) return twiml(res, messageTwiml());
-  const route = (await smsRouteRef(d.db, from).get()).data() as SmsRoute | undefined;
-  if (!route || route.expiresAt.toMillis() < d.now()) return twiml(res, messageTwiml());
+/** The emergency a route points at, if it is still alerting and that contact really has this phone. */
+async function liveRoute(d: WebhookDeps, route: SmsRoute, from: string) {
   const ref = emergencyRef(d.db, route.uid, route.emergencyId);
   const attemptId = `sms-${route.contactIndex}`;
   const [emergencySnap, dispatchSnap, attemptSnap] = await d.db.getAll(ref, privateRef(ref), attemptRef(ref, attemptId));
@@ -195,9 +206,29 @@ export const smsReplyWebhook: Handler = async (d, req, res) => {
   const dispatch = dispatchSnap!.data() as EmergencyPrivateDocument | undefined;
   const attempt = attemptSnap!.data() as StoredAttempt | undefined;
   if (!emergency || emergency.status !== "alerting" || !attempt ||
-      dispatch?.contacts[route.contactIndex]?.phone !== from) return twiml(res, messageTwiml());
-  const bound: Bound = { uid: route.uid, id: route.emergencyId, attemptId, token: "", attempt };
-  const { changed } = await evidence(d, bound, "reached");
-  if (changed) logger.info("contact responding", { id: route.emergencyId, attemptId, via: "sms" });
-  twiml(res, messageTwiml(changed ? replyThanksText(emergency.person.name) : undefined));
+      dispatch?.contacts[route.contactIndex]?.phone !== from) return undefined;
+  return { emergency, bound: { uid: route.uid, id: route.emergencyId, attemptId, token: "", attempt } as Bound };
+}
+
+/**
+ * An inbound text to our number. It cannot carry a per-attempt token, so it
+ * is bound by the Twilio-signed From number to the emergencies whose alert
+ * text Twilio accepted for that phone in the last day. It is applied only
+ * when exactly one such route exists and its emergency is alerting: which
+ * others have ended says nothing about which text the person answered.
+ * Otherwise nobody is told, every call chain keeps going, and the contact is
+ * asked to call directly. Its only effect is marking that contact reached.
+ */
+export const smsReplyWebhook: Handler = async (d, req, res) => {
+  if (!verified(d, req, "twilioSmsReply")) return forbidden(res);
+  const from = param(req.body, "From") ?? "";
+  const body = (param(req.body, "Body") ?? "").trim().toUpperCase();
+  if (!/^\+[1-9]\d{6,14}$/.test(from) || KEYWORDS.has(body)) return twiml(res, messageTwiml());
+  const routes = (await smsRoutesFrom(d.db, from, d.now()).get()).docs.map((doc) => doc.data() as SmsRoute);
+  if (routes.length > 1) return twiml(res, messageTwiml(replyAmbiguousText()));
+  const only = routes[0] && await liveRoute(d, routes[0], from);
+  if (!only) return twiml(res, messageTwiml());
+  const { changed } = await evidence(d, only.bound, "reached");
+  if (changed) logger.info("contact responding", { id: only.bound.id, attemptId: only.bound.attemptId, via: "sms" });
+  twiml(res, messageTwiml(changed ? replyThanksText(only.emergency.person.name) : undefined));
 };

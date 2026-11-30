@@ -1,8 +1,9 @@
 rules_version = '2';
 
 // Clients read and write only their own profile data. Emergencies, attempts,
-// rate limits and reply routes are written only by Cloud Functions (the
-// Admin SDK bypasses these rules). Anything not matched here is denied.
+// rate limits (limits/), deletion barriers (deletedUsers/) and reply routes
+// are written only by Cloud Functions (the Admin SDK bypasses these rules).
+// Anything not matched here is denied.
 service cloud.firestore {
   match /databases/{database}/documents {
     function isOwner(uid) {
@@ -27,6 +28,16 @@ service cloud.firestore {
       // accounts; the owner may read or remove their own devices.
       match /devices/{deviceId} {
         allow read, delete: if isOwner(uid);
+      }
+
+      // Created by the app at sign-out, before it deletes its device, so a
+      // registration for that sign-in landing later is refused. Create only:
+      // nobody reads, changes or removes one (TTL does, on expiresAt).
+      match /signedOutSessions/{session} {
+        allow create: if isOwner(uid) && session.matches('^[A-Za-z0-9_-]{16,64}$') &&
+          request.resource.data.keys().hasOnly(['at', 'expiresAt']) &&
+          request.resource.data.at == request.time &&
+          request.resource.data.expiresAt is timestamp;
       }
 
       match /emergencies/{emergencyId} {

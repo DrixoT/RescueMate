@@ -429,7 +429,7 @@ struct GuardView: View {
     /// Short verbs that say what the person gets, not where the fix lives.
     private func readinessActionLabel(for fix: ReadinessItem.Fix, kind: ReadinessItem.Kind) -> String {
         switch fix {
-        case .addContact: "Add a contact"
+        case .addContact: model.data.contacts.isEmpty ? "Add a contact" : "Edit circle"
         case .allow: "Turn on"
         case .openSettings: kind == .offline ? "Connect" : "Turn on"
         case .connectSensor:

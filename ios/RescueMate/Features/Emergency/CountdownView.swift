@@ -326,6 +326,26 @@ struct CountdownView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+
+            // The deadline notification could not be scheduled: say so while it matters, during the countdown,
+            // when the circle will be alerted at zero.
+            let alertsAtZero = switch remote {
+            case .noCircle, .refused: false
+            case .pending, .confirmed, .failing: true
+            }
+            if model.emergency.isDeadlineNotificationMissing, alertsAtZero {
+                HStack(alignment: .top, spacing: Spacing.xs) {
+                    Image(systemName: "bell.slash.fill")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Color.rm.amber)
+                        .accessibilityHidden(true)
+                    Text("If you leave the app, you won't be notified when your circle is alerted.")
+                        .textStyle(.footnote)
+                        .foregroundStyle(Color.rm.amber)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
         }
         .padding(.horizontal, Spacing.m)
         .padding(.vertical, Spacing.s)

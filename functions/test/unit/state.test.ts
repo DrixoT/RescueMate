@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { EmergencyStatus } from "../../src/contract";
 import {
-  ARM_LIMITS, DAY, EmergencyAction, HOUR, MINUTE, admit, callStatusFrom, messageStatusFrom, raise, transition,
+  ARM_LIMITS, DAY, EmergencyAction, HOUR, MINUTE, accountIsLive, admit, callStatusFrom, messageStatusFrom, raise, transition,
 } from "../../src/state";
 
 const statuses: EmergencyStatus[] = ["armed", "alerting", "resolved", "cancelled", "failed"];
@@ -14,7 +14,7 @@ test("every transition and every illegal transition", () => {
     "alerting/alert": "alerting", "alerting/resolve": "resolved", "alerting/fail": "failed", "alerting/locate": "alerting",
     "cancelled/cancel": "cancelled",
     "resolved/alert": "resolved", "resolved/resolve": "resolved",
-    "failed/alert": "failed", "failed/fail": "failed",
+    "failed/alert": "failed", "failed/fail": "failed", "failed/resolve": "resolved",
   };
   for (const status of statuses) {
     for (const action of actions) {
@@ -23,11 +23,11 @@ test("every transition and every illegal transition", () => {
   }
 });
 
-test("nothing leaves a final state except as an idempotent repeat", () => {
+test("nothing leaves a final state except as an idempotent repeat, or failed to resolved", () => {
   for (const status of ["resolved", "cancelled", "failed"] as const) {
     for (const action of actions) {
       const next = transition(status, action);
-      assert.ok(next === undefined || next === status, `${status} + ${action}`);
+      assert.ok(next === undefined || next === status || (status === "failed" && next === "resolved"), `${status} + ${action}`);
     }
   }
 });
@@ -74,4 +74,14 @@ test("Twilio statuses map only to evidence they prove", () => {
   assert.equal(messageStatusFrom("sent"), "texted");
   assert.equal(messageStatusFrom("delivered"), "delivered");
   assert.equal(messageStatusFrom("undelivered"), "failed");
+});
+
+test("deletedOrDisabledUserCannotSpendWithAnUnexpiredJWT: the account rule matches Admin's revocation check", () => {
+  const signedIn = 1_700_000_000; // auth_time, seconds
+  assert.equal(accountIsLive({ disabled: false }, signedIn), true);
+  assert.equal(accountIsLive({ disabled: true }, signedIn), false);
+  assert.equal(accountIsLive({ disabled: false, tokensValidAfterTime: new Date((signedIn + 60) * 1000).toUTCString() }, signedIn),
+    false, "tokens issued before a revocation are refused");
+  assert.equal(accountIsLive({ disabled: false, tokensValidAfterTime: new Date(signedIn * 1000).toUTCString() }, signedIn), true);
+  assert.equal(accountIsLive({ disabled: false }, undefined), true, "no auth_time, no revocation to compare");
 });
