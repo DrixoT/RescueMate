@@ -899,7 +899,7 @@ private enum LegalCopy {
         ),
         LegalSection(
             heading: "Permissions",
-            body: "RescueMate asks for location, notifications, motion, microphone, and Bluetooth only when you tap Allow. You can change any permission later in Settings. The online voice assistant sends what you say to ElevenLabs while it is open."
+            body: "RescueMate asks for location, notifications, motion, microphone, and Bluetooth only when you tap Allow. The camera is used only when you scan a RescueMate code. You can change any permission later in Settings. The online voice assistant sends what you say to ElevenLabs while it is open."
         ),
     ]
 }
