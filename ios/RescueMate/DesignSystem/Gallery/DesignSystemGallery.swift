@@ -32,6 +32,17 @@ struct DesignSystemGallery: View {
     ]
     @State private var selectedTags: Set<String> = ["Asthma", "Penicillin allergy"]
 
+    /// The heart rate the Guard and Attention presets report as a live sensor reading.
+    private static let demoHeartRate: Double = 72
+
+    private static let alertingContacts: [(name: String, relationship: String, status: ContactAlertStatus)] = [
+        ("Maya Patel", "Sister", .calling),
+        ("David Chen", "Partner", .reached),
+        ("Elena Morales", "Neighbor", .texted),
+        ("Tomas Novak", "Friend", .queued),
+        ("Nadia Okafor", "Colleague", .failed),
+    ]
+
     private static let restingHeartSamples: [Double] = [
         69, 71, 70, 72, 74, 71, 70, 72, 73, 71, 72, 72,
     ]
@@ -64,9 +75,6 @@ struct DesignSystemGallery: View {
         }
         .onAppear {
             applyPreset(selectedPreset)
-        }
-        .onChange(of: selectedPreset) { _, preset in
-            applyPreset(preset)
         }
         .onChange(of: chargeProgress) { _, newValue in
             if selectedPreset == .charging {
@@ -135,7 +143,7 @@ struct DesignSystemGallery: View {
                 }
             }
             .padding(Spacing.m)
-            .liquidGlassChrome(cornerRadius: Radius.card)
+            .glassSurface(cornerRadius: Radius.card)
         }
         .padding(.horizontal, Spacing.gutter)
         .padding(.top, Spacing.s)
@@ -153,6 +161,9 @@ struct DesignSystemGallery: View {
             withAnimation(Motion.resolved(Motion.press, reduceMotion: reduceMotion)) {
                 selectedPreset = preset
             }
+            // Outside the chip's animation: the Eclipse morphs on its own springs. Applied on every tap, so
+            // Countdown starts a fresh window even when it is already picked.
+            applyPreset(preset)
         } label: {
             Text(preset.shortTitle)
                 .textStyle(.telemetry)
@@ -210,7 +221,6 @@ struct DesignSystemGallery: View {
             .eclipseScrim(.radial)
 
             SOSCore(
-                isPaused: sosDemoMode == .paused || selectedPreset == .paused,
                 isLoading: sosDemoMode == .loading,
                 isDisabled: sosDemoMode == .disabled,
                 onProgressChange: { progress in
@@ -222,7 +232,7 @@ struct DesignSystemGallery: View {
                 },
                 onTrigger: {
                     sosTriggeredCount += 1
-                    selectedPreset = .countdown
+                    select(.countdown)
                 }
             )
             .frame(maxWidth: .infinity)
@@ -234,9 +244,9 @@ struct DesignSystemGallery: View {
                         Haptics.shared.selection()
                         sosDemoMode = mode
                         if mode == .paused {
-                            selectedPreset = .paused
+                            select(.paused)
                         } else if selectedPreset == .paused {
-                            selectedPreset = .guarding
+                            select(.guarding)
                         }
                     } label: {
                         Text(mode.label)
@@ -268,7 +278,7 @@ struct DesignSystemGallery: View {
                     QuietButton("Return to Guard") {
                         sosTriggeredCount = 0
                         sosDemoMode = .ready
-                        selectedPreset = .guarding
+                        select(.guarding)
                     }
                 }
             }
@@ -279,22 +289,21 @@ struct DesignSystemGallery: View {
 
     private var statusSection: some View {
         gallerySection("Status and identity") {
-            GlassCard {
-                VStack(alignment: .leading, spacing: Spacing.l) {
-                    Wordmark()
-                    RMFlowLayout(horizontalSpacing: Spacing.s, verticalSpacing: Spacing.s) {
-                        StatusPill.protected
-                        StatusPill.paused
-                        StatusPill.offline
-                        StatusPill.online
-                        StatusPill.onDevice
-                        StatusPill.alerting
-                    }
-                    RMFlowLayout(horizontalSpacing: Spacing.l, verticalSpacing: Spacing.s) {
-                        TelemetryLabel("Live location", prefixed: true, color: Color.rm.signal)
-                        TelemetryLabel("Sensor 72 bpm")
-                        TelemetryLabel("Assistant speaking", color: Color.rm.ice, systemImage: "waveform")
-                    }
+            VStack(alignment: .leading, spacing: Spacing.l) {
+                Wordmark()
+                RMFlowLayout(horizontalSpacing: Spacing.s, verticalSpacing: Spacing.s) {
+                    StatusPill.protected
+                    StatusPill.needsAttention
+                    StatusPill.paused
+                    StatusPill.offline
+                    StatusPill.online
+                    StatusPill.onDevice
+                    StatusPill.alerting
+                }
+                RMFlowLayout(horizontalSpacing: Spacing.l, verticalSpacing: Spacing.s) {
+                    TelemetryLabel("Live location", color: Color.rm.signal)
+                    TelemetryLabel("Sensor 72 bpm")
+                    TelemetryLabel("Assistant speaking", color: Color.rm.ice, systemImage: "waveform")
                 }
             }
         }
@@ -305,45 +314,42 @@ struct DesignSystemGallery: View {
     private var emergencyControlsSection: some View {
         gallerySection("Emergency flow") {
             VStack(spacing: Spacing.l) {
-                GlassCard {
-                    VStack(spacing: Spacing.l) {
-                        TelemetryLabel(
-                            countdownSeconds <= Metrics.countdownUrgentThreshold
-                                ? "Final ten seconds"
-                                : "Countdown numerals",
-                            color: countdownSeconds <= Metrics.countdownUrgentThreshold
-                                ? Color.rm.ember
-                                : Color.rm.textTertiary
-                        )
+                VStack(spacing: Spacing.l) {
+                    TelemetryLabel(
+                        countdownSeconds <= Metrics.countdownUrgentThreshold
+                            ? "Final ten seconds"
+                            : "Countdown numerals",
+                        color: countdownSeconds <= Metrics.countdownUrgentThreshold
+                            ? Color.rm.ember
+                            : Color.rm.textTertiary
+                    )
 
-                        CountdownNumerals(
-                            seconds: countdownSeconds,
-                            showScrim: false,
-                            announceMilestones: false
-                        )
+                    CountdownNumerals(
+                        seconds: countdownSeconds,
+                        announceMilestones: false
+                    )
 
-                        HStack(spacing: Spacing.s) {
-                            SecondaryButton("Minus 1") {
-                                countdownSeconds = max(0, countdownSeconds - 1)
-                                Haptics.shared.countdownTick(
-                                    isFinalTen: countdownSeconds <= Metrics.countdownUrgentThreshold
-                                )
-                                eclipse.pulse()
-                            }
-                            SecondaryButton(countdownSeconds <= 10 ? "Set 42s" : "Set 08s") {
-                                countdownSeconds = countdownSeconds <= 10 ? 42 : 8
-                            }
+                    HStack(spacing: Spacing.s) {
+                        SecondaryButton("Minus 1") {
+                            countdownSeconds = max(0, countdownSeconds - 1)
+                            Haptics.shared.countdownTick(
+                                isFinalTen: countdownSeconds <= Metrics.countdownUrgentThreshold
+                            )
+                            eclipse.pulse()
+                        }
+                        SecondaryButton(countdownSeconds <= 10 ? "Set 42s" : "Set 08s") {
+                            countdownSeconds = countdownSeconds <= 10 ? 42 : 8
                         }
                     }
-                    .frame(maxWidth: .infinity)
                 }
+                .frame(maxWidth: .infinity)
 
                 VStack(alignment: .leading, spacing: Spacing.m) {
                     SlideToCancel(
                         label: slideCancelled ? "Cancelled" : "Slide if you're OK",
                         onCancel: {
                             slideCancelled = true
-                            selectedPreset = .guarding
+                            select(.safeConfirmed)
                         }
                     )
                     .id(slideResetToken)
@@ -354,6 +360,12 @@ struct DesignSystemGallery: View {
                             slideResetToken += 1
                         }
                     }
+
+                    SlideToCancel(
+                        label: "Slide to tell your circle you're safe",
+                        accessibilityActionLabel: "I'm safe",
+                        onCancel: {}
+                    )
 
                     SlideToCancel(
                         label: "Cancelling",
@@ -467,18 +479,28 @@ struct DesignSystemGallery: View {
     private var contactsAndReadinessSection: some View {
         gallerySection("Circle and readiness") {
             VStack(spacing: Spacing.m) {
-                ContactRow(name: "Maya Patel", relationship: "Sister", status: .calling)
-                    .staggerReveal(index: 0)
-                ContactRow(name: "David Chen", relationship: "Partner", status: .reached)
-                    .staggerReveal(index: 1)
-                ContactRow(name: "Elena Morales", relationship: "Neighbor", status: .texted)
-                    .staggerReveal(index: 2)
-                ContactRow(name: "Tomas Novak", relationship: "Friend", status: .queued)
-                    .staggerReveal(index: 3)
+                TelemetryLabel("Contacts", color: Color.rm.textSecondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                GlassCard {
+                    VStack(spacing: 0) {
+                        ForEach(Array(Self.alertingContacts.enumerated()), id: \.offset) { index, contact in
+                            ContactRow(
+                                name: contact.name,
+                                relationship: contact.relationship,
+                                status: contact.status,
+                                isEmbedded: true
+                            )
+                            .staggerReveal(index: index)
+                            if index < Self.alertingContacts.count - 1 {
+                                Divider()
+                                    .overlay(Color.rm.line)
+                            }
+                        }
+                    }
+                }
+
                 ContactRow(name: "Nadia Okafor", relationship: "Colleague", status: .failed)
-                    .staggerReveal(index: 4)
                 ContactRow(name: "Samir Haddad", relationship: "Brother", action: {})
-                    .staggerReveal(index: 5)
 
                 ReadinessRow(
                     title: "Location access is off",
@@ -553,34 +575,57 @@ struct DesignSystemGallery: View {
         }
     }
 
-    // MARK: - Surfaces (Smoked Glass vs Liquid Glass)
+    // MARK: - Surfaces (one glass)
 
     private var surfacesSection: some View {
         gallerySection("Surfaces") {
-            VStack(spacing: Spacing.l) {
+            VStack(alignment: .leading, spacing: Spacing.l) {
                 GlassCard {
-                    VStack(alignment: .leading, spacing: Spacing.s) {
-                        TelemetryLabel("Smoked glass card")
-                        Text("Content cards use ink at 55% over thin material with a hairline border and top inner highlight. Cards stay quiet and never glow.")
-                            .textStyle(.callout)
-                            .foregroundStyle(Color.rm.textSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+                    surfaceNote(
+                        "Glass card",
+                        "Every raised surface is Liquid Glass tinted with ink, lit from its top-leading edge. No shadows."
+                    )
                 }
 
-                GlassEffectContainer(spacing: Spacing.m) {
-                    VStack(alignment: .leading, spacing: Spacing.s) {
-                        TelemetryLabel("Liquid Glass floating chrome", color: Color.rm.textPrimary)
-                        Text("Reserved for tab bars, floating top docks, and bottom action bars. Never placed on content cards and never nested.")
-                            .textStyle(.footnote)
-                            .foregroundStyle(Color.rm.textSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .padding(Spacing.l)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .liquidGlassChrome(cornerRadius: Radius.card)
+                GlassCard(edgeTint: Color.rm.amber) {
+                    surfaceNote(
+                        "State edge",
+                        "A surface that carries a state rings its edge in that colour. Nothing else is tinted."
+                    )
+                }
+
+                GlassCard(interactive: true) {
+                    surfaceNote(
+                        "Interactive glass",
+                        "For a tile or row that is pressed: the glass answers the finger."
+                    )
+                }
+
+                HStack(spacing: Spacing.s) {
+                    Text("Glass capsule")
+                        .textStyle(.telemetry)
+                        .foregroundStyle(Color.rm.textPrimary)
+                        .padding(.horizontal, Spacing.m)
+                        .frame(minHeight: Metrics.minHitTarget)
+                        .glassCapsule()
+                    Text("Amber edge")
+                        .textStyle(.telemetry)
+                        .foregroundStyle(Color.rm.textPrimary)
+                        .padding(.horizontal, Spacing.m)
+                        .frame(minHeight: Metrics.minHitTarget)
+                        .glassCapsule(edgeTint: Color.rm.amber)
                 }
             }
+        }
+    }
+
+    private func surfaceNote(_ title: String, _ detail: String) -> some View {
+        VStack(alignment: .leading, spacing: Spacing.s) {
+            TelemetryLabel(title)
+            Text(detail)
+                .textStyle(.callout)
+                .foregroundStyle(Color.rm.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -596,6 +641,7 @@ struct DesignSystemGallery: View {
                         ("ink", "#0C060C", Color.rm.ink),
                         ("line", "White 8%", Color.rm.line),
                         ("lineStrong", "White 16%", Color.rm.lineStrong),
+                        ("edgeLight", "White 22%", Color.rm.edgeLight),
                     ]
                 )
                 swatchGroup(
@@ -603,6 +649,8 @@ struct DesignSystemGallery: View {
                     swatches: [
                         ("pink", "#FF005C", Color.rm.pink),
                         ("pinkHot", "#FF4B8B", Color.rm.pinkHot),
+                        ("pinkAction", "#E60053", Color.rm.pinkAction),
+                        ("pinkActionDeep", "#C70048", Color.rm.pinkActionDeep),
                         ("ember", "#FF9EC7", Color.rm.ember),
                         ("pinkSoft", "Pink 16%", Color.rm.pinkSoft),
                         ("violet", "#52056B", Color.rm.violet),
@@ -675,10 +723,10 @@ struct DesignSystemGallery: View {
                     typeSpecimen("wordmark", spec: "Orbitron 700, 17 pt, +3, fixed") {
                         Text("RESCUEMATE").textStyle(.wordmark)
                     }
-                    typeSpecimen("countdown", spec: "Orbitron 800, 112 pt, mono digits, fixed") {
+                    typeSpecimen("countdown", spec: "SF Pro Expanded heavy, 112 pt, mono digits, fixed") {
                         Text("60").textStyle(.countdown)
                     }
-                    typeSpecimen("heroNumber", spec: "Orbitron 700, 44 pt, mono digits") {
+                    typeSpecimen("heroNumber", spec: "SF Pro Expanded bold, 44 pt, mono digits") {
                         Text("72").textStyle(.heroNumber)
                     }
                     typeSpecimen("screenTitle", spec: "SF Pro Expanded 600, 28 pt, -0.4") {
@@ -699,10 +747,10 @@ struct DesignSystemGallery: View {
                     typeSpecimen("footnote", spec: "SF Pro 400, 13 pt") {
                         Text("Shared only during an active emergency.").textStyle(.footnote)
                     }
-                    typeSpecimen("telemetry", spec: "SF Mono 500, 11 pt, uppercase, +1.6") {
+                    typeSpecimen("telemetry", spec: "SF Mono 500, 11 pt, uppercase, +2.2") {
                         Text("Protected").textStyle(.telemetry)
                     }
-                    typeSpecimen("telemetryLarge", spec: "SF Mono 500, 13 pt, uppercase, +2.0") {
+                    typeSpecimen("telemetryLarge", spec: "SF Mono 500, 13 pt, uppercase, +2.8") {
                         Text("Live location").textStyle(.telemetryLarge)
                     }
                 }
@@ -805,20 +853,37 @@ struct DesignSystemGallery: View {
         }
     }
 
+    /// Picks a preset and shows it, even when it is already picked: Countdown starts a fresh window each time.
+    private func select(_ preset: EclipsePreset) {
+        selectedPreset = preset
+        applyPreset(preset)
+    }
+
     private func applyPreset(_ preset: EclipsePreset) {
         switch preset {
         case .horizon:
             eclipse.state = .horizon
         case .guarding:
-            eclipse.state = .guarding(heartRate: 72)
+            eclipse.state = .guarding(heartRate: Self.demoHeartRate)
+        case .guardingNoSensor:
+            eclipse.state = .guarding(heartRate: nil)
+        case .attention:
+            eclipse.state = .attention(heartRate: Self.demoHeartRate)
+        case .attentionNoSensor:
+            eclipse.state = .attention(heartRate: nil)
         case .paused:
             eclipse.state = .paused
         case .charging:
             eclipse.state = .charging(progress: chargeProgress)
         case .countdown:
-            eclipse.state = .countdown
+            let start = Date.now
+            eclipse.state = .countdown(start: start, deadline: start.addingTimeInterval(10))
         case .alerting:
             eclipse.state = .alerting
+        case .safeConfirmed:
+            eclipse.state = .safe(confirmed: true)
+        case .safeUnconfirmed:
+            eclipse.state = .safe(confirmed: false)
         case .voice:
             eclipse.state = .voice(level: voiceLevel)
         case .ambient:
@@ -848,10 +913,15 @@ private enum SOSDemoMode: String, CaseIterable, Identifiable {
 private enum EclipsePreset: String, CaseIterable, Identifiable {
     case horizon
     case guarding
+    case guardingNoSensor
+    case attention
+    case attentionNoSensor
     case paused
     case charging
     case countdown
     case alerting
+    case safeConfirmed
+    case safeUnconfirmed
     case voice
     case ambient
 
@@ -860,11 +930,16 @@ private enum EclipsePreset: String, CaseIterable, Identifiable {
     var shortTitle: String {
         switch self {
         case .horizon: "Horizon"
-        case .guarding: "Guard"
+        case .guarding: "Guard 72 bpm"
+        case .guardingNoSensor: "Guard no sensor"
+        case .attention: "Attention 72 bpm"
+        case .attentionNoSensor: "Attention no sensor"
         case .paused: "Paused"
         case .charging: "Charge"
-        case .countdown: "Count"
+        case .countdown: "Count 10 s"
         case .alerting: "Alert"
+        case .safeConfirmed: "Safe confirmed"
+        case .safeUnconfirmed: "Safe pending"
         case .voice: "Voice"
         case .ambient: "Ambient"
         }
@@ -873,11 +948,16 @@ private enum EclipsePreset: String, CaseIterable, Identifiable {
     var accessibilityTitle: String {
         switch self {
         case .horizon: "Horizon"
-        case .guarding: "Guarding"
+        case .guarding: "Guarding, sensor at 72 beats per minute"
+        case .guardingNoSensor: "Guarding, no heart-rate sensor"
+        case .attention: "Needs attention, sensor at 72 beats per minute"
+        case .attentionNoSensor: "Needs attention, no heart-rate sensor"
         case .paused: "Paused"
         case .charging: "Charging"
-        case .countdown: "Countdown"
+        case .countdown: "Countdown, a fresh 10 seconds"
         case .alerting: "Alerting"
+        case .safeConfirmed: "Safe, confirmed"
+        case .safeUnconfirmed: "Safe, not yet confirmed"
         case .voice: "Voice"
         case .ambient: "Ambient"
         }

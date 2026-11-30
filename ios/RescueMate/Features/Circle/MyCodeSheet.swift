@@ -50,33 +50,40 @@ struct MyCodeSheet: View {
         }
     }
 
+    /// One glass card: the code on its white plate (kept white so any camera reads it), then whose it is.
     private func plate(for code: ContactCode) -> some View {
-        VStack(spacing: Spacing.xl) {
-            if let image = code.image(scale: moduleScale) {
-                Image(uiImage: image)
-                    .interpolation(.none)
-                    .resizable()
-                    .scaledToFit()
-                    .padding(Spacing.xl)
-                    .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
-                        .fill(Color.rm.textPrimary))
-                    .scaleEffect(isShown || reduceMotion ? 1 : 0.92)
-                    .blur(radius: isShown || reduceMotion ? 0 : Spacing.s)
-                    .opacity(isShown ? 1 : 0)
-                    .accessibilityLabel("Your RescueMate code")
+        GlassCard(padding: Spacing.s) {
+            VStack(spacing: Spacing.l) {
+                if let image = code.image(scale: moduleScale) {
+                    Image(uiImage: image)
+                        .interpolation(.none)
+                        .resizable()
+                        .scaledToFit()
+                        .padding(Spacing.xl)
+                        .background(RoundedRectangle(cornerRadius: Radius.concentric(outer: Radius.card,
+                                                                                     padding: Spacing.s),
+                                                     style: .continuous)
+                            .fill(Color.rm.textPrimary))
+                        .scaleEffect(isShown || reduceMotion ? 1 : Motion.pressScale)
+                        .blur(radius: isShown || reduceMotion ? 0 : Spacing.s)
+                        .opacity(isShown ? 1 : 0)
+                        .accessibilityLabel("Your RescueMate code")
+                }
+                VStack(spacing: Spacing.xs) {
+                    Text(code.name)
+                        .textStyle(.sectionTitle)
+                        .foregroundStyle(Color.rm.textPrimary)
+                    Text(code.phone)
+                        .textStyle(.telemetryLarge)
+                        .foregroundStyle(Color.rm.textSecondary)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+                .padding(.bottom, Spacing.m)
+                .accessibilityElement(children: .combine)
             }
-            VStack(spacing: Spacing.xs) {
-                Text(code.name)
-                    .textStyle(.sectionTitle)
-                    .foregroundStyle(Color.rm.textPrimary)
-                Text(code.phone)
-                    .textStyle(.telemetryLarge)
-                    .foregroundStyle(Color.rm.textSecondary)
-            }
-            .multilineTextAlignment(.center)
-            .accessibilityElement(children: .combine)
         }
-        .frame(maxWidth: .infinity)
     }
 
     private var addNumber: some View {

@@ -64,14 +64,11 @@ enum RescueMateColors {
     static let textTertiary = Color(red: 138.0 / 255.0, green: 133.0 / 255.0, blue: 141.0 / 255.0)
 
     // Derived surface & state tints (from DESIGN.md §2, §4, §9)
-    /// White 6% — Top inner highlight on smoked-glass cards and controls.
-    static let topHighlight = Color.white.opacity(0.06)
+    /// `ink` at 40% — The tint inside every glass surface.
+    static let glassTint = ink.opacity(0.40)
 
-    /// `ink` at 55% — Standard smoked-glass tint over thin material.
-    static let inkSurface = ink.opacity(0.55)
-
-    /// `ink` at 72% — Elevated smoked-glass tint for interactive controls over bright corona regions.
-    static let inkElevated = ink.opacity(0.72)
+    /// White 22% — The lit top-leading edge of a glass surface.
+    static let edgeLight = Color.white.opacity(0.22)
 
     /// White 32% — Border boost when Increase Contrast is enabled.
     static let lineHighContrast = Color.white.opacity(0.32)
@@ -154,6 +151,10 @@ nonisolated enum Metrics {
     static let buttonHeight: CGFloat = 56
     static let fieldHeight: CGFloat = 56
     static let sosMinDiameter: CGFloat = 200
+    /// The square inscribed in the SOS disc, as a share of its diameter: the words stay inside it.
+    static let sosInscribedRatio: CGFloat = 0.7
+    /// Lowers a bitmap brand mark set inline with text to sit on the words' optical centre.
+    static let inlineMarkBaselineOffset: CGFloat = -3
     static let sosDefaultDiameter: CGFloat = 224
     static let sosShieldSize: CGFloat = 52
     static let sosTickCount: Int = 60
@@ -179,6 +180,12 @@ nonisolated enum Metrics {
     static let swatchHeight: CGFloat = 48
     static let countdownUrgentThreshold: Int = 10
 
+    /// Glass edge: glow blur, glow strength, and how strongly a state tint rings the edge.
+    static let glassGlowRadius: CGFloat = 4
+    static let glassGlowOpacity: Double = 0.6
+    static let edgeTintOpacity: Double = 0.5
+    static let edgeTintLeadOpacity: Double = 0.85
+
     static let disabledOpacity: Double = 0.42
     static let pressedOpacity: Double = 0.84
     static let tickIdleOpacity: Double = 0.22
@@ -198,124 +205,100 @@ nonisolated enum Metrics {
     static let incomingMapHeight: CGFloat = 240
     /// The incoming alert's map once a Medical ID shares the screen with it.
     static let incomingMapCompactHeight: CGFloat = 112
+    /// Live location's map, as a share of the visible height.
+    static let liveLocationMapShare: CGFloat = 0.4
 }
 
-// MARK: - Smoked Glass Surface Modifier (DESIGN.md §4)
+// MARK: - Glass Surface (DESIGN.md §4)
 
-/// Shared smoked-glass treatment for content cards, rows, and form fields.
-/// Never Liquid Glass; never glows; degrades cleanly to opaque `ink` under Reduce Transparency.
-struct SmokedGlassModifier: ViewModifier {
+/// The one raised surface: iOS 26 Liquid Glass tinted with `ink`, with a lit edge instead of a border.
+/// Under Reduce Transparency it becomes opaque `ink` with a `lineStrong` border; Increase Contrast adds a
+/// strong border either way.
+struct GlassSurfaceModifier<S: InsettableShape>: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
 
-    let cornerRadius: CGFloat
-    let borderColor: Color
-    let borderWidth: CGFloat
-    let elevated: Bool
-
-    private var resolvedBorderColor: Color {
-        contrast == .increased ? Color.rm.lineHighContrast : borderColor
-    }
-
-    private var resolvedBorderWidth: CGFloat {
-        contrast == .increased ? max(borderWidth, Stroke.focus) : borderWidth
-    }
-
-    func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        content
-            .background {
-                if reduceTransparency {
-                    shape.fill(Color.rm.ink)
-                } else {
-                    ZStack {
-                        shape.fill(.thinMaterial)
-                        shape.fill(elevated ? Color.rm.inkElevated : Color.rm.inkSurface)
-                    }
-                }
-            }
-            .overlay {
-                // 1 px top inner highlight (white 6%) simulating top-edge light without drop shadows.
-                shape
-                    .strokeBorder(
-                        LinearGradient(
-                            stops: [
-                                .init(color: Color.rm.topHighlight, location: 0),
-                                .init(color: .clear, location: 0.25),
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        ),
-                        lineWidth: Stroke.hairline
-                    )
-                    .allowsHitTesting(false)
-            }
-            .overlay {
-                shape
-                    .strokeBorder(resolvedBorderColor, lineWidth: resolvedBorderWidth)
-                    .allowsHitTesting(false)
-            }
-            .clipShape(shape)
-    }
-}
-
-extension View {
-    func smokedGlass(
-        cornerRadius: CGFloat = Radius.card,
-        borderColor: Color = Color.rm.line,
-        borderWidth: CGFloat = Stroke.hairline,
-        elevated: Bool = false
-    ) -> some View {
-        modifier(
-            SmokedGlassModifier(
-                cornerRadius: cornerRadius,
-                borderColor: borderColor,
-                borderWidth: borderWidth,
-                elevated: elevated
-            )
-        )
-    }
-
-    /// Floating system Liquid Glass chrome (`DESIGN.md` §4). Reserved for toolbars,
-    /// floating top controls, and bottom action bars. Never used on content cards.
-    func liquidGlassChrome(
-        cornerRadius: CGFloat = Radius.card,
-        interactive: Bool = false
-    ) -> some View {
-        modifier(
-            LiquidGlassChromeModifier(
-                cornerRadius: cornerRadius,
-                interactive: interactive
-            )
-        )
-    }
-}
-
-private struct LiquidGlassChromeModifier: ViewModifier {
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorSchemeContrast) private var contrast
-
-    let cornerRadius: CGFloat
+    let shape: S
+    /// A state colour (amber, pink) for the edge; nil for the neutral lit edge.
+    let edgeTint: Color?
     let interactive: Bool
 
+    private var isHighContrast: Bool { contrast == .increased }
+
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         if reduceTransparency {
             content
                 .background(shape.fill(Color.rm.ink))
                 .overlay {
-                    shape.strokeBorder(
-                        contrast == .increased ? Color.rm.lineHighContrast : Color.rm.lineStrong,
-                        lineWidth: contrast == .increased ? Stroke.focus : Stroke.hairline
-                    )
+                    shape
+                        .strokeBorder(
+                            isHighContrast ? Color.rm.lineHighContrast : (edgeTint ?? Color.rm.lineStrong),
+                            lineWidth: isHighContrast ? Stroke.focus : Stroke.hairline
+                        )
+                        .allowsHitTesting(false)
                 }
-                .clipShape(shape)
         } else {
             content
-                .glassEffect(
-                    interactive ? .regular.interactive() : .regular,
-                    in: shape
-                )
+                .glassEffect(glass, in: shape)
+                .overlay { edge.allowsHitTesting(false) }
         }
+    }
+
+    private var glass: Glass {
+        let tinted = Glass.regular.tint(Color.rm.glassTint)
+        return interactive ? tinted.interactive() : tinted
+    }
+
+    /// Light from the top-leading corner, fading by the middle; a state tint rings the whole edge.
+    private var edgeGradient: LinearGradient {
+        let light = Color.rm.edgeLight
+        let tail = edgeTint.map { $0.opacity(Metrics.edgeTintOpacity) } ?? .clear
+        return LinearGradient(
+            stops: [
+                .init(color: edgeTint.map { $0.opacity(Metrics.edgeTintLeadOpacity) } ?? light, location: 0),
+                .init(color: tail, location: 0.55),
+                .init(color: tail, location: 1),
+            ],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+    }
+
+    private var edge: some View {
+        ZStack {
+            // The glow: the same light, softened. Light, not shadow.
+            shape
+                .strokeBorder(edgeGradient, lineWidth: Stroke.ring)
+                .blur(radius: Metrics.glassGlowRadius)
+                .opacity(Metrics.glassGlowOpacity)
+            shape.strokeBorder(edgeGradient, lineWidth: Stroke.hairline)
+            if isHighContrast {
+                shape.strokeBorder(Color.rm.lineHighContrast, lineWidth: Stroke.focus)
+            }
+        }
+    }
+}
+
+extension View {
+    /// A rounded glass surface (`DESIGN.md` §4). `interactive` for things that are pressed.
+    func glassSurface(
+        cornerRadius: CGFloat = Radius.card,
+        edgeTint: Color? = nil,
+        interactive: Bool = false
+    ) -> some View {
+        modifier(GlassSurfaceModifier(
+            shape: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous),
+            edgeTint: edgeTint,
+            interactive: interactive
+        ))
+    }
+
+    /// A glass capsule: status pills, capsule buttons, the composer.
+    func glassCapsule(edgeTint: Color? = nil, interactive: Bool = false) -> some View {
+        modifier(GlassSurfaceModifier(
+            shape: Capsule(style: .continuous),
+            edgeTint: edgeTint,
+            interactive: interactive
+        ))
     }
 }

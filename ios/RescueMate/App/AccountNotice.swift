@@ -20,29 +20,20 @@ struct AccountNotice: Equatable {
 }
 
 /// The notice above an emergency screen, with the one way back: the existing sign-in flow. The screen's own
-/// actions, the direct calls included, stay where they are below it.
+/// actions, the direct calls included, stay where they are below it. Drawn as a readiness banner (amber edge,
+/// the fix beside the words), the same surface Guard uses for what needs attention.
 struct AccountNoticeCard: View {
-    @Environment(\.colorSchemeContrast) private var contrast
     let notice: AccountNotice
     let signIn: () -> Void
 
     var body: some View {
-        GlassCard(
-            padding: Spacing.l,
-            borderColor: contrast == .increased
-                ? Color.rm.amber
-                : Color.rm.amber.opacity(Metrics.wordmarkInnerGlowOpacity),
-            elevated: true
-        ) {
-            VStack(alignment: .leading, spacing: Spacing.m) {
-                TelemetryLabel(notice.title, color: Color.rm.amber, systemImage: "person.crop.circle.badge.exclamationmark")
-                Text(notice.detail)
-                    .textStyle(.footnote)
-                    .foregroundStyle(Color.rm.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                SecondaryButton("Sign in", systemImage: "person.crop.circle", action: signIn)
-            }
-        }
+        ReadinessRow(
+            title: notice.title,
+            detail: notice.detail,
+            actionLabel: "Sign in",
+            systemImage: "person.crop.circle.badge.exclamationmark",
+            action: signIn
+        )
         .padding(.horizontal, Spacing.gutter)
         .padding(.top, Spacing.s)
     }

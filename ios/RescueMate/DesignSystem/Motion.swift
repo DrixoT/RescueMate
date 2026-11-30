@@ -80,11 +80,54 @@ enum Motion {
     /// Gap between heavy impact and warning notification when SOS triggers.
     static let sosHapticFollowUpDelay: Duration = .milliseconds(90)
 
+    /// The `fluid` spring as numbers, for the shader's own clock (the hold's charge falling back).
+    static let fluidResponse: Double = 0.50
+    static let fluidDamping: Double = 0.84
+
+    /// Where a value released from `from` sits after `elapsed` seconds on the `fluid` spring toward zero.
+    /// Closed-form underdamped spring, so the Eclipse can evaluate it per frame without SwiftUI state.
+    static func fluidRelease(from: Double, elapsed: Double) -> Double {
+        guard elapsed > 0 else { return from }
+        let omega = 2 * Double.pi / fluidResponse
+        let zeta = fluidDamping
+        let omegaD = omega * (1 - zeta * zeta).squareRoot()
+        let decay = exp(-zeta * omega * elapsed)
+        let value = from * decay * (cos(omegaD * elapsed) + (zeta * omega / omegaD) * sin(omegaD * elapsed))
+        return abs(value) < 0.001 ? 0 : value
+    }
+
+    /// How long `fluidRelease` takes to settle, after which the renderer stops evaluating it.
+    static let fluidSettleDuration: Double = 1.2
+
+    /// Pulse ring: one ring per heartbeat when a sensor is delivering, else one per breath.
+    static let pulseRingBreathPeriod: Double = 5.0
+
+    /// Parallax: how far the starfield moves against the tilt, and how quickly the rest pose follows.
+    static let parallaxTravel: CGFloat = 10
+    static let parallaxSmoothing: Double = 0.12
+    static let parallaxRestFollow: Double = 0.004
+    static let parallaxUpdateInterval: TimeInterval = 1.0 / 30.0
+
     /// Computes Apple's progressive rubber-band displacement past a boundary.
     static func rubberBand(overshoot: CGFloat, dimension: CGFloat) -> CGFloat {
         guard dimension > 0 else { return 0 }
         let c = rubberBandConstant
         return (overshoot * dimension * c) / (dimension + c * abs(overshoot))
+    }
+}
+
+// MARK: - Hand-off (DESIGN.md §5)
+
+extension AnyTransition {
+    /// The emergency flow's only screen-to-screen transition: what leaves goes first and fast, what arrives
+    /// comes a beat later, so two screens are never legible at once while the Eclipse carries the move.
+    static func handOff(reduceMotion: Bool) -> AnyTransition {
+        .asymmetric(
+            insertion: .opacity.animation(
+                Motion.resolved(Motion.fluid.delay(Motion.handOffDelay), reduceMotion: reduceMotion)
+            ),
+            removal: .opacity.animation(Motion.resolved(Motion.press, reduceMotion: reduceMotion))
+        )
     }
 }
 

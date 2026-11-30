@@ -7,8 +7,6 @@ import SwiftUI
 struct SlideToCancel: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorSchemeContrast) private var contrast
 
     let label: String
     let accessibilityActionLabel: String
@@ -49,8 +47,9 @@ struct SlideToCancel: View {
             let trackShape = Capsule(style: .continuous)
 
             ZStack(alignment: .leading) {
-                // Smoked-glass track (opaque `ink` under Reduce Transparency).
-                trackBackground(shape: trackShape, progress: progress)
+                // The confirmation tint grows as the person commits across the track.
+                trackShape
+                    .fill(Color.rm.signalSoft.opacity(Double(progress)))
 
                 // Track label + directional cue fading smoothly ahead of the thumb.
                 trackLabel(progress: progress)
@@ -64,14 +63,8 @@ struct SlideToCancel: View {
             }
             .frame(maxWidth: .infinity, minHeight: Metrics.sliderTrackHeight)
             .clipShape(trackShape)
-            .overlay {
-                trackShape
-                    .strokeBorder(
-                        borderColor(progress: progress),
-                        lineWidth: contrast == .increased ? Stroke.focus : Stroke.hairline
-                    )
-                    .allowsHitTesting(false)
-            }
+            // One glass capsule; its edge turns `signal` once a release would complete.
+            .glassCapsule(edgeTint: progress >= Metrics.sliderCompleteThreshold ? Color.rm.signal : nil)
             .opacity(isDisabled ? Metrics.disabledOpacity : 1.0)
         }
         .frame(height: Metrics.sliderTrackHeight)
@@ -93,21 +86,6 @@ struct SlideToCancel: View {
         .accessibilityAction(named: accessibilityActionLabel) {
             guard isInteractive else { return }
             commitCancellation(maxTravel: nil)
-        }
-    }
-
-    private func trackBackground(shape: Capsule, progress: CGFloat) -> some View {
-        ZStack {
-            if reduceTransparency {
-                shape.fill(Color.rm.ink)
-            } else {
-                shape.fill(.thinMaterial)
-                shape.fill(Color.rm.inkElevated)
-            }
-
-            // Subtle confirmation tint grows as the user commits across the track.
-            shape
-                .fill(Color.rm.signalSoft.opacity(Double(progress)))
         }
     }
 
@@ -145,7 +123,8 @@ struct SlideToCancel: View {
             Circle()
                 .fill(isNearComplete ? Color.rm.signal : Color.rm.textPrimary)
 
-            Image(systemName: isNearComplete ? "checkmark" : "chevron.right")
+            // A solid white thumb with a dark arrow; it turns `signal` with a checkmark at the threshold.
+            Image(systemName: isNearComplete ? "checkmark" : "arrow.right")
                 .font(.headline.weight(.bold))
                 .foregroundStyle(Color.rm.void)
                 .contentTransition(.symbolEffect(.replace))
@@ -156,17 +135,6 @@ struct SlideToCancel: View {
         .scaleEffect(isDragging && !reduceMotion ? Motion.pressScale : 1.0)
         .animation(Motion.resolved(Motion.press, reduceMotion: reduceMotion), value: isDragging)
         .animation(Motion.resolved(Motion.press, reduceMotion: reduceMotion), value: isNearComplete)
-    }
-
-    private func borderColor(progress: CGFloat) -> Color {
-        if contrast == .increased {
-            return progress >= Metrics.sliderCompleteThreshold
-                ? Color.rm.signal
-                : Color.rm.lineHighContrast
-        }
-        return progress >= Metrics.sliderCompleteThreshold
-            ? Color.rm.signal
-            : Color.rm.lineStrong
     }
 
     private func dragGesture(maxTravel: CGFloat, thumbSize: CGFloat) -> some Gesture {
@@ -222,6 +190,11 @@ struct SlideToCancel: View {
                 SlideToCancel(
                     label: cancelled ? "Cancelled" : "Slide if you're OK",
                     onCancel: { cancelled = true }
+                )
+                SlideToCancel(
+                    label: "Slide to tell your circle you're safe",
+                    accessibilityActionLabel: "I'm safe",
+                    onCancel: {}
                 )
                 SlideToCancel(label: "Cancelling", isLoading: true, onCancel: {})
                 SlideToCancel(label: "Disabled", isDisabled: true, onCancel: {})

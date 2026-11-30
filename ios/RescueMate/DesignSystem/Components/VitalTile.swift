@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Compact vital readout tile: telemetry label, hero Orbitron value, and optional live `HeartTrace`.
+/// Compact vital readout tile in glass: telemetry label, hero SF Pro value, and optional live `HeartTrace`.
 /// Displays an explicit empty state (`—` and a plain status note) when no live value exists.
 struct VitalTile: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -11,6 +11,8 @@ struct VitalTile: View {
     let unit: String?
     let caption: String?
     let emptyCaption: String
+    /// A standing fact about this reading, pinned to the tile's foot (location: when it is shared).
+    let note: String?
     let traceSamples: [Double]?
     let accentColor: Color
     let valueStyle: RMTextStyle
@@ -26,6 +28,7 @@ struct VitalTile: View {
         unit: String? = nil,
         caption: String? = nil,
         emptyCaption: String = "No sensor",
+        note: String? = nil,
         traceSamples: [Double]? = nil,
         accentColor: Color = Color.rm.signal,
         valueStyle: RMTextStyle = .heroNumber,
@@ -40,6 +43,7 @@ struct VitalTile: View {
         self.unit = unit
         self.caption = caption
         self.emptyCaption = emptyCaption
+        self.note = note
         self.traceSamples = traceSamples
         self.accentColor = accentColor
         self.valueStyle = valueStyle
@@ -74,7 +78,7 @@ struct VitalTile: View {
     }
 
     private var tileContent: some View {
-        GlassCard {
+        GlassCard(interactive: action != nil) {
             VStack(alignment: .leading, spacing: Spacing.m) {
                 HStack(spacing: Spacing.xs) {
                     Image(systemName: systemImage)
@@ -145,6 +149,14 @@ struct VitalTile: View {
                 if let footerText = hasValue ? caption : emptyCaption, !captionReplacesTrace {
                     footer(footerText, color: hasValue ? Color.rm.textSecondary : Color.rm.textTertiary)
                 }
+
+                if let note {
+                    if fillHeight { Spacer(minLength: 0) }
+                    Text(note)
+                        .textStyle(.footnote)
+                        .foregroundStyle(Color.rm.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .frame(maxHeight: fillHeight ? .infinity : nil, alignment: .topLeading)
         }
@@ -170,7 +182,8 @@ struct VitalTile: View {
         if hasValue, let value {
             let unitPart = unit.map { " \($0)" } ?? ""
             let captionPart = caption.map { ", \($0)" } ?? ""
-            return "\(label), \(value)\(unitPart)\(captionPart)"
+            let notePart = note.map { ". \($0)" } ?? ""
+            return "\(label), \(value)\(unitPart)\(captionPart)\(notePart)"
         }
         return "\(label), \(emptyCaption)"
     }

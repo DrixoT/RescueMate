@@ -9,12 +9,13 @@ struct RootView: View {
     private enum Layer: Equatable { case incoming, countdown, alerting }
 
     @Environment(AppModel.self) private var model
-    @Environment(EclipseController.self) private var eclipse
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let showsGallery: Bool
     /// The sign-in flow, presented over an emergency that waits for its account.
     @State private var isSigningIn = false
+    /// The sign-in sheet's own Eclipse, separate from the one behind the emergency.
+    @State private var sheetEclipse = EclipseController()
 
     var body: some View {
         ZStack {
@@ -32,26 +33,29 @@ struct RootView: View {
                     .allowsHitTesting(!isCovered)
                     .accessibilityHidden(isCovered)
                 if let layer {
+                    // Keyed by layer so countdown to alerting is a hand-off too, never a cross-fade.
                     emergencyLayer(layer)
                         .safeAreaInset(edge: .top, spacing: 0) {
                             if let notice = model.accountNotice {
                                 AccountNoticeCard(notice: notice) { isSigningIn = true }
                             }
                         }
-                        .transition(.asymmetric(insertion: .opacity.animation(arriving),
-                                                removal: .opacity.animation(leaving)))
+                        // Keyed by layer so countdown to alerting is a hand-off too, never a cross-fade.
+                        .id(layer)
+                        .transition(.handOff(reduceMotion: reduceMotion))
                 }
             }
         }
-        // Between emergency screens (countdown to alerting) the chrome cross-fades with the Eclipse.
-        .animation(Motion.resolved(Motion.morph, reduceMotion: reduceMotion), value: layer)
+        .animation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion), value: layer)
         // Signing in from above an emergency: the flow behind it is covered and stays out of reach. The sheet
         // closes when the notice changes, so the owner returning ends it and an account turned away reads why.
+        // It has its own Eclipse: sign-in's hero never takes the emergency's Eclipse, which keeps its state
+        // and its countdown pulse behind the sheet.
         .sheet(isPresented: $isSigningIn) {
             SignInView()
                 .background { EclipseBackground().ignoresSafeArea() }
                 .environment(model)
-                .environment(eclipse)
+                .environment(sheetEclipse)
         }
         .onChange(of: model.accountNotice) { isSigningIn = false }
         .task { await model.start() }

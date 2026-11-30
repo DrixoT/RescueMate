@@ -40,17 +40,15 @@ struct YouView: View {
     private var settings: some View {
         GlassCard(padding: 0) {
             VStack(spacing: 0) {
-                SettingsLink(.sensor, "Heart-rate sensor", systemImage: "heart", detail: sensorDetail) {
-                    sensorBadge
-                }
+                SettingsLink(.sensor, "Heart-rate sensor", detail: sensorDetail) { sensorBadge }
                 Hairline()
-                SettingsLink(.detection, "Detection", systemImage: "figure.fall", detail: detectionDetail)
+                SettingsLink(.detection, "Detection", detail: detectionDetail)
                 Hairline()
-                SettingsLink(.history, "History", systemImage: "clock.arrow.circlepath", detail: historyDetail)
+                SettingsLink(.history, "History", detail: historyDetail)
                 Hairline()
-                SettingsLink(.account, "Account", systemImage: "person", detail: accountDetail)
+                SettingsLink(.account, "Account", detail: accountDetail)
                 Hairline()
-                SettingsLink(.about, "About", systemImage: "info.circle", detail: nil)
+                SettingsLink(.about, "About", detail: nil)
             }
         }
     }
@@ -62,11 +60,13 @@ struct YouView: View {
         }
     }
 
+    /// A paired sensor's state. Never having paired one is not a problem, so that shows no badge; one that
+    /// dropped is, so it shows in amber.
     @ViewBuilder private var sensorBadge: some View {
         switch model.sensor {
-        case .connected: TelemetryLabel("Connected", color: Color.rm.signal, systemImage: "circle.fill")
-        case .connecting: TelemetryLabel("Connecting", systemImage: "ellipsis")
-        case .lost: TelemetryLabel("Disconnected", color: Color.rm.amber, systemImage: "exclamationmark.triangle.fill")
+        case .connected: InlineStatus("Connected", tone: .signal)
+        case .connecting: InlineStatus("Connecting", tone: .neutral, systemImage: "ellipsis")
+        case .lost: InlineStatus("Disconnected", tone: .amber, systemImage: "exclamationmark.triangle.fill")
         case .none: EmptyView()
         }
     }
@@ -91,62 +91,99 @@ struct YouView: View {
     }
 }
 
-/// One row of a grouped card that pushes a detail screen.
+/// One row of a grouped card that pushes a detail screen: its name, its one-line state, a badge and a chevron.
+/// At accessibility sizes the badge moves under the words so the title keeps the full width.
 struct SettingsLink<Badge: View>: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     let route: YouRoute
     let title: String
-    let systemImage: String
     let detail: String?
     @ViewBuilder let badge: () -> Badge
 
-    init(_ route: YouRoute, _ title: String, systemImage: String, detail: String?,
+    init(_ route: YouRoute, _ title: String, detail: String?,
          @ViewBuilder badge: @escaping () -> Badge = { EmptyView() }) {
         self.route = route
         self.title = title
-        self.systemImage = systemImage
         self.detail = detail
         self.badge = badge
     }
 
     var body: some View {
+        let isStacked = dynamicTypeSize.isAccessibilitySize
         NavigationLink(value: route) {
-            HStack(spacing: Spacing.m) { content }
-            .padding(.horizontal, Spacing.l)
-            .padding(.vertical, Spacing.m)
+            HStack(spacing: Spacing.m) {
+                VStack(alignment: .leading, spacing: Spacing.xs) {
+                    Text(title)
+                        .textStyle(.headline)
+                        .foregroundStyle(Color.rm.textPrimary)
+                    if let detail {
+                        Text(detail)
+                            .textStyle(.callout)
+                            .foregroundStyle(Color.rm.textSecondary)
+                            .contentTransition(.numericText())
+                    }
+                    if isStacked {
+                        badge().padding(.top, Spacing.xs)
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                if !isStacked { badge() }
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Color.rm.textTertiary)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, Spacing.xl)
+            .padding(.vertical, Spacing.l)
             .frame(maxWidth: .infinity, minHeight: Metrics.buttonHeight, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(PressableCardStyle())
     }
+}
 
-    @ViewBuilder private var content: some View {
-        HStack(spacing: Spacing.m) {
-            Image(systemName: systemImage)
-                .font(.body.weight(.medium))
-                .foregroundStyle(Color.rm.textSecondary)
-                .frame(width: Metrics.iconLarge)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: Spacing.xs) {
-                Text(title)
-                    .textStyle(.headline)
-                    .foregroundStyle(Color.rm.textPrimary)
-                if let detail {
-                    Text(detail)
-                        .textStyle(.footnote)
-                        .foregroundStyle(Color.rm.textSecondary)
-                        .contentTransition(.numericText())
-                }
-            }
-            .fixedSize(horizontal: false, vertical: true)
-        }
-        Spacer(minLength: 0)
+/// A status word on a flat capsule, for a status that sits inside a glass group or card: a glass pill there
+/// would be glass on glass. A live state gets the breathing dot, a still one its symbol; the word always says it.
+struct InlineStatus: View {
+    let label: String
+    let tone: StatusTone
+    let systemImage: String?
+
+    /// `systemImage` nil means a live state, marked with the breathing dot.
+    init(_ label: String, tone: StatusTone, systemImage: String? = nil) {
+        self.label = label
+        self.tone = tone
+        self.systemImage = systemImage
+    }
+
+    var body: some View {
         HStack(spacing: Spacing.s) {
-            badge()
-            Image(systemName: "chevron.right")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(Color.rm.textTertiary)
-                .accessibilityHidden(true)
+            if let systemImage {
+                Image(systemName: systemImage)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(tone.foreground)
+                    .accessibilityHidden(true)
+            } else {
+                LiveDot(color: tone.foreground)
+            }
+            Text(label)
+                .textStyle(.telemetry)
+                .foregroundStyle(tone == .neutral ? Color.rm.textSecondary : tone.foreground)
+                .fixedSize(horizontal: false, vertical: true)
         }
+        .padding(.horizontal, Spacing.m)
+        .padding(.vertical, Spacing.s)
+        .background(Capsule(style: .continuous).fill(tone.softBackground))
+        .overlay(
+            Capsule(style: .continuous).strokeBorder(
+                tone == .neutral ? Color.rm.line : tone.foreground.opacity(Metrics.edgeTintOpacity),
+                lineWidth: Stroke.hairline
+            )
+        )
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
     }
 }
 

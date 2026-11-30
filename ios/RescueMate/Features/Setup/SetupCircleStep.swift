@@ -85,9 +85,7 @@ struct SetupCircleStep: View {
     private var emptyCircleNotice: some View {
         GlassCard(
             padding: Spacing.l,
-            borderColor: contrast == .increased
-                ? Color.rm.amber
-                : Color.rm.amber.opacity(Metrics.wordmarkInnerGlowOpacity)
+            edgeTint: Color.rm.amber
         ) {
             HStack(alignment: .top, spacing: Spacing.m) {
                 Image(systemName: "person.crop.circle.badge.exclamationmark")
@@ -184,9 +182,7 @@ struct SetupCircleStep: View {
     private func importErrorBanner(_ message: String) -> some View {
         GlassCard(
             padding: Spacing.m,
-            borderColor: contrast == .increased
-                ? Color.rm.amber
-                : Color.rm.amber.opacity(Metrics.wordmarkInnerGlowOpacity)
+            edgeTint: Color.rm.amber
         ) {
             HStack(alignment: .top, spacing: Spacing.m) {
                 Image(systemName: "exclamationmark.triangle.fill")

@@ -82,7 +82,7 @@ struct SensorView: View {
                 }
             }
         case .lost(let sensor):
-            GlassCard(borderColor: Color.rm.amber.opacity(Metrics.wordmarkInnerGlowOpacity)) {
+            GlassCard(edgeTint: Color.rm.amber) {
                 Label {
                     Text("Heart rate isn't being watched. RescueMate reconnects to \(sensor.name) when it's back in range.")
                         .fixedSize(horizontal: false, vertical: true)
@@ -116,8 +116,16 @@ struct SensorView: View {
                     if search == .searching { ProgressView().tint(Color.rm.textTertiary).controlSize(.small) }
                     TelemetryLabel(search == .searching ? "Searching nearby" : "Search finished")
                 }
-                ForEach(Array(found.enumerated()), id: \.element.id) { index, sensor in
-                    sensorRow(sensor).staggerReveal(index: index)
+                // The sensors found are rows of one glass group.
+                if !found.isEmpty {
+                    GlassCard(padding: 0) {
+                        VStack(spacing: 0) {
+                            ForEach(Array(found.enumerated()), id: \.element.id) { index, sensor in
+                                if index > 0 { Hairline() }
+                                sensorRow(sensor).staggerReveal(index: index)
+                            }
+                        }
+                    }
                 }
                 if search == .finished && found.isEmpty {
                     EmptyState(message: "No sensors found. Check that yours is on and worn, then search again.",
@@ -133,23 +141,26 @@ struct SensorView: View {
         Button {
             Task { await connect(sensor) }
         } label: {
-            GlassCard {
-                HStack(spacing: Spacing.m) {
-                    Image(systemName: "heart")
-                        .font(.body.weight(.medium))
-                        .foregroundStyle(Color.rm.textSecondary)
-                        .frame(width: Metrics.iconLarge)
-                    Text(sensor.name)
-                        .textStyle(.headline)
-                        .foregroundStyle(Color.rm.textPrimary)
-                    Spacer(minLength: Spacing.s)
-                    if connectingID == sensor.id {
-                        ProgressView().tint(Color.rm.textSecondary)
-                    } else {
-                        TelemetryLabel("Connect", color: Color.rm.textSecondary)
-                    }
+            HStack(spacing: Spacing.m) {
+                Image(systemName: "heart")
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(Color.rm.textSecondary)
+                    .frame(width: Metrics.iconLarge)
+                Text(sensor.name)
+                    .textStyle(.headline)
+                    .foregroundStyle(Color.rm.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: Spacing.s)
+                if connectingID == sensor.id {
+                    ProgressView().tint(Color.rm.textSecondary)
+                } else {
+                    TelemetryLabel("Connect", color: Color.rm.textSecondary)
                 }
             }
+            .padding(.horizontal, Spacing.xl)
+            .padding(.vertical, Spacing.l)
+            .frame(maxWidth: .infinity, minHeight: Metrics.buttonHeight, alignment: .leading)
+            .contentShape(Rectangle())
         }
         .buttonStyle(PressableCardStyle())
         .disabled(connectingID != nil)

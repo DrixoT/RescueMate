@@ -26,26 +26,23 @@ struct LiveLocationView: View {
     private let minimumSpan: Double = 400
     /// Below this many metres a fix is good enough to find someone at a door.
     private let preciseAccuracy: Double = 20
-    /// Share of the screen the map takes, and the smaller gap left when there's no map yet.
-    private let mapShare: CGFloat = 0.46
-    private let emptyMapShare: CGFloat = 0.2
-    /// How far the map's attribution is lifted, so it clears the bottom fade (the last 14% of the map) on
-    /// every iPhone height.
-    private let attributionLift: CGFloat = Spacing.hero + Spacing.s
 
     private var isCurrent: Bool { fix.map { Date.now.timeIntervalSince($0.timestamp) < staleAfter } ?? false }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                mapArea
-                    .containerRelativeFrame(.vertical) { height, _ in height * (fix == nil ? emptyMapShare : mapShare) }
-                details
-                    .padding(.horizontal, Spacing.gutter)
-                    .padding(.bottom, Spacing.section)
+            VStack(alignment: .leading, spacing: Spacing.xl) {
+                heading
+                if let fix {
+                    mapCard(fix)
+                }
+                state
+                truth
             }
+            .padding(.horizontal, Spacing.gutter)
+            .padding(.top, Spacing.s)
+            .padding(.bottom, Spacing.section)
         }
-        .ignoresSafeArea(edges: .top)
         .scrollBounceBehavior(.basedOnSize)
         .safeAreaInset(edge: .bottom, spacing: 0) { shareBar }
         .animation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion), value: fix == nil)
@@ -66,63 +63,16 @@ struct LiveLocationView: View {
         .eclipse(.ambient)
     }
 
-    // MARK: - Map
-
-    @ViewBuilder private var mapArea: some View {
-        if let fix {
-            Map(position: $camera, interactionModes: [.pan, .zoom]) {
-                MapCircle(center: fix.clCoordinate, radius: fix.accuracy)
-                    .foregroundStyle(isCurrent ? Color.rm.pinkSoft : Color.rm.neutralSoft)
-                    .stroke(isCurrent ? Color.rm.pink : Color.rm.lineStrong, lineWidth: Stroke.hairline)
-                Annotation("You", coordinate: fix.clCoordinate, anchor: .center) {
-                    LocationDot(isCurrent: isCurrent)
-                }
-            }
-            .mapStyle(.standard(elevation: .flat, emphasis: .muted, pointsOfInterest: .excludingAll))
-            .mapControls {}
-            // Apple's logo and Legal link sit above the fade, fully legible; the map dissolves below them.
-            .safeAreaPadding(.bottom, attributionLift)
-            .mask {
-                LinearGradient(stops: [.init(color: .black, location: 0.86), .init(color: .clear, location: 1)],
-                               startPoint: .top, endPoint: .bottom)
-            }
-            .overlay(alignment: .bottomTrailing) {
-                Button("Centre on me", systemImage: "location.fill") { center(on: fix) }
-                    .labelStyle(.iconOnly)
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(Color.rm.textPrimary)
-                    .frame(width: Metrics.minHitTarget, height: Metrics.minHitTarget)
-                    .liquidGlassChrome(cornerRadius: Radius.chip, interactive: true)
-                    .padding(.trailing, Spacing.gutter)
-                    .padding(.bottom, attributionLift + Spacing.xxl)
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Map of your location")
-            .accessibilityValue(place ?? fix.readable)
-            .transition(.opacity)
-        } else {
-            Color.clear
-        }
-    }
-
-    // MARK: - Details
-
-    private var details: some View {
-        VStack(alignment: .leading, spacing: Spacing.xl) {
-            VStack(alignment: .leading, spacing: Spacing.xs) {
-                TelemetryLabel(fix == nil || isCurrent ? "Live location" : "Last known location",
-                               color: fix != nil && !isCurrent ? Color.rm.amber : Color.rm.textTertiary)
-                Text(title)
-                    .textStyle(.screenTitle)
-                    .foregroundStyle(Color.rm.textPrimary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .contentTransition(.opacity)
-                    .accessibilityAddTraits(.isHeader)
-            }
-
-            state
-
-            truth
+    private var heading: some View {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
+            TelemetryLabel(fix == nil || isCurrent ? "Live location" : "Last known location",
+                           color: fix != nil && !isCurrent ? Color.rm.amber : Color.rm.textTertiary)
+            Text(title)
+                .textStyle(.screenTitle)
+                .foregroundStyle(Color.rm.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+                .contentTransition(.opacity)
+                .accessibilityAddTraits(.isHeader)
         }
     }
 
@@ -130,6 +80,55 @@ struct LiveLocationView: View {
         guard let fix else { return "Your location" }
         return place ?? fix.readable
     }
+
+    // MARK: - Map
+
+    /// The dark map set into one glass card, with how sure the phone is and when it last knew under it
+    /// (frame B5).
+    private func mapCard(_ fix: Coordinate) -> some View {
+        VStack(spacing: 0) {
+            map(fix)
+                .containerRelativeFrame(.vertical) { height, _ in height * Metrics.liveLocationMapShare }
+                .clipShape(UnevenRoundedRectangle(topLeadingRadius: Radius.card, topTrailingRadius: Radius.card,
+                                                  style: .continuous))
+            Rectangle()
+                .fill(Color.rm.line)
+                .frame(height: Stroke.hairline)
+                .accessibilityHidden(true)
+            readings(fix)
+                .padding(Spacing.l)
+        }
+        .glassSurface()
+        .transition(.opacity)
+    }
+
+    private func map(_ fix: Coordinate) -> some View {
+        Map(position: $camera, interactionModes: [.pan, .zoom]) {
+            MapCircle(center: fix.clCoordinate, radius: fix.accuracy)
+                .foregroundStyle(isCurrent ? Color.rm.pinkSoft : Color.rm.neutralSoft)
+                .stroke(isCurrent ? Color.rm.pink : Color.rm.lineStrong, lineWidth: Stroke.hairline)
+            Annotation("You", coordinate: fix.clCoordinate, anchor: .center) {
+                LocationDot(isCurrent: isCurrent)
+            }
+        }
+        .mapStyle(.standard(elevation: .flat, emphasis: .muted, pointsOfInterest: .excludingAll))
+        .mapControls {}
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Map of your location")
+        .accessibilityValue(place ?? fix.readable)
+        // The one floating control: a glass capsule over the map, opposite Apple's attribution.
+        .overlay(alignment: .bottomTrailing) {
+            Button("Centre on me", systemImage: "location.fill") { center(on: fix) }
+                .labelStyle(.iconOnly)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(Color.rm.textPrimary)
+                .frame(width: Metrics.minHitTarget, height: Metrics.minHitTarget)
+                .glassCapsule(interactive: true)
+                .padding(Spacing.m)
+        }
+    }
+
+    // MARK: - Details
 
     @ViewBuilder private var state: some View {
         switch access {
@@ -151,46 +150,54 @@ struct LiveLocationView: View {
                 problemNote
             }
         case nil, .whileUsing, .always:
-            if let fix {
-                readings(fix)
-            } else {
+            if fix == nil {
                 searching
+            } else if !isCurrent {
+                Label("This is where you were last seen. RescueMate is looking for a fresh fix.",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .textStyle(.footnote)
+                    .foregroundStyle(Color.rm.amber)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
 
+    /// Accuracy and last update as telemetry: a mono label, the value in SF Pro, and what it means.
+    /// Side by side; stacked at accessibility sizes so neither value is squeezed.
     private func readings(_ fix: Coordinate) -> some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let age = max(0, context.date.timeIntervalSince(fix.timestamp))
-            // Side by side at equal height; stacked at accessibility sizes so the hero numbers never shrink or clip.
-            let isStacked = dynamicTypeSize.isAccessibilitySize
-            let tiles = isStacked
-                ? AnyLayout(VStackLayout(spacing: Spacing.m))
-                : AnyLayout(HStackLayout(alignment: .top, spacing: Spacing.m))
-            VStack(alignment: .leading, spacing: Spacing.m) {
-                tiles {
-                    VitalTile(label: "Accuracy", systemImage: "scope",
-                              value: fix.accuracy.formatted(.number.precision(.fractionLength(0))), unit: "m",
-                              caption: fix.accuracy <= preciseAccuracy ? "Precise" : "Approximate",
-                              fillHeight: !isStacked)
-                    VitalTile(label: "Updated", systemImage: "clock",
-                              // "Now" while the fix is fresh, never "0 sec ago".
-                              value: age < 5 ? "Now" : age < 60 ? "\(Int(age))" : "\(Int(age / 60))",
-                              unit: age < 5 ? nil : age < 60 ? "sec ago" : "min ago",
-                              caption: fix.timestamp.formatted(date: .omitted, time: .shortened),
-                              accentColor: isCurrent ? Color.rm.signal : Color.rm.amber,
-                              fillHeight: !isStacked)
-                }
-                .fixedSize(horizontal: false, vertical: !isStacked)
-                if !isCurrent {
-                    Label("This is where you were last seen. RescueMate is looking for a fresh fix.",
-                          systemImage: "exclamationmark.triangle.fill")
-                        .textStyle(.footnote)
-                        .foregroundStyle(Color.rm.amber)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+            let layout = dynamicTypeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: Spacing.l))
+                : AnyLayout(HStackLayout(alignment: .top, spacing: Spacing.l))
+            layout {
+                readout("Accuracy", systemImage: "scope", tint: Color.rm.textTertiary,
+                        value: "\(fix.accuracy.formatted(.number.precision(.fractionLength(0)))) m",
+                        detail: fix.accuracy <= preciseAccuracy ? "Precise" : "Approximate")
+                // "Now" while the fix is fresh, never "0 sec ago".
+                readout("Updated", systemImage: "clock", tint: isCurrent ? Color.rm.signal : Color.rm.amber,
+                        value: age < 5 ? "Now" : age < 60 ? "\(Int(age)) sec ago" : "\(Int(age / 60)) min ago",
+                        detail: fix.timestamp.formatted(date: .omitted, time: .shortened))
             }
         }
+    }
+
+    private func readout(_ label: String, systemImage: String, tint: Color, value: String,
+                         detail: String) -> some View {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
+            TelemetryLabel(label, color: tint, systemImage: systemImage)
+            Text(value)
+                .textStyle(.sectionTitle)
+                .monospacedDigit()
+                .foregroundStyle(Color.rm.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(detail)
+                .textStyle(.footnote)
+                .foregroundStyle(Color.rm.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 
     private var searching: some View {

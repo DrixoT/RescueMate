@@ -14,18 +14,15 @@ struct MedicalIDCard: View {
         GlassCard(padding: Spacing.xl) {
             VStack(alignment: .leading, spacing: Spacing.l) {
                 // The header row: the eyebrow, and the way to edit, where the eye starts.
+                // Quiet here: on You nothing is in an emergency, so the card spends no pink.
                 HStack(spacing: Spacing.s) {
-                    MedicalIDCard.eyebrow
+                    TelemetryLabel("Medical ID", systemImage: "staroflife.fill")
                     Spacer(minLength: Spacing.s)
-                    HStack(spacing: Spacing.xs) {
-                        Text("Edit")
-                            .textStyle(.headline)
-                        Image(systemName: "chevron.right")
-                            .font(.footnote.weight(.semibold))
-                            .accessibilityHidden(true)
-                    }
-                    .foregroundStyle(Color.rm.textSecondary)
+                    Text("Edit")
+                        .textStyle(.headline)
+                        .foregroundStyle(Color.rm.textSecondary)
                 }
+                Hairline()
 
                 // At accessibility sizes the blood type goes under the name, so neither squeezes the other.
                 let isStacked = dynamicTypeSize.isAccessibilitySize
@@ -63,6 +60,7 @@ struct MedicalIDCard: View {
                     }
                 }
 
+                Hairline()
                 sharing
             }
         }
@@ -93,7 +91,7 @@ struct MedicalIDCard: View {
         var text: String
     }
 
-    /// The card's pink eyebrow, also on the Medical ID an incoming alert shows.
+    /// The pink Medical ID eyebrow an incoming alert shows, where the shared card is part of an emergency.
     static var eyebrow: TelemetryLabel {
         TelemetryLabel("Medical ID", color: Color.rm.pink, systemImage: "staroflife.fill")
     }

@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// First-run introduction over the rising Eclipse horizon (DESIGN.md §7.1).
-/// Three finger-driven pages: what RescueMate does, how it works, and what setup asks for.
+/// First-run introduction under the hero orb (DESIGN.md §7.1). Three finger-driven pages: what RescueMate
+/// does, how it works, and what setup asks for. The orb stays put; only the words below its rim change.
 struct OnboardingView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -25,46 +25,18 @@ struct OnboardingView: View {
         currentPage == pages.count - 1
     }
 
+    /// At accessibility sizes the words need the whole screen, so the orb gives way to the calm sky and the
+    /// words stack from under the status bar; no text ever sits on the rim.
+    private var isStacked: Bool { dynamicTypeSize.isAccessibilitySize }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            header
-
-            GeometryReader { proxy in
-                ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(spacing: 0) {
-                        ForEach(Array(pages.enumerated()), id: \.offset) { index, page in
-                            pageView(page, index: index, containerHeight: proxy.size.height)
-                                .containerRelativeFrame(.horizontal)
-                                .id(index)
-                        }
-                    }
-                    .scrollTargetLayout()
-                }
-                .scrollTargetBehavior(.paging)
-                .scrollPosition(id: $scrolledPage)
-                .onScrollGeometryChange(for: CGFloat.self) { geometry in
-                    let width = max(geometry.containerSize.width, 1)
-                    return geometry.contentOffset.x / width
-                } action: { _, newProgress in
-                    let maxIndex = CGFloat(pages.count - 1)
-                    scrollProgress = min(max(newProgress, 0), maxIndex)
-                }
-                .onChange(of: scrolledPage) { _, newValue in
-                    guard let newValue, newValue != currentPage else { return }
-                    currentPage = newValue
-                    Haptics.shared.selection()
-                }
-            }
-
-            pageIndicator
-                .padding(.horizontal, Spacing.gutter)
-                .padding(.top, Spacing.l)
-                .padding(.bottom, Spacing.xxl)
-
-            bottomActions
+        // The outer reader keeps the real safe-area insets; the inner one fills the screen, so its size is the
+        // Eclipse's own and the words can start below the hero rim on every iPhone.
+        GeometryReader { safe in
+            let insets = safe.safeAreaInsets
+            fullScreen(topSafe: insets.top, bottomSafe: insets.bottom)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .eclipse(.horizon)
+        .eclipse(isStacked ? .ambient : .hero)
         .onAppear {
             if scrolledPage != currentPage {
                 scrolledPage = currentPage
@@ -76,42 +48,92 @@ struct OnboardingView: View {
         }
     }
 
-    // MARK: - Top Brand Anchor
+    private func fullScreen(topSafe: CGFloat, bottomSafe: CGFloat) -> some View {
+        GeometryReader { screen in
+            let rimBottom = EclipseGeometry.heroOrbCenter(in: screen.size).y
+                + EclipseGeometry.heroOrbDiameter(in: screen.size) / 2
+            let wordsTop = isStacked ? topSafe + Spacing.l : rimBottom + Spacing.xxl
 
-    private var header: some View {
-        HStack {
-            Wordmark()
-            Spacer(minLength: Spacing.s)
+            VStack(spacing: 0) {
+                brandLine
+                    .padding(.horizontal, Spacing.gutter)
+                    .padding(.bottom, Spacing.l)
+                    .opacity(hasAppeared || reduceMotion ? 1 : 0)
+
+                pager
+
+                pageIndicator
+                    .padding(.horizontal, Spacing.gutter)
+                    .padding(.top, Spacing.s)
+
+                bottomActions
+                    .padding(.bottom, bottomSafe + Spacing.l)
+            }
+            .padding(.top, wordsTop)
+            .frame(width: screen.size.width, height: screen.size.height)
         }
-        .padding(.horizontal, Spacing.gutter)
-        .padding(.top, Spacing.l)
-        .padding(.bottom, Spacing.m)
-        .background(alignment: .top) {
-            EclipseScrim(placement: .top)
-                .frame(height: Metrics.scrimEdgeHeight)
-                .ignoresSafeArea(edges: .top)
-        }
+        .ignoresSafeArea()
+    }
+
+    // MARK: - Brand
+
+    /// The wordmark as a tracked telemetry line under the orb, as on sign-in.
+    private var brandLine: some View {
+        TelemetryLabel("RescueMate", large: true, color: Color.rm.textSecondary)
+            .frame(maxWidth: .infinity)
+            .accessibilityAddTraits(.isHeader)
     }
 
     // MARK: - Pages
 
+    private var pager: some View {
+        GeometryReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 0) {
+                    ForEach(Array(pages.enumerated()), id: \.offset) { index, page in
+                        pageView(page, index: index, containerHeight: proxy.size.height)
+                            .containerRelativeFrame(.horizontal)
+                            .id(index)
+                    }
+                }
+                .scrollTargetLayout()
+            }
+            .scrollTargetBehavior(.paging)
+            .scrollPosition(id: $scrolledPage)
+            .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                let width = max(geometry.containerSize.width, 1)
+                return geometry.contentOffset.x / width
+            } action: { _, newProgress in
+                let maxIndex = CGFloat(pages.count - 1)
+                scrollProgress = min(max(newProgress, 0), maxIndex)
+            }
+            .onChange(of: scrolledPage) { _, newValue in
+                guard let newValue, newValue != currentPage else { return }
+                currentPage = newValue
+                Haptics.shared.selection()
+            }
+        }
+    }
+
     private func pageView(_ page: OnboardingPage, index: Int, containerHeight: CGFloat) -> some View {
         let distance = scrollProgress - CGFloat(index)
         let clampedDistance = min(abs(distance), 1)
+        // The words follow the finger: a page fades as it leaves and settles as it arrives, so two pages are
+        // never legible at once while the orb above holds still.
         let contentOpacity: Double = reduceMotion
             ? 1.0
-            : (hasAppeared ? max(0.30, 1.0 - Double(clampedDistance) * 0.65) : 0.0)
+            : (hasAppeared ? 1.0 - Double(clampedDistance) : 0.0)
         let verticalDrift: CGFloat = reduceMotion
             ? 0
             : (hasAppeared ? clampedDistance * Spacing.m : Motion.staggerRise)
 
         return ScrollView(.vertical, showsIndicators: false) {
-            // The page's idea sits high in the open sky; the horizon below stays clear of copy.
-            VStack(alignment: .leading, spacing: 0) {
-                VStack(alignment: .leading, spacing: Spacing.l) {
+            VStack(spacing: Spacing.l) {
+                VStack(spacing: Spacing.m) {
                     Text(page.title)
                         .textStyle(.screenTitle)
                         .foregroundStyle(Color.rm.textPrimary)
+                        .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader)
 
@@ -119,26 +141,26 @@ struct OnboardingView: View {
                         Text(lead)
                             .textStyle(.body)
                             .foregroundStyle(Color.rm.textSecondary)
+                            .multilineTextAlignment(.center)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-
-                    if !page.lines.isEmpty {
-                        VStack(alignment: .leading, spacing: Spacing.l) {
-                            ForEach(Array(page.lines.enumerated()), id: \.offset) { lineIndex, line in
-                                featureLine(line, index: lineIndex)
-                            }
-                        }
-                        .padding(.top, Spacing.xs)
-                    }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .opacity(contentOpacity)
-                .offset(y: verticalDrift)
+                .frame(maxWidth: .infinity)
+
+                if !page.lines.isEmpty {
+                    VStack(alignment: .leading, spacing: Spacing.l) {
+                        ForEach(Array(page.lines.enumerated()), id: \.offset) { lineIndex, line in
+                            featureLine(line, index: lineIndex)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
+            .opacity(contentOpacity)
+            .offset(y: verticalDrift)
             .padding(.horizontal, Spacing.gutter)
-            .padding(.top, dynamicTypeSize.isAccessibilitySize ? Spacing.l : Spacing.hero)
             .padding(.bottom, Spacing.s)
-            .frame(minHeight: containerHeight, alignment: .topLeading)
+            .frame(minHeight: containerHeight, alignment: .top)
         }
         .scrollBounceBehavior(.basedOnSize)
         .scrollContentBackground(.hidden)
@@ -148,7 +170,7 @@ struct OnboardingView: View {
         HStack(alignment: .firstTextBaseline, spacing: Spacing.m) {
             Image(systemName: line.systemImage)
                 .font(.body.weight(.semibold))
-                .foregroundStyle(Color.rm.textPrimary)
+                .foregroundStyle(Color.rm.textSecondary)
                 .frame(width: Metrics.iconLarge, alignment: .center)
                 .accessibilityHidden(true)
 
@@ -222,12 +244,7 @@ struct OnboardingView: View {
             }
         }
         .padding(.horizontal, Spacing.gutter)
-        .padding(.top, Spacing.section)
-        .padding(.bottom, Spacing.l)
-        .background(alignment: .bottom) {
-            EclipseScrim(placement: .bottom)
-                .ignoresSafeArea(edges: .bottom)
-        }
+        .padding(.top, Spacing.l)
     }
 
     // MARK: - Navigation Helpers

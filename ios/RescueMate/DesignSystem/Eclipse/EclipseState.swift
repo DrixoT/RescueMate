@@ -2,18 +2,27 @@ import SwiftUI
 
 /// The app-wide state of the Eclipse (DESIGN.md §1). Screens set it; one background renders it.
 enum EclipseState: Equatable, Sendable {
-    /// Onboarding and sign-in: a wide arc rising from the bottom edge.
+    /// A wide arc rising from the bottom edge.
     case horizon
-    /// Home with protection on. The corona breathes at `heartRate` beats per minute when known.
+    /// Onboarding and sign-in: the ticked orb high on the screen, breathing slowly, words below it.
+    case hero
+    /// Home with protection on. The pulse ring beats at `heartRate` (and the heartbeat line runs) only when a
+    /// sensor is delivering readings; nil breathes once every 5 s with no line.
     case guarding(heartRate: Double?)
+    /// Home with protection on and a readiness item open: the amber orb, same heart-rate rules.
+    case attention(heartRate: Double?)
     /// Home with protection off.
     case paused
-    /// SOS is being held. `progress` runs 0...1.
+    /// SOS is being held. `progress` runs 0...1 and lights the rim ticks.
     case charging(progress: Double)
-    /// Phase 1: the user has time to say they are OK.
-    case countdown
+    /// Phase 1: the user has time to say they are OK. The lit ticks are the time left, read from the same
+    /// absolute deadline as the numerals.
+    case countdown(start: Date, deadline: Date)
     /// Phase 2: contacts are being alerted.
     case alerting
+    /// A cancelled or marked-safe screen. `confirmed` (the cancel or all-clear was delivered or was not
+    /// needed) turns the ticks and pulse ring green; otherwise they stay neutral.
+    case safe(confirmed: Bool)
     /// Assist. `level` is the current audio level, 0...1.
     case voice(level: Double)
     /// Every other screen: a low arc under the bottom edge.
@@ -71,6 +80,19 @@ nonisolated enum EclipseGeometry {
     /// bright cap cropped by the top edge, and content starts below it.
     static let alertingRimBottomY: Double = 0.13
     static let alertingDiameterInWidth: Double = 0.92
+
+    static let heroCenterX: Double = 0.50
+    static let heroCenterY: Double = 0.26
+    static let heroDiameterInWidth: Double = 0.48
+
+    /// Hero orb diameter and centre in full-screen points, for laying words out below its rim.
+    static func heroOrbDiameter(in screenSize: CGSize) -> CGFloat {
+        screenSize.width * heroDiameterInWidth
+    }
+
+    static func heroOrbCenter(in screenSize: CGSize) -> CGPoint {
+        CGPoint(x: screenSize.width * heroCenterX, y: screenSize.height * heroCenterY)
+    }
 
     static let voiceCenterX: Double = 0.50
     static let voiceCenterY: Double = 0.38

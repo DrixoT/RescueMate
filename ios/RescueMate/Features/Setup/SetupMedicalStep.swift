@@ -126,17 +126,14 @@ struct SetupMedicalStep: View {
                                 .contentTransition(.numericText())
                                 .padding(.horizontal, Spacing.s)
                                 .padding(.vertical, Spacing.xs)
-                                .background(Capsule(style: .continuous).fill(Color.rm.pinkSoft))
+                                .background(Capsule(style: .continuous).fill(Color.rm.lineStrong))
                         }
                     }
                     .frame(maxWidth: .infinity, minHeight: Metrics.minHitTarget)
                     .padding(.horizontal, Spacing.s)
                     .background {
-                        RoundedRectangle(
-                            cornerRadius: Radius.concentric(outer: Radius.control, padding: Spacing.xs),
-                            style: .continuous
-                        )
-                        .fill(isSelected ? Color.rm.lineStrong : .clear)
+                        Capsule(style: .continuous)
+                            .fill(isSelected ? Color.rm.lineStrong : .clear)
                     }
                 }
                 .buttonStyle(.plain)
@@ -146,7 +143,7 @@ struct SetupMedicalStep: View {
             }
         }
         .padding(Spacing.xs)
-        .smokedGlass(cornerRadius: Radius.control, borderColor: Color.rm.line)
+        .modifier(SwitcherGlass(isStacked: dynamicTypeSize.isAccessibilitySize))
     }
 
     private var selectedSummaryBar: some View {
@@ -200,6 +197,20 @@ struct SetupMedicalStep: View {
         case .conditions: selectedConditions.count
         case .allergies: selectedAllergies.count
         case .medications: selectedMedications.count
+        }
+    }
+}
+
+/// The category switcher is a glass capsule; stacked at accessibility sizes it is a rounded card instead, as a
+/// capsule three rows tall would read as a pill.
+private struct SwitcherGlass: ViewModifier {
+    let isStacked: Bool
+
+    func body(content: Content) -> some View {
+        if isStacked {
+            content.glassSurface(cornerRadius: Radius.card)
+        } else {
+            content.glassCapsule()
         }
     }
 }

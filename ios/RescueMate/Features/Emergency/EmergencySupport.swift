@@ -225,7 +225,7 @@ struct EmergencyCallButton: View {
                 .fixedSize()
                 .padding(.horizontal, Spacing.l)
                 .frame(minHeight: Metrics.minHitTarget)
-                .liquidGlassChrome(cornerRadius: Radius.chip, interactive: true)
+                .glassCapsule(interactive: true)
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -234,6 +234,17 @@ struct EmergencyCallButton: View {
 }
 
 // MARK: - Resolved Emergency
+
+extension ResolutionDelivery {
+    /// The server took the cancel or all-clear, or nothing was ever sent: the only outcomes the Eclipse
+    /// marks green. Sending, retrying and refused stay neutral.
+    var isConfirmed: Bool {
+        switch self {
+        case .delivered, .notNeeded: true
+        case .sending, .retrying, .refused: false
+        }
+    }
+}
 
 /// What a resolved emergency screen may say, chosen from the outcome and where its cancel or all-clear
 /// stands (`ResolutionDelivery`). Nothing here claims more than the server has confirmed.

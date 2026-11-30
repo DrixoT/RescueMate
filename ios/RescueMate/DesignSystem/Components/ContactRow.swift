@@ -102,9 +102,10 @@ struct ContactRow: View {
                 .padding(.vertical, Spacing.m)
                 .frame(minHeight: Metrics.minHitTarget)
         } else {
+            // Only a failure rings the edge (DESIGN.md §4); the status capsule already says calling.
             GlassCard(
                 padding: Spacing.l,
-                borderColor: status == .calling ? Color.rm.pink.opacity(Metrics.wordmarkInnerGlowOpacity) : Color.rm.line
+                edgeTint: status == .failed ? Color.rm.amber : nil
             ) {
                 rowLayout
             }
@@ -145,15 +146,14 @@ struct ContactRow: View {
         }
     }
 
+    /// A quiet, glass-free circle: it sits on the row's glass, never glass on glass.
     private var avatar: some View {
         ZStack {
             Circle()
-                .fill(status == .calling ? Color.rm.pinkSoft : Color.rm.neutralSoft)
+                .fill(Color.rm.neutralSoft)
             Circle()
                 .strokeBorder(
-                    contrast == .increased
-                        ? Color.rm.lineHighContrast
-                        : (status == .calling ? Color.rm.pink : Color.rm.lineStrong),
+                    contrast == .increased ? Color.rm.lineHighContrast : Color.rm.lineStrong,
                     lineWidth: Stroke.hairline
                 )
             Text(initials)
@@ -205,14 +205,19 @@ struct ContactRow: View {
         }
     }
 
+    /// A small flat capsule (it sits on the row's glass): the live dot while calling, else the status's
+    /// symbol, and the telemetry word, tinted by the state.
     private func statusBadge(for status: ContactAlertStatus) -> some View {
         HStack(spacing: Spacing.xs) {
-            Image(systemName: status.systemImage)
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(status.color)
-                .contentTransition(.symbolEffect(.replace))
-                .symbolEffect(.pulse, isActive: status.isLive && !reduceMotion)
-                .accessibilityHidden(true)
+            if status.isLive {
+                LiveDot(color: status.color)
+            } else {
+                Image(systemName: status.systemImage)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(status.color)
+                    .contentTransition(.symbolEffect(.replace))
+                    .accessibilityHidden(true)
+            }
             Text(status.label)
                 .textStyle(.telemetry)
                 .foregroundStyle(status == .queued ? Color.rm.textSecondary : status.color)
@@ -221,11 +226,11 @@ struct ContactRow: View {
         .padding(.vertical, Spacing.xs)
         .background(Capsule(style: .continuous).fill(status.softBackground))
         .overlay {
-            Capsule(style: .continuous)
-                .strokeBorder(
-                    contrast == .increased ? status.color : status.color.opacity(Metrics.wordmarkInnerGlowOpacity),
-                    lineWidth: Stroke.hairline
-                )
+            // The fill alone carries the state; Increase Contrast adds an edge in the state's colour.
+            if contrast == .increased {
+                Capsule(style: .continuous)
+                    .strokeBorder(status.color, lineWidth: Stroke.hairline)
+            }
         }
         .animation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion), value: status)
     }
@@ -259,11 +264,19 @@ private struct ContactRowButtonStyle: ButtonStyle {
 
 #Preview("ContactRow") {
     VStack(spacing: Spacing.m) {
-        ContactRow(name: "Maya Patel", relationship: "Sister", status: .calling)
-        ContactRow(name: "David Chen", relationship: "Partner", status: .reached)
-        ContactRow(name: "Elena Morales", relationship: "Neighbor", status: .texted)
-        ContactRow(name: "Tomas Novak", relationship: "Friend", status: .queued)
+        GlassCard {
+            VStack(spacing: 0) {
+                ContactRow(name: "Maya Patel", relationship: "Sister", status: .calling, isEmbedded: true)
+                Divider().overlay(Color.rm.line)
+                ContactRow(name: "David Chen", relationship: "Partner", status: .reached, isEmbedded: true)
+                Divider().overlay(Color.rm.line)
+                ContactRow(name: "Elena Morales", relationship: "Neighbor", status: .texted, isEmbedded: true)
+                Divider().overlay(Color.rm.line)
+                ContactRow(name: "Tomas Novak", relationship: "Friend", status: .queued, isEmbedded: true)
+            }
+        }
         ContactRow(name: "Nadia Okafor", relationship: "Colleague", status: .failed)
+        ContactRow(name: "Samir Haddad", relationship: "Brother", action: {})
     }
     .padding(Spacing.gutter)
     .frame(maxWidth: .infinity, maxHeight: .infinity)

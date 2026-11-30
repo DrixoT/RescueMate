@@ -30,54 +30,63 @@ struct SetupPermissionsStep: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            VStack(spacing: Spacing.m) {
+            // The five belong together, so they share one glass group with hairline dividers. A denied
+            // permission rings the group's edge in amber; its row says which one and how to fix it.
+            VStack(spacing: 0) {
                 ForEach(Array(items.enumerated()), id: \.element.permission) { index, item in
+                    if index > 0 {
+                        Rectangle()
+                            .fill(Color.rm.line)
+                            .frame(height: Stroke.hairline)
+                            .padding(.leading, Spacing.l + Metrics.avatarSize + Spacing.m)
+                            .accessibilityHidden(true)
+                    }
                     permissionRow(item)
                         .staggerReveal(index: index)
                 }
             }
+            .glassSurface(cornerRadius: Radius.card, edgeTint: hasDenied ? Color.rm.amber : nil)
         }
     }
 
+    private func currentStatus(of permission: Permission) -> PermissionStatus {
+        statuses[permission] ?? model.permissions[permission] ?? .notDetermined
+    }
+
+    private var hasDenied: Bool {
+        items.contains { currentStatus(of: $0.permission) == .denied }
+    }
+
     private func permissionRow(_ item: SetupPermissionItem) -> some View {
-        let status = statuses[item.permission] ?? model.permissions[item.permission] ?? .notDetermined
+        let status = currentStatus(of: item.permission)
         let isRequesting = requesting == item.permission
 
-        let borderColor: Color = {
-            if contrast == .increased {
-                return status == .denied ? Color.rm.amber : Color.rm.lineHighContrast
-            }
-            return status == .denied
-                ? Color.rm.amber.opacity(Metrics.wordmarkInnerGlowOpacity)
-                : Color.rm.line
-        }()
-
-        return GlassCard(padding: Spacing.l, borderColor: borderColor) {
-            VStack(alignment: .leading, spacing: Spacing.m) {
-                if dynamicTypeSize.isAccessibilitySize {
-                    VStack(alignment: .leading, spacing: Spacing.m) {
-                        HStack(alignment: .top, spacing: Spacing.m) {
-                            iconBadge(for: item, status: status)
-                            titleAndReason(for: item, status: status)
-                        }
-                        actionControl(for: item, status: status, isRequesting: isRequesting)
-                    }
-                } else {
+        return VStack(alignment: .leading, spacing: Spacing.m) {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: Spacing.m) {
                     HStack(alignment: .top, spacing: Spacing.m) {
                         iconBadge(for: item, status: status)
                         titleAndReason(for: item, status: status)
-                        actionControl(for: item, status: status, isRequesting: isRequesting)
                     }
+                    actionControl(for: item, status: status, isRequesting: isRequesting)
                 }
-
-                if status == .denied {
-                    Text(item.settingsGuidance)
-                        .textStyle(.footnote)
-                        .foregroundStyle(Color.rm.amber)
-                        .fixedSize(horizontal: false, vertical: true)
+            } else {
+                HStack(alignment: .top, spacing: Spacing.m) {
+                    iconBadge(for: item, status: status)
+                    titleAndReason(for: item, status: status)
+                    actionControl(for: item, status: status, isRequesting: isRequesting)
                 }
             }
+
+            if status == .denied {
+                Text(item.settingsGuidance)
+                    .textStyle(.footnote)
+                    .foregroundStyle(Color.rm.amber)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(Spacing.l)
         .accessibilityElement(children: .contain)
     }
 
