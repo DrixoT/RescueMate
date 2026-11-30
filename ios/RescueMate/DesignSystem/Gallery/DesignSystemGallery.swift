@@ -138,7 +138,7 @@ struct DesignSystemGallery: View {
                     liveParameterRow(
                         label: "Voice level",
                         value: $voiceLevel,
-                        tint: Color.rm.ice
+                        tint: Color.rm.pinkHot
                     )
                 }
             }
@@ -303,7 +303,7 @@ struct DesignSystemGallery: View {
                 RMFlowLayout(horizontalSpacing: Spacing.l, verticalSpacing: Spacing.s) {
                     TelemetryLabel("Live location", color: Color.rm.textSecondary)
                     TelemetryLabel("Sensor 72 bpm")
-                    TelemetryLabel("Assistant speaking", color: Color.rm.ice, systemImage: "waveform")
+                    TelemetryLabel("Assistant speaking", color: Color.rm.textSecondary, systemImage: "waveform")
                 }
             }
         }
@@ -661,7 +661,6 @@ struct DesignSystemGallery: View {
                     swatches: [
                         ("signal", "#00FF9D", Color.rm.signal),
                         ("amber", "#FFB020", Color.rm.amber),
-                        ("ice", "#00F3FF", Color.rm.ice),
                         ("textPrimary", "#FFFFFF", Color.rm.textPrimary),
                         ("textSecondary", "#B0B0B0", Color.rm.textSecondary),
                         ("textTertiary", "#8A858D", Color.rm.textTertiary),

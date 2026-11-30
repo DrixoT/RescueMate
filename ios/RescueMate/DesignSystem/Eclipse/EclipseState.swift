@@ -97,7 +97,9 @@ nonisolated enum EclipseGeometry {
     }
 
     static let voiceCenterX: Double = 0.50
-    static let voiceCenterY: Double = 0.38
+    /// High enough that Assist's intro card, privacy line included, fits whole above the composer on a
+    /// 402 × 874 phone at the default text size.
+    static let voiceCenterY: Double = 0.33
     static let voiceDiameterInWidth: Double = 0.44
 
     /// Guard orb diameter in points, honouring the 200 pt minimum SOS hit target.

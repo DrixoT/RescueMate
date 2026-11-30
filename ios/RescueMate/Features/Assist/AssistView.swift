@@ -138,7 +138,7 @@ struct AssistScreen: View {
     @ViewBuilder private var modePill: some View {
         switch model.mode {
         case .online: StatusPill.online
-        // Neutral: green means safe and `ice` is the assistant's voice, so where the words go is plain status.
+        // Neutral: green means safe, so where the words go is plain status.
         case .onDevice: StatusPill("On device", tone: .neutral, systemImage: "iphone", isLive: true)
         case nil: EmptyView()
         }
@@ -182,7 +182,7 @@ struct AssistScreen: View {
 
     private var orbCaption: some View {
         HStack(spacing: Spacing.s) {
-            TelemetryLabel(stateWord, large: true, color: model.state == .speaking ? Color.rm.ice : Color.rm.textSecondary)
+            TelemetryLabel(stateWord, large: true, color: Color.rm.textSecondary)
                 .id(stateWord)
                 .transition(.opacity.combined(with: .scale(scale: 0.96)))
             if let start = model.sessionStart {
@@ -299,18 +299,14 @@ struct AssistScreen: View {
     }
 
     private var introCard: some View {
-        GlassCard(padding: Spacing.xl) {
-            VStack(alignment: .leading, spacing: Spacing.l) {
-                VStack(alignment: .leading, spacing: Spacing.s) {
-                    Text("Talk it through")
-                        .textStyle(.sectionTitle)
-                        .foregroundStyle(Color.rm.textPrimary)
-                        .accessibilityAddTraits(.isHeader)
-                    Text("Tap the orb and say what's happening. The assistant helps you stay calm and think through first steps, one question at a time.")
-                        .textStyle(.callout)
-                        .foregroundStyle(Color.rm.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+        // No heading: "Tap to talk" under the orb already names it, and the card has to fit whole, privacy line
+        // included, at rest.
+        GlassCard(padding: Spacing.l) {
+            VStack(alignment: .leading, spacing: Spacing.m) {
+                Text("Tap the orb and say what's happening. The assistant helps you stay calm and think through first steps.")
+                    .textStyle(.callout)
+                    .foregroundStyle(Color.rm.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 fact("cross.case", "It's not a substitute for emergency services. If someone may be in danger, call \(emergencyNumber) first.")
                 switch model.mode?.speechDestination {
                 case .staysOnDevice:
@@ -533,7 +529,8 @@ private struct OrbControl: View {
                         .tint(Color.rm.textPrimary)
                         .transition(.scale(scale: 0.6).combined(with: .opacity))
                 case .bars:
-                    LevelBars(level: model.level, color: model.state == .speaking ? Color.rm.ice : Color.rm.textPrimary)
+                    // Speaking is the Eclipse's own pink; listening is white. The word under the orb says which.
+                    LevelBars(level: model.level, color: model.state == .speaking ? Color.rm.pinkHot : Color.rm.textPrimary)
                         .transition(.scale(scale: 0.6).combined(with: .opacity))
                 }
             }
@@ -648,7 +645,7 @@ private struct TranscriptRow: View {
 
     private var assistantBubble: some View {
         VStack(alignment: .leading, spacing: Spacing.s) {
-            TelemetryLabel("Assistant", color: Color.rm.ice, systemImage: "waveform")
+            TelemetryLabel("Assistant", color: Color.rm.textTertiary, systemImage: "waveform")
             words.foregroundStyle(Color.rm.textPrimary)
         }
         .padding(Spacing.l)

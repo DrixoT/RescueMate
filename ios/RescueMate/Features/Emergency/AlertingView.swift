@@ -111,6 +111,11 @@ struct AlertingView: View {
 
                     if !hasNobodyToAlert {
                         contactsSection(attempts: attempts)
+                        // At accessibility sizes the lede follows the list, so the first contact's state is in
+                        // view on arrival; the rows already say who is being called and texted.
+                        if isLargeText {
+                            headerDetailText(event: event, remote: remote, hasNobodyToAlert: hasNobodyToAlert)
+                        }
                         locationCard(remote: remote)
                     }
                 }
@@ -184,14 +189,22 @@ struct AlertingView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
 
-            Text(headerDetail(event: event, remote: remote, hasNobodyToAlert: hasNobodyToAlert,
-                              automatedAlertsFailed: automatedAlertsFailed))
-                .textStyle(.callout)
-                .foregroundStyle(isAmberDetail(remote: remote) ? Color.rm.amber : Color.rm.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
+            if !isLargeText || hasNobodyToAlert {
+                headerDetailText(event: event, remote: remote, hasNobodyToAlert: hasNobodyToAlert)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .eclipseScrim(.radial)
+    }
+
+    private var isLargeText: Bool { dynamicTypeSize.isAccessibilitySize }
+
+    private func headerDetailText(event: EmergencyEvent, remote: RemoteStatus, hasNobodyToAlert: Bool) -> some View {
+        Text(headerDetail(event: event, remote: remote, hasNobodyToAlert: hasNobodyToAlert,
+                          automatedAlertsFailed: model.emergency.state.automatedAlertsFailed))
+            .textStyle(.callout)
+            .foregroundStyle(isAmberDetail(remote: remote) ? Color.rm.amber : Color.rm.textSecondary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private func headerTitle(hasNobodyToAlert: Bool, needsDirectFallback: Bool, automatedAlertsFailed: Bool) -> String {
@@ -301,7 +314,10 @@ struct AlertingView: View {
         )
 
         return VStack(alignment: .leading, spacing: Spacing.m) {
-            TelemetryLabel("Contacts", color: Color.rm.textSecondary)
+            // The rows speak for themselves; at accessibility sizes the label's line goes to the first row.
+            if !isLargeText {
+                TelemetryLabel("Contacts", color: Color.rm.textSecondary)
+            }
 
             GlassCard(padding: Spacing.l) {
                 // Ticks so "responded · 2 min ago" stays true while the screen is open.

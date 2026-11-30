@@ -52,7 +52,7 @@ so any still frame shows a pulse. No sensor, no line.
 | `countdown` | Phase 1 | Orb grows to 86% of width | Hot pink, a clean dark disc under the numerals, one shockwave per second; the lit arc and ticks are the time left and go out one second at a time |
 | `alerting` | Phase 2 | A white-hot cap cropped by the top edge; content starts below its rim | White-hot, steady high energy, no pulses |
 | `safe` | Cancelled and marked-safe screens | The Home orb | Calm, low corona. Confirmed (the cancel or all-clear was delivered, or nothing needed sending): the whole Eclipse turns `signal` green, its ticks green, one slow breath. Not yet confirmed: a quieter pink ring, neutral ticks, no pulse |
-| `voice` | Assist | Orb, diameter 44% of width | Pink. Corona, plasma and the pulse ring follow the audio level |
+| `voice` | Assist | Orb, diameter 44% of width, centre at 33% of height (so the intro card fits whole) | Pink. Corona, plasma and the pulse ring follow the audio level |
 | `ambient` | Every other screen | Low arc just under the bottom edge, 45% brightness; only its haze shows | Barely moving; content owns the screen, and the tab bar's glass is never flooded |
 
 **Parallax.** The starfield and nebula drift up to 10 pt against the phone's tilt (device motion, 30 Hz, only
@@ -91,7 +91,6 @@ Black is real black (`#000000`) so the OLED panel turns off around the corona.
 | `violet` | `#52056B` | Nebula only. Never a UI color. |
 | `signal` | `#00FF9D` | Safe or protected, and nothing else: `PROTECTED`, a confirmed cancel or all-clear (the green Eclipse), the incoming "Marked safe". Always with a word or icon. Granted permissions, saved lists, connections, delivery and online/on-device status are neutral (`textSecondary`, with a checkmark where a status is needed); a contact reached or texted is white with its symbol. |
 | `amber` | `#FFB020` | Needs attention: missing permission, sensor disconnected, offline |
-| `ice` | `#00F3FF` | The assistant's voice (speaking indicator, its transcript label). Nothing else. |
 | `textPrimary` | `#FFFFFF` | Titles, values, body |
 | `textSecondary` | `#B0B0B0` | Supporting text (9.6:1 on black) |
 | `textTertiary` | `#8A858D` | Captions, placeholders, mono labels at rest (5.8:1 on black) |
@@ -102,7 +101,8 @@ Rules:
 - State is never color alone. `signal`, `amber` and `pink` statuses always carry a word and an SF Symbol.
 - White text on `pink` is only 3.9:1, so text never sits on raw `pink`: the filled primary button uses
   `pinkAction → pinkActionDeep`, which keeps its white label above 4.5:1.
-- No other hues. No gradients except the corona itself and the primary button's fill.
+- No other hues. (The assistant's former cyan `ice` is retired: on black it read as the safe green. Speaking
+  is shown by the Eclipse's pink waveform and the word under the orb.) No gradients except the corona itself and the primary button's fill.
 
 ---
 
