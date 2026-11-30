@@ -325,7 +325,9 @@ the person), because they scroll through a fade under the orb, where glass does 
   Alerting) through AX5. Some things stop growing early because their box cannot: a status pill and every
   telemetry label at AX1 (tracked uppercase words otherwise break mid-word; the pill shows in the large content
   viewer instead), the slide's label and chevrons at xxxLarge, on two lines, and the word SOS and its prompt at
-  xxxLarge, inside the square inscribed in the disc, so no text reaches the rim.
+  xxxLarge, inside the square inscribed in the disc, so no text reaches the rim. Assist at accessibility sizes
+  gives the sky back (`ambient`) and puts its talk control and caption at the top of the transcript, so the
+  conversation scrolls with them and can never sit under them.
   At accessibility sizes no text sits on a ring: the countdown claims the `ambient` sky and stacks its title,
   numerals, reason and reassurance on clean dark, and a `ContactRow` drops its avatar and status pill and
   writes the status into its second line with its symbol ("Sister · Reached"). The resolved screens

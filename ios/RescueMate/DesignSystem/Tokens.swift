@@ -151,6 +151,8 @@ nonisolated enum Metrics {
     static let buttonHeight: CGFloat = 56
     static let fieldHeight: CGFloat = 56
     static let sosMinDiameter: CGFloat = 200
+    /// Assist's talk control at accessibility sizes, where it sits in the transcript instead of on the orb.
+    static let assistInlineOrbSize: CGFloat = 88
     /// The square inscribed in the SOS disc, as a share of its diameter: the words stay inside it.
     static let sosInscribedRatio: CGFloat = 0.7
     /// Lowers a bitmap brand mark set inline with text to sit on the words' optical centre.

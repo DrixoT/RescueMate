@@ -20,6 +20,7 @@ struct AssistView: View {
 
 struct AssistScreen: View {
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openURL) private var openURL
 
@@ -50,19 +51,26 @@ struct AssistScreen: View {
 
     private var fluid: Animation { Motion.resolved(Motion.fluid, reduceMotion: reduceMotion) }
 
+    /// At accessibility sizes the orb gives the sky back (the calm `ambient`, as the emergency screens do) and
+    /// the talk control and its caption become the first rows of the transcript, so the conversation can never
+    /// sit under them: they scroll with it.
+    private var isLargeText: Bool { dynamicTypeSize.isAccessibilitySize }
+
     var body: some View {
         ZStack(alignment: .top) {
             EclipseScrim(placement: .full)
                 .ignoresSafeArea()
                 .opacity(isComposing ? 1 : 0)
-            orbLayer
-                .opacity(isComposing ? 0 : 1)
-                .allowsHitTesting(!isComposing)
+            if !isLargeText {
+                orbLayer
+                    .opacity(isComposing ? 0 : 1)
+                    .allowsHitTesting(!isComposing)
+            }
             VStack(spacing: 0) {
                 topBar
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { topBarHeight = $0 }
                 Color.clear
-                    .frame(height: isComposing ? 0 : max(0, orbClearance - topBarHeight))
+                    .frame(height: isComposing || isLargeText ? 0 : max(0, orbClearance - topBarHeight))
                     .accessibilityHidden(true)
                 transcript
                 if let problem = model.problem {
@@ -85,7 +93,7 @@ struct AssistScreen: View {
         .animation(fluid, value: model.problem)
         .animation(fluid, value: model.mode)
         .toolbar(.hidden, for: .navigationBar)
-        .background { VoiceEclipse(model: model) }
+        .background { VoiceEclipse(model: model, isLargeText: isLargeText) }
         .task { await model.run() }
         .task {
             if autoStart { await model.start() }
@@ -192,11 +200,27 @@ struct AssistScreen: View {
         .animation(fluid, value: model.sessionStart)
     }
 
+    /// The talk control at accessibility sizes: a ringed dark disc in the content, first in the transcript.
+    private var inlineOrb: some View {
+        VStack(spacing: Spacing.m) {
+            OrbControl(model: model, isThinking: isThinking, action: talk)
+                .frame(width: Metrics.assistInlineOrbSize, height: Metrics.assistInlineOrbSize)
+                .background(Circle().fill(Color.rm.ink))
+                .overlay(Circle().strokeBorder(Color.rm.pink, lineWidth: Stroke.ring).allowsHitTesting(false))
+            orbCaption
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
     // MARK: Transcript
 
     private var transcript: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Spacing.l) {
+                if isLargeText && !isComposing {
+                    inlineOrb
+                }
                 if let reason = model.scriptedReason {
                     scriptedNote(reason)
                 }
@@ -399,6 +423,8 @@ struct AssistScreen: View {
             } label: {
                 Image(systemName: canSend ? "arrow.up" : (model.isSessionOn ? "stop.fill" : "mic.fill"))
                     .font(.body.weight(.semibold))
+                    // The glyph lives in a fixed 44 pt circle; past xxxLarge it would spill out of it.
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                     .foregroundStyle(Color.rm.textPrimary)
                     .contentTransition(.symbolEffect(.replace))
                     .frame(width: Metrics.minHitTarget, height: Metrics.minHitTarget)
@@ -458,9 +484,10 @@ nonisolated private struct OrbFrame {
 /// Feeds the audio level to the Eclipse. Its own view, so 50 level updates a second redraw nothing else.
 private struct VoiceEclipse: View {
     let model: AssistModel
+    let isLargeText: Bool
 
     var body: some View {
-        Color.clear.eclipse(.voice(level: model.level))
+        Color.clear.eclipse(isLargeText ? .ambient : .voice(level: model.level))
     }
 }
 
