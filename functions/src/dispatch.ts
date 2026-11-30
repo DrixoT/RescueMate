@@ -60,13 +60,14 @@ export interface DispatchDeps extends Deps {
 }
 
 /**
- * After this, an unconfirmed Twilio send is claimed and tried again. Its
- * worker cannot still be talking to Twilio by then: the client gives each
- * request 15 s and never retries on its own (`timeout: 15_000`,
- * `autoRetry: false` in providers.ts), and withRetry makes at most 3 requests
- * with 0.5 s and 2 s of backoff: 3 × 15 + 2.5 = 47.5 s plus a few
- * transactions, well under 90 s. A push has no such bound (FCM's retries
- * honour Retry-After), so a push claim is only taken over after LEASE.
+ * How long a send whose worker returned an ambiguous answer (a timeout) waits
+ * for a callback before it is sent again. It is not a bound on a live worker:
+ * Twilio's own requests are bounded (15 s each, `autoRetry: false`, at most 3
+ * with 2.5 s of backoff = 47.5 s), but the Firestore transactions between
+ * them are not (a commit's acknowledgement can take up to its 60 s RPC
+ * timeout), so no claim, text, call or push, is ever taken over while its
+ * worker may still run: only once it recorded that it finished
+ * (`workerDone`, or a certain refusal) or LEASE has passed.
  */
 export const GRACE = 90 * SECOND;
 /** How long Cloud Tasks lets one dispatch run (timeoutSeconds in index.ts). */
@@ -77,7 +78,7 @@ export const TASK_TIMEOUT = 5 * MINUTE;
  * not taken over before it, so a slow worker (FCM's own retries honour
  * Retry-After for up to a minute each) can never send after the all-clear.
  */
-const LEASE = TASK_TIMEOUT + MINUTE;
+export const LEASE = TASK_TIMEOUT + MINUTE;
 export const TICK = MINUTE;
 /** A send still unsettled after this (its callbacks lost) is looked up at the provider by SID. */
 const STALE = { call: 6 * MINUTE, sms: 2 * MINUTE };
@@ -88,6 +89,7 @@ const RETRY_DELAYS = [500, 2000];
 
 const UNCONFIRMED = "We could not confirm this went through.";
 const NOT_SENT = "Not sent, because you marked yourself safe first.";
+const NOT_CALLED = "Not called again, because someone already responded.";
 const ALL_FAILED = "We could not reach any of your contacts. Call them or local emergency services directly.";
 
 interface Run {
@@ -204,6 +206,13 @@ async function callNext(run: Run): Promise<boolean> {
       continue;
     }
     if (!attempt && run.emergency.firstResponseAt) return false;
+    // Someone responded, so this call is never placed again: once nothing of it can still send, it is
+    // finished (with any held evidence that it reached them) rather than left waiting with no next check.
+    if (attempt && unconfirmed(attempt) && run.emergency.firstResponseAt) {
+      if (inFlight(attempt, run.d.now())) return true;
+      run.attempts.set(id, await abandon(run, id, attempt, NOT_CALLED));
+      return false;
+    }
     const phone = contacts[i]!.phone;
     if (!isDialable(phone)) {
       await undialable(run, id, { contactIndex: i, channel: "call", purpose: "alert" });
@@ -261,28 +270,48 @@ function allClear(run: Run): Promise<boolean>[] {
   });
 }
 
-/** The update that finishes a claim that sent nothing more; `prior` is whether an earlier send of it may have gone. */
-function notSent(prior: boolean, now: number) {
+/**
+ * The update that finishes a claim that sent nothing more; `prior` is whether
+ * an earlier send of it may have gone. Held evidence that an earlier send
+ * reached them (`earlierEvidence`) is what it ends with instead.
+ */
+function notSent(prior: boolean, now: number, current?: StoredAttempt, reason = NOT_SENT) {
+  const status = reconciled("failed", current?.earlierEvidence);
   return {
-    status: "failed" as const, failureReason: prior ? UNCONFIRMED : NOT_SENT, submitted: true, uncertain: prior,
-    claimedAt: 0, updatedAt: ts(now),
+    status, submitted: true, uncertain: prior, claimedAt: 0, updatedAt: ts(now),
+    ...(status === "failed" ? { failureReason: prior ? UNCONFIRMED : reason } : { failureReason: FieldValue.delete() }),
   };
 }
 
 /** Finishes an unanswered alert claim whose worker can no longer send, unless something answered it meanwhile. */
-async function abandon(run: Run, attemptId: string, seen: StoredAttempt): Promise<StoredAttempt> {
+async function abandon(run: Run, attemptId: string, seen: StoredAttempt, reason = NOT_SENT): Promise<StoredAttempt> {
   const ref = attemptRef(run.ref, attemptId);
   return run.d.db.runTransaction(async (tx) => {
     const current = (await tx.get(ref)).data() as StoredAttempt | undefined;
     if (!current || !unconfirmed(current) || current.claimedAt !== seen.claimedAt) return current ?? seen;
-    const patch = notSent(mayHaveSent(current), run.d.now());
+    const patch = notSent(mayHaveSent(current), run.d.now(), current, reason);
     tx.update(ref, patch);
-    return { ...current, ...patch };
+    return { ...current, ...patch } as unknown as StoredAttempt; // a deleted failureReason reads as absent
   });
 }
 
 function data(run: Run, kind: EmergencyPushData["kind"]): EmergencyPushData {
   return { kind, ownerUid: run.task.uid, emergencyId: run.task.id };
+}
+
+/** Positive evidence an earlier claim's callback left while a newer claim was in flight (`earlierEvidence`). */
+const REACHED_THEM = new Set<AttemptStatus>(["texted", "delivered", "reached"]);
+
+/**
+ * The status an attempt ends with once its current claim is done with (its
+ * worker answered, or the claim is abandoned or expired): an earlier send's
+ * held evidence that it reached the contact is kept and wins over this
+ * claim's failure, and a later, lower status never erases it.
+ */
+export function reconciled(status: AttemptStatus, earlier?: { status: AttemptStatus }): AttemptStatus {
+  const held = earlier?.status;
+  if (!held || !REACHED_THEM.has(held)) return status;
+  return status === "failed" || status === "queued" ? held : raise(status, held);
 }
 
 /** Whether a send claimed for this attempt may have reached the provider without our knowing. */
@@ -345,7 +374,7 @@ async function resume(run: Run, attemptId: string, required: EmergencyStatus, cl
     const attempt = attemptSnap!.data() as StoredAttempt | undefined;
     if (!attempt || attempt.tokenHash !== sha256(claimed.token) || !unconfirmed(attempt)) return false;
     const wanted = (emergencySnap!.data() as StoredEmergency | undefined)?.status === required;
-    tx.update(ref, wanted ? { uncertain: true } : notSent(claimed.prior, run.d.now()));
+    tx.update(ref, wanted ? { uncertain: true } : notSent(claimed.prior, run.d.now(), attempt));
     return wanted;
   });
 }
@@ -387,7 +416,10 @@ interface Evidence {
 
 /** The update that applies `patch` to `current`; shared with the webhooks. */
 export function applyEvidence(current: StoredAttempt, patch: Evidence, now: number): Record<string, unknown> {
-  const status = patch.status ? raise(current.status, patch.status) : current.status;
+  const raised = patch.status ? raise(current.status, patch.status) : current.status;
+  // The worker of the claim that held it back is done with this attempt: earlier evidence now counts.
+  const done = patch.status !== undefined || patch.workerDone || patch.claimedAt === 0;
+  const status = done ? reconciled(raised, current.earlierEvidence) : raised;
   const next: Record<string, unknown> = { updatedAt: ts(now), status };
   if (patch.submitted !== undefined) next.submitted = patch.submitted;
   if (patch.claimedAt !== undefined) next.claimedAt = patch.claimedAt;
@@ -451,8 +483,10 @@ async function ensureSent(
     return !settled(channel, existing.status);
   }
   if (existing) {
-    // A callback with this attempt's token may still confirm it; after that, send again.
-    if (now - existing.claimedAt < GRACE) return true;
+    // Never taken over while its worker may still run (see GRACE).
+    if (inFlight(existing, now)) return true;
+    // Its worker returned without an answer: a callback with this attempt's token may still confirm it.
+    if (existing.claimedAt > 0 && now - existing.claimedAt < GRACE) return true;
     if (existing.sends >= MAX_SENDS) return giveUp(run, attemptId, existing);
   }
   const claimed = await claim(run, attemptId, meta, required, existing?.claimedAt, guard);
@@ -541,16 +575,18 @@ async function settle(d: DispatchDeps, task: Task, ref: DocumentReference, pendi
         const attempt = doc.data() as StoredAttempt;
         if (!unconfirmed(attempt) && settled(attempt.channel, attempt.status)) continue;
         // Accepted, or maybe sent: either may have reached them, which the all-clear needs to know.
+        const status = reconciled("failed", attempt.earlierEvidence);
         const patch = {
-          status: "failed" as const, failureReason: UNCONFIRMED, submitted: true, updatedAt: ts(now),
-          uncertain: attempt.submitted || mayHaveSent(attempt),
+          status, submitted: true, updatedAt: ts(now), uncertain: attempt.submitted || mayHaveSent(attempt),
+          failureReason: status === "failed" ? UNCONFIRMED : FieldValue.delete(),
         };
         tx.update(doc.ref, patch);
-        statuses.set(doc.id, { ...(doc.data() as StoredAttempt), ...patch });
+        statuses.set(doc.id, { ...(doc.data() as StoredAttempt), ...patch } as unknown as StoredAttempt);
       }
     }
     const alerts = [...statuses.values()].filter((attempt) => attempt.purpose === "alert");
-    if (emergency.status === "alerting" && !waiting && alerts.length &&
+    // A contact who responded was reached, whatever their attempts say.
+    if (emergency.status === "alerting" && !waiting && alerts.length && !emergency.firstResponseAt &&
         alerts.every((attempt) => attempt.status === "failed")) {
       tx.update(ref, {
         status: transition("alerting", "fail"), failureReason: ALL_FAILED, updatedAt: ts(now),
