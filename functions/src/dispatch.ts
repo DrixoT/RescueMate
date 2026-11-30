@@ -131,7 +131,7 @@ export async function advance(d: DispatchDeps, task: Task): Promise<void> {
     crash = results.find((result) => result.status === "rejected");
     pending = !!crash || results.some((result) => result.status === "fulfilled" && result.value);
   }
-  await settle(d, task, ref, pending);
+  await settle(d, task, ref, pending, emergency.status);
   if (crash) throw crash.reason;
 }
 
@@ -262,7 +262,12 @@ function allClear(run: Run): Promise<boolean>[] {
       return !attempt ? [] : [unconfirmed(attempt) ? abandon(run, id, attempt) : attempt];
     }));
     const alerted = alerts.some((attempt) => (attempt.submitted && attempt.status !== "failed") || mayHaveSent(attempt));
-    if (!alerted || !isDialable(contact.phone)) return false;
+    if (!alerted) return false;
+    // Alerted in the app but the number cannot be texted: a terminal receipt, so the phone stops waiting
+    // for it and can name who could not be told.
+    if (!isDialable(contact.phone)) {
+      return undialable(run, `clear-${contactIndex}`, { contactIndex, channel: "sms", purpose: "allClear" });
+    }
     const id = `clear-${contactIndex}`;
     return ensureSent(run, id, { contactIndex, channel: "sms", purpose: "allClear" }, "resolved",
       (token) => run.d.telephony.sms(contact.phone, allClearText(run.emergency.person.name),
@@ -559,11 +564,15 @@ async function ensurePushed(
  * that never settled (unconfirmed, or accepted with no outcome since), and
  * books the next tick while work is pending.
  */
-async function settle(d: DispatchDeps, task: Task, ref: DocumentReference, pending: boolean): Promise<void> {
+async function settle(d: DispatchDeps, task: Task, ref: DocumentReference, pending: boolean,
+  phase: EmergencyStatus): Promise<void> {
   const next = await d.db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     if (!snap.exists) return undefined;
     const emergency = snap.data() as StoredEmergency;
+    // The emergency moved on (Mark Safe) while this run worked on the phase it read: what it found says
+    // nothing about the new phase, whose own marker (nextCheckAt) and work are left alone.
+    if (emergency.status !== phase) return undefined;
     const now = d.now();
     const attempts = (await tx.get(ref.collection("attempts"))).docs;
     let waiting = pending && (emergency.status === "alerting" || emergency.status === "resolved");

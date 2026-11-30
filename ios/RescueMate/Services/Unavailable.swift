@@ -107,7 +107,7 @@ struct UnavailableNotifications: NotificationService {
     func scheduleDeadline(at date: Date, eventID: String) async throws {
         throw unavailable("Notifications aren't available yet.")
     }
-    func showAlerting(eventID: String) async {}
+    func show(_ notice: EmergencyNotice, eventID: String) async {}
     func cancelEmergencyNotifications(eventID: String) async {}
     func pushTokens() -> AsyncStream<String> { finished() }
 }

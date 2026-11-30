@@ -192,13 +192,13 @@ enum NotificationAccess: Equatable, Sendable {
 protocol NotificationService: Sendable {
     func access() async -> NotificationAccess
     func requestAccess() async -> NotificationAccess
-    /// The time-sensitive "Alerting your circle now" notification, for when the app is not on screen. It
+    /// The time-sensitive "Your RescueMate countdown ended" notification, for when the app is not on screen. It
     /// carries an "I'm OK" action (`NotificationAction.imOK`) with `eventID`, which needs the phone unlocked
     /// and cancels only while that countdown is still running.
     func scheduleDeadline(at date: Date, eventID: String) async throws
-    /// At the deadline: replaces that event's notification with "Your circle is being alerted", which has no
-    /// actions; tapping it opens the alerting screen.
-    func showAlerting(eventID: String) async
+    /// Once alerting: replaces that event's notification with `notice` (`EmergencyState.notice`), which has no
+    /// actions; tapping it opens the alerting screen. The scheduled one says only that the countdown ended.
+    func show(_ notice: EmergencyNotice, eventID: String) async
     /// Removes that event's notifications, pending and delivered.
     func cancelEmergencyNotifications(eventID: String) async
     func pushTokens() -> AsyncStream<String>

@@ -237,7 +237,7 @@ struct PreviewNotifications: NotificationService {
     func access() async -> NotificationAccess { granted }
     func requestAccess() async -> NotificationAccess { granted }
     func scheduleDeadline(at date: Date, eventID: String) async throws {}
-    func showAlerting(eventID: String) async {}
+    func show(_ notice: EmergencyNotice, eventID: String) async {}
     func cancelEmergencyNotifications(eventID: String) async {}
     func pushTokens() -> AsyncStream<String> { AsyncStream { $0.finish() } }
 }

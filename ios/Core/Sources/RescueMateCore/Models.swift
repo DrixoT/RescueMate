@@ -453,11 +453,18 @@ public struct ContactAttempt: Codable, Sendable, Equatable {
     public var contactID: String
     public var status: Status
     public var updatedAt: Date
+    /// When this person responded (pressed 1 on the alert call or replied to the text), as the server
+    /// recorded it. Its own fact beside `status`: the call can still be ringing or have ended. `nil` until then,
+    /// and in files from before it was kept.
+    public var respondedAt: Date?
 
-    public init(contactID: String, status: Status, updatedAt: Date) {
+    public var hasResponded: Bool { respondedAt != nil }
+
+    public init(contactID: String, status: Status, updatedAt: Date, respondedAt: Date? = nil) {
         self.contactID = contactID
         self.status = status
         self.updatedAt = updatedAt
+        self.respondedAt = respondedAt
     }
 }
 
