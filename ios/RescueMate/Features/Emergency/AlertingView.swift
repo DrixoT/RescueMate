@@ -115,7 +115,8 @@ struct AlertingView: View {
                         // At accessibility sizes the lede follows the list, so the first contact's state is in
                         // view on arrival; the rows already say who is being called and texted.
                         if isLargeText {
-                            headerDetailText(event: event, remote: remote, hasNobodyToAlert: hasNobodyToAlert)
+                            lede(event: event, remote: remote, hasNobodyToAlert: hasNobodyToAlert,
+                                 responder: model.emergency.state.automatedAlertsFailed ? nil : firstResponder(attempts))
                         }
                         locationCard(remote: remote)
                     }
@@ -194,15 +195,9 @@ struct AlertingView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
 
-            if let responded {
-                TimelineView(.periodic(from: responded.at, by: 30)) { context in
-                    Text("\(responded.name) answered the alert \(sentAgo(responded.at, now: context.date)). Everyone's status is below.")
-                        .textStyle(.callout)
-                        .foregroundStyle(Color.rm.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            } else if !isLargeText || hasNobodyToAlert {
-                headerDetailText(event: event, remote: remote, hasNobodyToAlert: hasNobodyToAlert)
+            // At accessibility sizes every lede follows the contact rows (see activeAlertingView).
+            if !isLargeText || hasNobodyToAlert {
+                lede(event: event, remote: remote, hasNobodyToAlert: hasNobodyToAlert, responder: responded)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -227,6 +222,24 @@ struct AlertingView: View {
                 return Responder(name: EmergencyHelpers.firstName(of: contact.name), at: at)
             }
             .min { $0.at < $1.at }
+    }
+
+    /// The line under the headline: who answered and when once someone has, else what is happening. Above
+    /// the rows at reading sizes ("Everyone's status is below."), after them at accessibility sizes.
+    @ViewBuilder
+    private func lede(event: EmergencyEvent, remote: RemoteStatus, hasNobodyToAlert: Bool,
+                      responder: Responder?) -> some View {
+        if let responder {
+            TimelineView(.periodic(from: responder.at, by: 30)) { context in
+                let answered = "\(responder.name) answered the alert \(sentAgo(responder.at, now: context.date))."
+                Text(isLargeText ? answered : "\(answered) Everyone's status is below.")
+                    .textStyle(.callout)
+                    .foregroundStyle(Color.rm.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        } else {
+            headerDetailText(event: event, remote: remote, hasNobodyToAlert: hasNobodyToAlert)
+        }
     }
 
     private func headerDetailText(event: EmergencyEvent, remote: RemoteStatus, hasNobodyToAlert: Bool) -> some View {

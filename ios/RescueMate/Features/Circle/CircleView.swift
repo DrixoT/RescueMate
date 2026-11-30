@@ -407,7 +407,26 @@ struct CircleContactRow: View {
     }
 
     private var row: some View {
-        HStack(spacing: Spacing.m) {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: Spacing.m) {
+                editButton
+                Image(systemName: "line.3.horizontal")
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(Color.rm.textTertiary)
+                    .accessibilityHidden(true)
+            }
+            // On its own line under "Texts and calls only.", aligned with the words, so the row keeps its width.
+            if let onScan, !isLinked, !dynamicTypeSize.isAccessibilitySize {
+                scanButton(onScan)
+                    .padding(.leading, Spacing.l + Spacing.m)
+                    .padding(.top, -Spacing.s)
+                    .padding(.bottom, Spacing.xs)
+            }
+        }
+        .padding(.horizontal, Spacing.l)
+    }
+
+    private var editButton: some View {
             Button(action: onEdit) {
                 content.contentShape(Rectangle())
             }
@@ -423,28 +442,23 @@ struct CircleContactRow: View {
             .accessibilityActions {
                 if let onScan, !isLinked { Button(scanLabel, action: onScan) }
             }
+    }
 
-            // At accessibility sizes the row has no width to spare; the action stays in the menu and VoiceOver.
-            if let onScan, !isLinked, !dynamicTypeSize.isAccessibilitySize {
-                Button(action: onScan) {
-                    Label("Scan", systemImage: "qrcode.viewfinder")
-                        .textStyle(.footnote)
-                        .foregroundStyle(Color.rm.textPrimary)
-                        .padding(.horizontal, Spacing.m)
-                        .frame(minHeight: Metrics.minHitTarget)
-                        .background(Capsule(style: .continuous).fill(Color.rm.neutralSoft))
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(scanLabel)
-            }
-
-            Image(systemName: "line.3.horizontal")
-                .font(.body.weight(.medium))
-                .foregroundStyle(Color.rm.textTertiary)
-                .accessibilityHidden(true)
+    /// A small capsule; at accessibility sizes it is left out (the action stays in the menu and VoiceOver).
+    private func scanButton(_ onScan: @escaping () -> Void) -> some View {
+        Button(action: onScan) {
+            // A small capsule to see, a full 44 pt target to touch.
+            Label("Scan code", systemImage: "qrcode.viewfinder")
+                .textStyle(.footnote)
+                .foregroundStyle(Color.rm.textPrimary)
+                .padding(.horizontal, Spacing.m)
+                .padding(.vertical, Spacing.xs)
+                .background(Capsule(style: .continuous).fill(Color.rm.neutralSoft))
+                .frame(minHeight: Metrics.minHitTarget)
+                .contentShape(Rectangle())
         }
-        .padding(.horizontal, Spacing.l)
+        .buttonStyle(.plain)
+        .accessibilityLabel(scanLabel)
     }
 
     private var previewShape: RoundedRectangle {
