@@ -216,7 +216,7 @@ Haptics are part of the interface, not garnish, because a frightened person may 
 | `VitalTile` | Interactive glass tile: telemetry label, hero number, optional live trace (heart rate, drawn only from real samples). Shows `—` and what is missing when empty; never fake values. Opens its detail. |
 | `ContactRow` | Initials avatar, name, relationship, live status during an emergency (calling, reached, texted, failed). |
 | `PrimaryButton` | Full-width, 56 pt, `pinkAction` fill, white 17 pt semibold. One per screen. A pinned one sits on a fade to black (`BottomFade`), never in a glass tray. |
-| `SecondaryButton` | Full-width, 56 pt, interactive glass capsule. |
+| `SecondaryButton` | Full-width, 56 pt glass capsule, one press scale. A brand mark (Google's "G" from the GoogleSignIn package's own resources) may stand in for its symbol. |
 | `QuietButton` | Text-only, `textSecondary`, 44 pt. |
 | `SlideToCancel` | A thumb dragged across a track: the only way to cancel a countdown, and the only way to tell the circle "I'm safe" during an alert. Neither can be done by an accidental tap. |
 | `Field` | Glass text field, 56 pt, label above in `footnote`, error below in `amber` with an icon. |
@@ -294,7 +294,8 @@ short telemetry label names a group only where it carries information (`CONTACTS
 belong together share one glass group with hairline dividers (Circle's people, You's settings, the alerting
 contacts); a single thing that opens a detail is one interactive glass tile. Capsules (status pills, "Share
 my code", "Call 911" in a top bar) are glass. The tab bar is the system Liquid Glass bar tinted pink for the
-selected tab.
+selected tab. The exception: Assist's transcript bubbles are flat (ink for the assistant, a lighter fill for
+the person), because they scroll through a fade under the orb, where glass does not render reliably.
 
 ---
 

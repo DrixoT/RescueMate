@@ -52,6 +52,8 @@ extension ButtonStyle where Self == SecondaryButtonStyle {
 struct SecondaryButton: View {
     let title: String
     var systemImage: String? = nil
+    /// A brand mark drawn in its own colours (Google's "G"), in place of a symbol.
+    var mark: Image? = nil
     var isLoading: Bool = false
     var isDisabled: Bool = false
     let action: () -> Void
@@ -59,12 +61,14 @@ struct SecondaryButton: View {
     init(
         _ title: String,
         systemImage: String? = nil,
+        mark: Image? = nil,
         isLoading: Bool = false,
         isDisabled: Bool = false,
         action: @escaping () -> Void
     ) {
         self.title = title
         self.systemImage = systemImage
+        self.mark = mark
         self.isLoading = isLoading
         self.isDisabled = isDisabled
         self.action = action
@@ -76,7 +80,14 @@ struct SecondaryButton: View {
             action()
         } label: {
             HStack(spacing: Spacing.s) {
-                if let systemImage {
+                if let mark {
+                    mark
+                        .resizable()
+                        .renderingMode(.original)
+                        .scaledToFit()
+                        .frame(width: Metrics.iconMedium, height: Metrics.iconMedium)
+                        .accessibilityHidden(true)
+                } else if let systemImage {
                     Image(systemName: systemImage)
                         .font(.body.weight(.semibold))
                         .accessibilityHidden(true)

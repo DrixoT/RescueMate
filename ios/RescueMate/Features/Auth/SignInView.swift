@@ -223,6 +223,7 @@ struct SignInView: View {
 
                         SecondaryButton(
                             "Continue with Google",
+                            mark: GoogleMark.image,
                             isLoading: loadingProvider == .google,
                             isDisabled: (isBusy && loadingProvider != .google) || !model.isOnline
                         ) {
@@ -965,4 +966,14 @@ private struct LegalSummarySheet: View {
     SignInView(initialStep: .providers)
         .previewApp(.signin)
         .environment(\.dynamicTypeSize, .accessibility3)
+}
+
+/// Google's "G", taken from the GoogleSignIn package's own resources (its sign-in branding asks for the mark);
+/// nil, and the button shows its words alone, if the bundle is ever missing.
+private enum GoogleMark {
+    static let image: Image? = Bundle.main
+        .url(forResource: "GoogleSignIn_GoogleSignIn", withExtension: "bundle")
+        .flatMap(Bundle.init(url:))
+        .flatMap { UIImage(named: "google", in: $0, with: nil) }
+        .map { Image(uiImage: $0) }
 }

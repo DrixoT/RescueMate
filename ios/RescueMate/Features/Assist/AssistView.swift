@@ -208,7 +208,8 @@ struct AssistScreen: View {
                 }
             }
             .padding(.horizontal, Spacing.gutter)
-            .padding(.vertical, Spacing.l)
+            .padding(.top, Spacing.section)
+            .padding(.bottom, Spacing.l)
             .animation(fluid, value: model.lines.count)
         }
         .scrollIndicators(.hidden)
@@ -230,10 +231,11 @@ struct AssistScreen: View {
         }
         .mask {
             // Content dissolves into the orb above and the composer below instead of being cut by either. The
-            // fades are as deep as the content's own padding, so nothing at rest ever sits inside them.
+            // fades are as deep as the content's own padding, so nothing at rest ever sits inside them; the one
+            // under the orb is deeper, so a bubble scrolling up fades out whole instead of leaving its edge.
             VStack(spacing: 0) {
                 LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
-                    .frame(height: Spacing.l)
+                    .frame(height: Spacing.section)
                 Color.black
                 LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
                     .frame(height: Spacing.l)
@@ -609,7 +611,10 @@ private struct TranscriptRow: View {
             words.foregroundStyle(Color.rm.textPrimary)
         }
         .padding(Spacing.l)
-        .glassSurface(cornerRadius: Radius.card)
+        // Flat, not glass: glass inside the transcript's fade mask rendered the newest reply nearly invisible
+        // mid-entrance. Ink sets the assistant apart from the person's lighter bubble.
+        .background(Color.rm.ink, in: shape)
+        .overlay(shape.strokeBorder(Color.rm.lineStrong, lineWidth: Stroke.hairline))
     }
 
     /// Words still being recognised stay tertiary until they settle.
