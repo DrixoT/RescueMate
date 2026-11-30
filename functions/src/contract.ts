@@ -40,11 +40,13 @@
  * | unavailable      | unavailable         | no        | A provider is down (voice assistant), or the account could not be |
  * |                  |                     |           | checked (registerDevice, getConversationToken, deleteMyData; arm and |
  * |                  |                     |           | alertNow never wait on that check). Retry later. |
+ * | wrong-account    | failed-precondition | no        | An emergency request whose ownerUid is not the signed-in account. |
+ * |                  |                     |           | Nothing was read or written. Sign in as that account and retry. |
  * | internal         | internal            | no        | A server fault. Retry with the same id. |
  */
 export type ErrorReason =
   | "unauthenticated" | "app-check" | "invalid" | "not-found" | "already-alerting" | "already-ended"
-  | "not-alerted" | "too-old" | "rate-limited" | "unavailable" | "internal";
+  | "not-alerted" | "too-old" | "rate-limited" | "unavailable" | "wrong-account" | "internal";
 
 export interface ErrorDetails {
   reason: ErrorReason;
@@ -115,6 +117,13 @@ export interface EmergencyIdRequest {
    * idempotency key and the one id used everywhere, including Firestore.
    */
   id: string;
+  /**
+   * The uid of the account this emergency belongs to, as the phone saw it
+   * when it queued the request. When present and not the uid of the
+   * credential the call actually carried, the call is refused as
+   * wrong-account before anything is read or written. Omit to skip the check.
+   */
+  ownerUid?: string;
 }
 
 /**

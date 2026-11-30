@@ -600,3 +600,35 @@ test("aHalfFailedDeletionBlocksTheStillLiveAccountOnlyWhileItCouldBeErasing", as
   await callables.registerDevice(w.deps, owner, { platform: "ios", token });
   await callables.takeConversationSlot(w.deps, owner, {});
 });
+
+test("anEmergencyRequestForAnotherAccountIsRefusedBeforeAnythingIsReadOrWritten", async () => {
+  const w = world();
+  const [a, b] = [uid(), uid()];
+  const wrong = refused("failed-precondition", "wrong-account",
+    "This emergency belongs to another account. Sign in with that account to send it.");
+  const request = armRequest(w.clock);
+  const location = { latitude: 40.7128, longitude: -74.006 };
+  // A's request, sent with B's credential after the phone switched accounts underneath it.
+  const calls = [
+    () => callables.armEmergency(w.deps, b, { ...request, ownerUid: a }),
+    () => callables.cancelEmergency(w.deps, b, { id: request.id, ownerUid: a }),
+    () => callables.alertNow(w.deps, b, { id: request.id, ownerUid: a }),
+    () => callables.updateEmergencyLocation(w.deps, b, { id: request.id, location, ownerUid: a }),
+    () => callables.resolveEmergency(w.deps, b, { id: request.id, outcome: "safe", ownerUid: a }),
+  ];
+  for (const call of calls) await assert.rejects(call(), wrong);
+  assert.equal(await emergency(b, request.id), undefined, "no emergency under B");
+  assert.equal((await db.doc(`users/${b}/private/ended-${request.id}`).get()).exists, false, "no ended-early tombstone");
+  assert.equal((await db.doc(`limits/${b}`).get()).exists, false, "no rate limit spent");
+  assert.equal(w.scheduled.length, 0);
+
+  // Naming the signed-in account works as before, and so does leaving it out (older apps).
+  assert.equal((await callables.armEmergency(w.deps, a, { ...request, ownerUid: a })).status, "armed");
+  assert.equal((await callables.updateEmergencyLocation(w.deps, a, { id: request.id, location, ownerUid: a })).status, "armed");
+  assert.equal((await callables.alertNow(w.deps, a, { id: request.id })).status, "alerting");
+  assert.equal((await callables.resolveEmergency(w.deps, a, { id: request.id, outcome: "safe", ownerUid: a })).status, "resolved");
+  const other = armRequest(w.clock);
+  await callables.armEmergency(w.deps, a, other);
+  assert.equal((await callables.cancelEmergency(w.deps, a, { id: other.id, ownerUid: a })).status, "cancelled");
+  await assert.rejects(callables.cancelEmergency(w.deps, a, { id: other.id, ownerUid: 7 }), refused("invalid-argument", "invalid"));
+});

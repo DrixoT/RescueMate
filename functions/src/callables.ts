@@ -11,7 +11,9 @@ import {
 import {
   Deps, StoredEmergency, deletedUserRef, emergencyRef, endedEarlyRef, limitsRef, privateRef, sha256, sharedMedicalRef, ts,
 } from "./store";
-import { armFrom, deviceFrom, idFrom, locationFrom, refuse, requireEmpty, resolveFrom } from "./validation";
+import {
+  armFrom, deviceFrom, idFrom, locationFrom, refuse, requireEmpty, requireOwner, resolveFrom,
+} from "./validation";
 
 // The logic behind each callable. `uid` is always the verified Auth uid.
 
@@ -101,6 +103,7 @@ async function takeSlot(d: Deps, uid: string, field: "arms" | "tokens", limits: 
 }
 
 export async function armEmergency(d: Deps, uid: string, data: unknown): Promise<EmergencyResponse> {
+  requireOwner(data, uid);
   const now = d.now();
   const request = armFrom(data, now);
   const ref = emergencyRef(d.db, uid, request.id);
@@ -219,6 +222,7 @@ const alertPatch = (now: number) => ({ alertingAt: ts(now), nextCheckAt: now });
  * nothing is sent. Once alerting it is refused as already-alerting.
  */
 export async function cancelEmergency(d: Deps, uid: string, data: unknown): Promise<EmergencyResponse> {
+  requireOwner(data, uid);
   const id = idFrom(data);
   const { emergency, moved } = await step(d, uid, id, "cancel",
     (now) => ({ expiresAt: ts(now + RETENTION), nextCheckAt: FieldValue.delete() }));
@@ -227,6 +231,7 @@ export async function cancelEmergency(d: Deps, uid: string, data: unknown): Prom
 }
 
 export async function alertNow(d: Deps, uid: string, data: unknown): Promise<EmergencyResponse> {
+  requireOwner(data, uid);
   const id = idFrom(data);
   const { emergency, moved } = await step(d, uid, id, "alert", alertPatch);
   if (moved) {
@@ -237,12 +242,14 @@ export async function alertNow(d: Deps, uid: string, data: unknown): Promise<Eme
 }
 
 export async function updateEmergencyLocation(d: Deps, uid: string, data: unknown): Promise<EmergencyResponse> {
+  requireOwner(data, uid);
   const id = idFrom(data);
   const location = locationFrom((data as { location?: unknown }).location);
   return response((await step(d, uid, id, "locate", () => ({ location }))).emergency);
 }
 
 export async function resolveEmergency(d: Deps, uid: string, data: unknown): Promise<EmergencyResponse> {
+  requireOwner(data, uid);
   const { id, outcome } = resolveFrom(data);
   const { emergency, moved } = await step(d, uid, id, "resolve", (now) => ({
     outcome, resolvedAt: ts(now), expiresAt: ts(now + RETENTION), nextCheckAt: now, failureReason: FieldValue.delete(),
