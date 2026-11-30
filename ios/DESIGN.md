@@ -338,8 +338,10 @@ the person), because they scroll through a fade under the orb, where glass does 
   numerals, reason and reassurance on clean dark, and a `ContactRow` drops its avatar and status pill and
   writes the status into its second line with its symbol ("Sister · Responded"). The resolved screens
   (cancelled, marked safe) and setup's finish do the same: they claim `ambient` and stack the status pill,
-  title, detail and actions from under the status bar, with the main action pinned. A pinned bar's top
-  padding is larger than its fade's feather, so the last line above it is never half-covered.
+  title, detail and actions from under the status bar, with the main action pinned. At accessibility sizes a
+  pinned bar holds only the state's one primary action (Call <name>, Text your circle, the setup fix, or the way
+  back when nothing else leads); the quiet way back or the honest skip ends the scroll content, as the incoming
+  alert pins only Call.
 - VoiceOver: every control labelled; the orb is one element, "SOS. Double-tap and hold to alert your circle",
   with an accessibility action that starts the countdown without a hold. The countdown announces every 10 s
   and every second in the last 10.

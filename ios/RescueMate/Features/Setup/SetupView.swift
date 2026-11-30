@@ -378,8 +378,8 @@ struct SetupView: View {
         .ignoresSafeArea()
     }
 
-    /// AX1–AX5 on the calm sky: the status, the words and the action stack from under the status bar, with
-    /// the action pinned.
+    /// AX1–AX5 on the calm sky: the status, the words and the skip stack from under the status bar, with only
+    /// the one primary action pinned (at these sizes a pinned pair crowds the viewport).
     private var accessibleProtectedMoment: some View {
         let isRevealed = isMomentRevealed
 
@@ -387,6 +387,7 @@ struct SetupView: View {
             VStack(spacing: Spacing.l) {
                 momentPill
                 momentWords
+                momentSkip
             }
             .frame(maxWidth: .infinity)
             .padding(.horizontal, Spacing.gutter)
@@ -398,9 +399,9 @@ struct SetupView: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .pinnedBottomBar {
-            momentActions
+            momentPrimary
                 .padding(.horizontal, Spacing.gutter)
-                .padding(.top, Spacing.xxl)
+                .padding(.top, Spacing.m)
                 .padding(.bottom, Spacing.l)
         }
     }
@@ -442,18 +443,29 @@ struct SetupView: View {
 
     private var momentActions: some View {
         VStack(spacing: Spacing.s) {
-            if !isMomentProtected, let item = openItem, let fix = item.fix {
-                PrimaryButton(fixLabel(for: item), isLoading: isFixing) {
-                    performFix(fix)
-                }
-                // The way past it says what the person goes on without.
-                QuietButton(skipLabel(for: item)) {
-                    startUsing()
-                }
-            } else {
-                PrimaryButton("Start using RescueMate") {
-                    startUsing()
-                }
+            momentPrimary
+            momentSkip
+        }
+    }
+
+    /// The one primary action: the fix for what is still open, else starting.
+    @ViewBuilder private var momentPrimary: some View {
+        if !isMomentProtected, let item = openItem, let fix = item.fix {
+            PrimaryButton(fixLabel(for: item), isLoading: isFixing) {
+                performFix(fix)
+            }
+        } else {
+            PrimaryButton("Start using RescueMate") {
+                startUsing()
+            }
+        }
+    }
+
+    /// The way past an open item; it says what the person goes on without.
+    @ViewBuilder private var momentSkip: some View {
+        if !isMomentProtected, let item = openItem, item.fix != nil {
+            QuietButton(skipLabel(for: item)) {
+                startUsing()
             }
         }
     }

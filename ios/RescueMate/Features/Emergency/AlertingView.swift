@@ -482,6 +482,11 @@ struct AlertingView: View {
         EmergencyHelpers.safeMessageBody(senderName: model.data.user?.name ?? "")
     }
 
+    /// The first person whose all-clear failed and who can be called: their call leads.
+    private var firstFailedToCall: EmergencyContact? {
+        allClearReceipts.first { if case .failed = $0.state { $0.canCall } else { false } }?.contact
+    }
+
     /// Texting the circle directly is offered whenever the all-clear may not reach them.
     private var offersDirectText: Bool {
         guard !model.data.contacts.isEmpty else { return false }
@@ -499,16 +504,27 @@ struct AlertingView: View {
             && !allClearReceipts.contains { if case .failed = $0.state { true } else { false } }
         return ResolvedEmergencyView(copy: markedSafeCopy, receipts: allClearReceipts, actionsLead: textLeads) {
             model.emergency.dismiss()
-        } failedActions: { contact, leads in
+        } failedActions: { contact, role in
             VStack(spacing: Spacing.s) {
-                directCallButton(for: contact, isPrimary: leads)
+                if role != .leadPinned {
+                    directCallButton(for: contact, isPrimary: role == .leads)
+                }
                 // No "Text" for a number that can't receive texts.
                 if allClearReceipts.first(where: { $0.contact?.id == contact.id })?.canText ?? true {
                     directTextButton(to: contact) { safeMessageBody }
                 }
             }
+        } primary: {
+            // The one primary action, pinned at accessibility sizes: the first failed contact's call, else
+            // texting the circle while the all-clear isn't through.
+            if let first = firstFailedToCall {
+                directCallButton(for: first, isPrimary: true)
+            } else if textLeads {
+                directTextButton(isPrimary: true) { safeMessageBody }
+            }
         } actions: {
-            if offersDirectText {
+            // At accessibility sizes a leading "Text your circle" is pinned instead.
+            if offersDirectText && !(textLeads && dynamicTypeSize.isAccessibilitySize) {
                 directTextButton(isPrimary: textLeads) { safeMessageBody }
                     .padding(.top, Spacing.s)
             }

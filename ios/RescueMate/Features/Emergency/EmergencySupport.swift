@@ -431,23 +431,37 @@ struct ResolvedCopy: Equatable {
 /// While an all-clear text has failed, the first failed contact's call leads and the way back is quiet.
 /// At accessibility sizes the screen's owner claims the `ambient` sky and the content stacks top-down.
 /// VoiceOver hears the copy on arrival and again whenever it changes.
-struct ResolvedEmergencyView<Actions: View, FailedActions: View>: View {
+/// Where a failed contact's follow-up sits on the resolved screen.
+enum FailedContactRole: Equatable {
+    /// The first person: their call is the screen's primary action.
+    case leads
+    /// Their call is the primary action and is pinned (accessibility sizes): don't repeat it in the content.
+    case leadPinned
+    /// Everyone after the first.
+    case follows
+}
+
+struct ResolvedEmergencyView<Actions: View, FailedActions: View, Primary: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     let copy: ResolvedCopy
     let receipts: [AllClearReceipt]
     let onDone: () -> Void
-    /// The actions for one contact whose text failed; `leads` is true for the first, whose call is primary.
-    let failedActions: (_ contact: EmergencyContact, _ leads: Bool) -> FailedActions
+    /// The actions for one contact whose text failed, by where they sit (`FailedContactRole`).
+    let failedActions: (_ contact: EmergencyContact, _ role: FailedContactRole) -> FailedActions
     let actions: Actions
     /// True when `actions` holds the thing that reaches the circle (texting them while the all-clear is not
     /// through): then it is the primary action and the way back is quiet.
     let actionsLead: Bool
+    /// The state's one primary action when it isn't the way back (the first failed contact's call, or texting
+    /// the circle). Pinned at accessibility sizes, where the way back moves to the end of the content.
+    let primary: Primary
 
     init(copy: ResolvedCopy, receipts: [AllClearReceipt] = [], actionsLead: Bool = false,
          onDone: @escaping () -> Void,
-         @ViewBuilder failedActions: @escaping (EmergencyContact, Bool) -> FailedActions = { _, _ in EmptyView() },
+         @ViewBuilder failedActions: @escaping (EmergencyContact, FailedContactRole) -> FailedActions = { _, _ in EmptyView() },
+         @ViewBuilder primary: () -> Primary = { EmptyView() },
          @ViewBuilder actions: () -> Actions) {
         self.copy = copy
         self.receipts = receipts
@@ -455,7 +469,12 @@ struct ResolvedEmergencyView<Actions: View, FailedActions: View>: View {
         self.failedActions = failedActions
         self.actions = actions()
         self.actionsLead = actionsLead
+        self.primary = primary()
     }
+
+    /// Something other than the way back leads: a failed contact to call, or the circle to text.
+    private var somethingLeads: Bool { !failedContacts.isEmpty || actionsLead }
+    private var isLarge: Bool { dynamicTypeSize.isAccessibilitySize }
 
     @ViewBuilder private var mark: some View {
         switch copy.mark {
@@ -550,7 +569,7 @@ struct ResolvedEmergencyView<Actions: View, FailedActions: View>: View {
 
         // The detail names who was texted; only a failed text adds something to do.
         ForEach(failedContacts) { contact in
-            failedActions(contact, contact.id == failedContacts.first?.id).transition(receiptTransition)
+            failedActions(contact, role(of: contact)).transition(receiptTransition)
         }
 
         actions
@@ -562,20 +581,33 @@ struct ResolvedEmergencyView<Actions: View, FailedActions: View>: View {
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
         }
+
+        // At accessibility sizes the pinned bar holds only the primary action; the way back ends the content.
+        if isLarge && somethingLeads {
+            QuietButton("Return to Guard", action: done)
+        }
     }
 
-    /// The way back. While someone didn't get the all-clear, reaching them leads and this steps back.
+    private func role(of contact: EmergencyContact) -> FailedContactRole {
+        guard contact.id == failedContacts.first?.id else { return .follows }
+        return isLarge ? .leadPinned : .leads
+    }
+
+    /// The way back. While someone didn't get the all-clear, reaching them leads and this steps back; at
+    /// accessibility sizes that lead is what is pinned here, alone.
     private var doneBar: some View {
         Group {
-            if failedContacts.isEmpty && !actionsLead {
+            if !somethingLeads {
                 PrimaryButton("Return to Guard", action: done)
+            } else if isLarge {
+                primary
             } else {
                 QuietButton("Return to Guard", action: done)
             }
         }
         .frame(maxWidth: .infinity)
         .padding(.horizontal, Spacing.gutter)
-        .padding(.top, Spacing.xl)
+        .padding(.top, Spacing.m)
         .padding(.bottom, Spacing.l)
     }
 
