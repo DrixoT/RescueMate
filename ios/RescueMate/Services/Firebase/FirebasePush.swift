@@ -13,6 +13,8 @@ final class FirebasePush: NSObject, CloudPush, @preconcurrency MessagingDelegate
         var platform = "ios"
         var token: String
         var session: String
+        /// The account this registration is for; the server refuses it under any other credential.
+        var ownerUid: String
     }
     nonisolated private struct Registered: Decodable, Sendable { var deviceId: String }
 
@@ -28,15 +30,26 @@ final class FirebasePush: NSObject, CloudPush, @preconcurrency MessagingDelegate
     /// running, so sign-out stops and waits for all of them.
     /// ponytail: finished tasks stay listed until sign-out (one per token or retry); prune if that ever grows.
     private var registrations: [Task<Void, Never>] = []
-    /// Sent with every registration of this signed-in period. Signing out records it as ended on the server
-    /// before the device record goes, so a registration the server is still running for it (its client gave
-    /// up or was cancelled, the server did not) is refused instead of recreating the record.
-    private var session: (uid: String, id: String)?
+    /// The session sent with every registration (`PushSessions`), kept across launches: signing out records
+    /// it as ended on the server before the device record goes, so a registration the server is still running
+    /// for it (its client gave up, was cancelled or was killed; the server was not) is refused instead of
+    /// recreating the record.
+    private var sessions: PushSessions {
+        didSet { Self.store(sessions) }
+    }
+    private static let sessionsKey = "rescuemate.push.sessions"
     private let state = Broadcast<PushRegistration>(.idle)
 
     override init() {
+        sessions = (UserDefaults.standard.data(forKey: Self.sessionsKey))
+            .flatMap { try? JSONDecoder().decode(PushSessions.self, from: $0) } ?? PushSessions()
         super.init()
         Messaging.messaging().delegate = self
+    }
+
+    private static func store(_ sessions: PushSessions) {
+        guard let data = try? JSONEncoder().encode(sessions) else { return }
+        UserDefaults.standard.set(data, forKey: sessionsKey)
     }
 
     /// The APNs token goes to Messaging by hand: method swizzling is off (`FirebaseAppDelegateProxyEnabled`).
@@ -71,10 +84,11 @@ final class FirebasePush: NSObject, CloudPush, @preconcurrency MessagingDelegate
     private func send(_ token: String) {
         for registration in registrations { registration.cancel() }
         guard let uid = try? FirebaseCloud.uid() else { return state.send(.failed) }
-        if session?.uid != uid { session = (uid, UUID().uuidString) }
-        let device = Device(token: token, session: session?.id ?? UUID().uuidString)
+        // Stored (didSet) before the request goes out, so a relaunch still knows which session to sign out.
+        let session = sessions.session(for: uid, newID: { UUID().uuidString })
+        let device = Device(token: token, session: session.id, ownerUid: uid)
         state.send(.registering)
-        registrations.append(Task { [backend, state] in
+        registrations.append(Task { [weak self, backend, state] in
             for attempt in 1...Self.attempts {
                 do {
                     let _: Registered = try await backend.call("registerDevice", device, sendsAs: { $0 == uid })
@@ -83,6 +97,12 @@ final class FirebasePush: NSObject, CloudPush, @preconcurrency MessagingDelegate
                 } catch AlertDispatchError.refused(let code, _) {
                     FirebaseCloud.log.error("Push registration refused: \(code, privacy: .public)")
                     guard !Task.isCancelled else { return }
+                    // Its session was signed out (a sign-out whose answer was lost) while this account still
+                    // wants alerts here: once more with a new session, never again with the old one.
+                    if code == Refusal.alreadyEnded, let self, self.wantsRegistration, self.sessions.current == session {
+                        self.sessions.refusedAsEnded(session, newID: { UUID().uuidString })
+                        return self.send(token)
+                    }
                     return state.send(.failed)
                 } catch {
                     FirebaseCloud.log.error("Push registration failed (\(attempt, privacy: .public))")
@@ -108,7 +128,9 @@ final class FirebasePush: NSObject, CloudPush, @preconcurrency MessagingDelegate
         _ = try? await withTimeout(10) { for registration in running { await registration.value } }
         guard let uid = try? FirebaseCloud.uid() else { return state.send(.idle) }
         let db = Firestore.firestore()
-        if let session, session.uid == uid {
+        // The current session ends now, before its marker is written: if the answer never comes, the write may
+        // still land, so a registration resumed under this account starts a new session instead.
+        for session in sessions.beginSignOut(of: uid) {
             let ended = db.document("users/\(uid)/signedOutSessions/\(session.id)")
             let expires = Date.now.addingTimeInterval(Self.signedOutLifetime)
             do {
@@ -121,10 +143,11 @@ final class FirebasePush: NSObject, CloudPush, @preconcurrency MessagingDelegate
                 // or a server without sessions, which refuses nothing for them: either way, on to the device.
                 FirebaseCloud.log.notice("Signed-out session not written: permission denied.")
             } catch {
+                // Kept on record: the next sign-out writes it again.
                 FirebaseCloud.log.error("Signed-out session not written: \((error as NSError).code, privacy: .public)")
                 throw Self.signOutNeedsNetwork
             }
-            self.session = nil
+            sessions.ended(session)
         }
         guard let token = fcmRegistration().registrationToken else { return state.send(.idle) }
         let id = String(SHA256.hash(data: Data(token.utf8)).map { String(format: "%02x", $0) }.joined().prefix(40))

@@ -222,3 +222,46 @@ import Testing
         #expect(held.waitsForAccount(holder: "uid-a", signedIn: "uid-b"))
     }
 }
+
+@Suite struct RegistrationSessions {
+    private func ids() -> () -> String {
+        var n = 0
+        return { n += 1; return "session-\(n)-aaaaaaaaaaaa" }
+    }
+
+    @Test func aRelaunchKeepsTheSessionSoSignOutFencesThePreviousProcess() throws {
+        let next = ids()
+        var sessions = PushSessions()
+        let s0 = sessions.session(for: "a", newID: next)
+        // The app is killed while the server still runs s0's registration; the next launch decodes the ledger.
+        var relaunched = try JSONDecoder().decode(PushSessions.self, from: JSONEncoder().encode(sessions))
+        #expect(relaunched.session(for: "a", newID: next) == s0)
+        #expect(relaunched.beginSignOut(of: "a") == [s0], "the sign-out fences the session the old process used")
+    }
+
+    @Test func aTimedOutSignOutMarkerNeverPoisonsTheNextRegistration() {
+        let next = ids()
+        var sessions = PushSessions()
+        let s = sessions.session(for: "a", newID: next)
+        // Sign-out writes s's marker offline; the wait times out and the person stays signed in.
+        #expect(sessions.beginSignOut(of: "a") == [s])
+        // The abandoned write may land later, so registration resumes with a new session.
+        let resumed = sessions.session(for: "a", newID: next)
+        #expect(resumed != s)
+        // The next sign-out fences both; one written marker leaves the other on record.
+        #expect(sessions.beginSignOut(of: "a") == [s, resumed])
+        sessions.ended(s)
+        #expect(sessions.ending == [resumed])
+    }
+
+    @Test func aSessionRefusedAsEndedIsReplacedOnlyWhileItIsCurrent() {
+        let next = ids()
+        var sessions = PushSessions()
+        let s = sessions.session(for: "a", newID: next)
+        let fresh = sessions.refusedAsEnded(s, newID: next)
+        #expect(fresh != s && sessions.current == fresh)
+        #expect(sessions.refusedAsEnded(s, newID: next) == fresh, "an old refusal does not rotate again")
+        #expect(sessions.session(for: "b", newID: next).uid == "b", "another account never reuses a's session")
+        #expect(sessions.beginSignOut(of: "a") == [fresh], "a's last session waits for a's own sign-out")
+    }
+}
