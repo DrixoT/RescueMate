@@ -28,7 +28,7 @@ struct CountdownView: View {
         case .resolved:
             // The cancelled screen stacks from the top at accessibility sizes, on the same calm sky.
             if dynamicTypeSize.isAccessibilitySize { return .ambient }
-            return .safe(confirmed: cancelledDelivery.isConfirmed)
+            return cancelledDelivery.resolvedEclipse()
         case .alerting:
             return .alerting
         case .idle:
@@ -81,8 +81,11 @@ struct CountdownView: View {
         // rate), not the setting, so the tone's rise always spans the real countdown.
         let total = max(1, Int(deadline.timeIntervalSince(event.triggeredAt).rounded()))
 
-        return TimelineView(.periodic(from: .now, by: 0.2)) { context in
-            let remaining = max(0, Int(ceil(deadline.timeIntervalSince(context.date))))
+        // Ticks fall on the deadline's own whole seconds, so the numerals change on the same frame as the rim
+        // ticks (which read the same deadline); the small epsilon keeps a boundary from reading one high.
+        let secondBoundaries = deadline.addingTimeInterval(-ceil(deadline.timeIntervalSince(event.triggeredAt)))
+        return TimelineView(.periodic(from: secondBoundaries, by: 1)) { context in
+            let remaining = max(0, Int(ceil(deadline.timeIntervalSince(context.date) - Motion.countdownBoundaryEpsilon)))
 
             Group {
                 if dynamicTypeSize.isAccessibilitySize {
@@ -243,21 +246,17 @@ struct CountdownView: View {
             .frame(maxWidth: .infinity)
             .padding(.horizontal, Spacing.gutter)
             .padding(.top, Spacing.s)
-            .padding(.bottom, Spacing.s)
+            .padding(.bottom, Spacing.l)
         }
         .scrollContentBackground(.hidden)
         .scrollBounceBehavior(.basedOnSize)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        .pinnedBottomBar {
             VStack(spacing: Spacing.m) {
                 bottomControls(hasNobodyToAlert: hasNobodyToAlert)
             }
             .padding(.horizontal, Spacing.gutter)
             .padding(.top, Spacing.xxl)
             .padding(.bottom, Spacing.l)
-            .background(alignment: .bottom) {
-                BottomFade(feather: Spacing.xl)
-                    .ignoresSafeArea(edges: .bottom)
-            }
         }
     }
 

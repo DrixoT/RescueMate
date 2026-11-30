@@ -22,11 +22,15 @@ struct AlertingView: View {
     private var eclipseState: EclipseState {
         switch model.emergency.state {
         case .alerting:
-            return .alerting
+            // At accessibility sizes the cap would take the top of a viewport the words need: the calm sky,
+            // as the countdown does.
+            return dynamicTypeSize.isAccessibilitySize ? .ambient : .alerting
         case .resolved:
             // At accessibility sizes the marked-safe words stack from the top, so no ring sits behind them.
             if dynamicTypeSize.isAccessibilitySize { return .ambient }
-            return .safe(confirmed: delivery?.isConfirmed ?? false)
+            return (delivery ?? .sending).resolvedEclipse(
+                anyTextFailed: allClearReceipts.contains { if case .failed = $0.state { true } else { false } }
+            )
         case .countdown(let event, let deadline, _):
             return .countdown(start: event.triggeredAt, deadline: deadline)
         case .idle:
@@ -111,14 +115,14 @@ struct AlertingView: View {
                     }
                 }
                 .padding(.horizontal, Spacing.gutter)
-                .padding(.top, EmergencyHelpers.alertingContentTop(in: proxy))
+                .padding(.top, EmergencyHelpers.alertingContentTop(in: proxy, compact: dynamicTypeSize.isAccessibilitySize))
                 .padding(.bottom, Spacing.section)
                 .animation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion), value: needsDirectFallback)
             }
             .scrollContentBackground(.hidden)
             .scrollBounceBehavior(.basedOnSize)
-            .fadesBelowAlertingRim(contentTop: EmergencyHelpers.alertingContentTop(in: proxy))
-            .safeAreaInset(edge: .bottom, spacing: 0) {
+            .fadesBelowAlertingRim(contentTop: EmergencyHelpers.alertingContentTop(in: proxy, compact: dynamicTypeSize.isAccessibilitySize))
+            .pinnedBottomBar {
                 activeBottomBar(hasNobodyToAlert: hasNobodyToAlert)
             }
         }
@@ -448,10 +452,6 @@ struct AlertingView: View {
         .padding(.horizontal, Spacing.gutter)
         .padding(.top, Spacing.xl)
         .padding(.bottom, Spacing.l)
-        .background(alignment: .bottom) {
-            BottomFade(feather: Spacing.xl)
-                .ignoresSafeArea(edges: .bottom)
-        }
     }
 
     // MARK: - Resolved (Marked Safe)
@@ -485,7 +485,11 @@ struct AlertingView: View {
     }
 
     private var markedSafeView: some View {
-        ResolvedEmergencyView(copy: markedSafeCopy, receipts: allClearReceipts) {
+        // While the all-clear isn't through, texting the circle is the thing to do; a failed text already
+        // leads with that person's call.
+        let textLeads = offersDirectText
+            && !allClearReceipts.contains { if case .failed = $0.state { true } else { false } }
+        return ResolvedEmergencyView(copy: markedSafeCopy, receipts: allClearReceipts, actionsLead: textLeads) {
             model.emergency.dismiss()
         } failedActions: { contact, leads in
             VStack(spacing: Spacing.s) {
@@ -494,7 +498,7 @@ struct AlertingView: View {
             }
         } actions: {
             if offersDirectText {
-                directTextButton { safeMessageBody }
+                directTextButton(isPrimary: textLeads) { safeMessageBody }
                     .padding(.top, Spacing.s)
             }
 
@@ -543,11 +547,22 @@ struct AlertingView: View {
         }
     }
 
-    private func directTextButton(to contact: EmergencyContact? = nil, body: @escaping () -> String) -> some View {
+    /// `isPrimary` when texting is the screen's one thing to do (the all-clear isn't through yet).
+    @ViewBuilder
+    private func directTextButton(
+        to contact: EmergencyContact? = nil,
+        isPrimary: Bool = false,
+        body: @escaping () -> String
+    ) -> some View {
         let title = contact.map { "Text \(EmergencyHelpers.firstName(of: $0.name))" } ?? "Text your circle"
-        return SecondaryButton(title, systemImage: "message.fill") {
+        let send = {
             let recipients = contact.map { [$0.phone] } ?? model.data.contacts.map(\.phone)
             openFallbackMessageComposer(body: body(), recipients: recipients)
+        }
+        if isPrimary {
+            PrimaryButton(title, systemImage: "message.fill", action: send)
+        } else {
+            SecondaryButton(title, systemImage: "message.fill", action: send)
         }
     }
 

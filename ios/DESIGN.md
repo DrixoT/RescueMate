@@ -45,7 +45,7 @@ so any still frame shows a pulse. No sensor, no line.
 |---|---|---|---|
 | `hero` | Onboarding, sign-in | Orb, diameter 48% of width, centre at 26% of height; words start below its rim | Pink. Rises into place on first appearance; pulse ring breathes every 5 s |
 | `horizon` | Spare: a wide arc rising from the bottom edge, rim ticks along the crest | — | Pink. Slow corona drift, rises on appear |
-| `guarding` | Home, protection on, nothing open | Orb, diameter 52% of width, centre at 40% of height | Pink. Bright corona; pulse ring at the measured heart rate, else every 5 s; heartbeat line only with live readings |
+| `guarding` | Home, protection on, nothing open | Orb, diameter 52% of width, centre at 36% of height | Pink. Bright corona; pulse ring at the measured heart rate, else every 5 s; heartbeat line only with live readings |
 | `attention` | Home, protection on, a readiness item open | Same orb | Amber corona, ticks and pulse ring at 70% energy; same heart-rate rules |
 | `paused` | Home, protection off | Same orb | Corona at 30%, no pulse ring, no heartbeat line, ticks dim |
 | `charging` | SOS being held | Same orb | A white-hot arc grows clockwise from 12 o'clock on the rim, its ticks lit and staying lit (60 over 1.5 s, complete exactly when the hold completes); the corona brightens and calms rather than flickering; let go early and the arc drains back on the `fluid` spring, never cuts. The disc stays dark |
@@ -89,7 +89,7 @@ Black is real black (`#000000`) so the OLED panel turns off around the corona.
 | `ember` | `#FF9EC7` | The white-hot rim, and the SOS word while it is held |
 | `pinkSoft` | pink 16% | Selected pill background, pink-tinted chips |
 | `violet` | `#52056B` | Nebula only. Never a UI color. |
-| `signal` | `#00FF9D` | "Protected", connected, delivered, safe. Always with a word or icon. |
+| `signal` | `#00FF9D` | Safe or protected, and nothing else: `PROTECTED`, a confirmed cancel or all-clear (the green Eclipse), the incoming "Marked safe". Always with a word or icon. Granted permissions, saved lists, connections, delivery and online/on-device status are neutral (`textSecondary`, with a checkmark where a status is needed); a contact reached or texted is white with its symbol. |
 | `amber` | `#FFB020` | Needs attention: missing permission, sensor disconnected, offline |
 | `ice` | `#00F3FF` | The assistant's voice (speaking indicator, its transcript label). Nothing else. |
 | `textPrimary` | `#FFFFFF` | Titles, values, body |

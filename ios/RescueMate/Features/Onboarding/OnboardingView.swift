@@ -298,7 +298,7 @@ private struct OnboardingPage {
     static let all: [OnboardingPage] = [
         OnboardingPage(
             title: "When seconds matter",
-            lead: "RescueMate listens for a fall, an unusual heart rate, or your SOS, then alerts the people you trust.",
+            lead: "RescueMate notices a fall while it is open, an unusual heart rate from your sensor, or your SOS, then alerts the people you trust.",
             lines: []
         ),
         OnboardingPage(

@@ -45,7 +45,7 @@ struct ScreenScaffold<HeaderAccessory: View, Content: View, BottomBar: View>: Vi
                 .frame(height: Metrics.scrimEdgeHeight)
                 .ignoresSafeArea(edges: .top)
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        .pinnedBottomBar {
             if showBottomBar {
                 floatingBottomBar
             }
@@ -79,10 +79,6 @@ struct ScreenScaffold<HeaderAccessory: View, Content: View, BottomBar: View>: Vi
         .padding(.top, Spacing.xl)
         .padding(.bottom, Spacing.s)
         .frame(maxWidth: .infinity)
-        .background(alignment: .bottom) {
-            BottomFade()
-                .ignoresSafeArea(edges: .bottom)
-        }
     }
 }
 
@@ -126,39 +122,36 @@ extension ScreenScaffold where BottomBar == EmptyView {
     .preferredColorScheme(.dark)
 }
 
-/// Opaque black under a bottom action bar, feathering to clear above it. Content that scrolls behind a
-/// pinned action or the tab bar fades out instead of colliding with it.
-struct BottomFade: View {
-    /// When set, the fade is this tall and everything below it is opaque. For a bar whose first control is
-    /// translucent (the slide), so nothing scrolling behind shows through it.
-    var feather: CGFloat?
+// MARK: - Pinned bottom bar (DESIGN.md §4)
 
-    var body: some View {
-        if let feather {
-            VStack(spacing: 0) {
-                LinearGradient(colors: [.clear, Color.rm.void], startPoint: .top, endPoint: .bottom)
-                    .frame(height: feather)
-                Color.rm.void
-            }
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-        } else {
-            proportional
-        }
+extension View {
+    /// A scroll view's pinned bottom bar. The scroll viewport ends at the bar's top edge with a soft mask fade,
+    /// so content fades out above the bar instead of running under a painted band; nothing at rest is ever
+    /// sliced by the bar. Content needs bottom padding of at least `Metrics.viewportFade` so its end rests
+    /// clear of the fade.
+    func pinnedBottomBar<Bar: View>(@ViewBuilder _ bar: () -> Bar) -> some View {
+        modifier(PinnedBottomBar(bar: bar()))
     }
+}
 
-    private var proportional: some View {
-        LinearGradient(
-            stops: [
-                .init(color: .clear, location: 0.0),
-                .init(color: Color.rm.void.opacity(Metrics.bottomFadeMidOpacity), location: 0.3),
-                .init(color: Color.rm.void, location: 0.55),
-                .init(color: Color.rm.void, location: 1.0),
-            ],
-            startPoint: .top,
-            endPoint: .bottom
-        )
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+private struct PinnedBottomBar<Bar: View>: ViewModifier {
+    @State private var barHeight: CGFloat = 0
+    let bar: Bar
+
+    func body(content: Content) -> some View {
+        content
+            // The mask is the viewport: opaque, a fade, then nothing behind the bar (or below the safe area,
+            // under the tab bar), so the bar needs no background of its own.
+            .mask {
+                VStack(spacing: 0) {
+                    Color.black
+                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                        .frame(height: Metrics.viewportFade)
+                    Color.clear.frame(height: barHeight)
+                }
+            }
+            .pinnedBottomBar {
+                bar.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0 }
+            }
     }
 }

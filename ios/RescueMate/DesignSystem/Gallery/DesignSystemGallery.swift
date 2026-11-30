@@ -208,7 +208,7 @@ struct DesignSystemGallery: View {
     private var heroStage: some View {
         VStack(spacing: Spacing.xxl) {
             VStack(alignment: .leading, spacing: Spacing.s) {
-                TelemetryLabel("Design system", prefixed: true, color: Color.rm.signal)
+                TelemetryLabel("Design system", prefixed: true, color: Color.rm.textSecondary)
                 Text("RescueMate")
                     .textStyle(.screenTitle)
                     .foregroundStyle(Color.rm.textPrimary)
@@ -301,7 +301,7 @@ struct DesignSystemGallery: View {
                     StatusPill.alerting
                 }
                 RMFlowLayout(horizontalSpacing: Spacing.l, verticalSpacing: Spacing.s) {
-                    TelemetryLabel("Live location", color: Color.rm.signal)
+                    TelemetryLabel("Live location", color: Color.rm.textSecondary)
                     TelemetryLabel("Sensor 72 bpm")
                     TelemetryLabel("Assistant speaking", color: Color.rm.ice, systemImage: "waveform")
                 }
@@ -400,7 +400,7 @@ struct DesignSystemGallery: View {
                         unit: "bpm",
                         caption: "Steady",
                         traceSamples: Self.restingHeartSamples,
-                        accentColor: Color.rm.signal
+                        accentColor: Color.rm.textSecondary
                     )
 
                     VitalTile(
@@ -409,7 +409,7 @@ struct DesignSystemGallery: View {
                         value: "8",
                         unit: "m",
                         caption: "High accuracy",
-                        accentColor: Color.rm.signal,
+                        accentColor: Color.rm.textSecondary,
                         action: {}
                     )
                 }
@@ -434,7 +434,7 @@ struct DesignSystemGallery: View {
                 GlassCard {
                     VStack(alignment: .leading, spacing: Spacing.m) {
                         TelemetryLabel("Heart trace states")
-                        HeartTrace(samples: Self.restingHeartSamples, tint: Color.rm.signal)
+                        HeartTrace(samples: Self.restingHeartSamples)
                         HeartTrace(samples: Self.elevatedHeartSamples, tint: Color.rm.pink)
                         HeartTrace(samples: [])
                     }

@@ -87,15 +87,35 @@ struct CircleView: View {
 
     private var intro: some View {
         VStack(alignment: .leading, spacing: Spacing.l) {
-            myCodeButton
+            VStack(alignment: .leading, spacing: Spacing.s) {
+                myCodeButton
+                // What the code is for, in the direction it works: scanning it adds you to their circle.
+                Text("Others scan it in RescueMate to add you to their circle.")
+                    .textStyle(.footnote)
+                    .foregroundStyle(Color.rm.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Text(contacts.count > 1
                  ? "We call in this order, then text everyone your location. Hold and drag to change it."
                  : "If you need help, we call your circle in order and text everyone your location.")
                 .textStyle(.callout)
                 .foregroundStyle(Color.rm.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
+            if hasUnlinked {
+                Text("To alert someone in the app too, scan their RescueMate code.")
+                    .textStyle(.footnote)
+                    .foregroundStyle(Color.rm.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var hasUnlinked: Bool {
+        contacts.contains { contact in
+            guard let uid = contact.linkedUID else { return true }
+            return !ArmPayload.Contact.acceptsUID(uid)
+        }
     }
 
     /// Shows the person's own QR code, for someone else to scan into their circle.
@@ -362,8 +382,9 @@ struct CircleContactRow: View {
     /// Drawn flat, for a row inside a glass group; otherwise the row is its own glass card.
     var isEmbedded = false
 
+    /// Every row says how this person is reached: in the app as well (linked by their code), or not.
     private var linkDetail: String? {
-        guard let uid = contact.linkedUID, ArmPayload.Contact.acceptsUID(uid) else { return nil }
+        guard let uid = contact.linkedUID, ArmPayload.Contact.acceptsUID(uid) else { return "Texts and calls only." }
         return "Also alerted in the app."
     }
 

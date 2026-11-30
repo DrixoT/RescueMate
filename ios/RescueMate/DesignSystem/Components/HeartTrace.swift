@@ -4,7 +4,7 @@ import SwiftUI
 /// Never fabricates placeholder waves: when fewer than two samples exist, renders a quiet baseline.
 struct HeartTrace: View {
     let samples: [Double]
-    var tint: Color = Color.rm.signal
+    var tint: Color = Color.rm.pinkHot
     var height: CGFloat = Metrics.heartTraceHeight
 
     var body: some View {

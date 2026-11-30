@@ -180,7 +180,7 @@ struct MedicalDetailsView: View {
                 }
                 .fixedSize(horizontal: false, vertical: true)
             }
-            .tint(Color.rm.signal)
+            .tint(Color.rm.pinkAction)
         }
     }
 

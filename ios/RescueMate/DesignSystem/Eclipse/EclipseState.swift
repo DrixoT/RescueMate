@@ -68,7 +68,9 @@ final class EclipseController {
 /// so foreground rings and numerals coincide with the corona on every iPhone size.
 nonisolated enum EclipseGeometry {
     static let guardCenterX: Double = 0.50
-    static let guardCenterY: Double = 0.40
+    /// A little above the middle of the upper half, so a needs-attention banner, both tiles and the circle card
+    /// fit between the orb and the tab bar on a 402 pt phone.
+    static let guardCenterY: Double = 0.36
     static let guardDiameterInWidth: Double = 0.52
 
     static let countdownCenterX: Double = 0.50

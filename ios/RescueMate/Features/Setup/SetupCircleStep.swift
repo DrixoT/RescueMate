@@ -115,9 +115,23 @@ struct SetupCircleStep: View {
         VStack(alignment: .leading, spacing: Spacing.m) {
             TelemetryLabel("Call order")
 
-            ForEach(Array(contacts.enumerated()), id: \.element.id) { index, contact in
-                contactCard(contact, index: index)
-                    .staggerReveal(index: index)
+            // One glass group with hairlines, as on the Circle tab.
+            GlassCard(padding: 0) {
+                VStack(spacing: 0) {
+                    ForEach(Array(contacts.enumerated()), id: \.element.id) { index, contact in
+                        contactCard(contact, index: index)
+                            .overlay(alignment: .top) {
+                                if index > 0 {
+                                    Rectangle()
+                                        .fill(Color.rm.line)
+                                        .frame(height: Stroke.hairline)
+                                        .padding(.horizontal, Spacing.l)
+                                        .accessibilityHidden(true)
+                                }
+                            }
+                            .staggerReveal(index: index)
+                    }
+                }
             }
         }
     }
@@ -132,7 +146,8 @@ struct SetupCircleStep: View {
                 draftContact = .editing(contact)
             },
             onMove: { moveContact(at: index, by: $0) },
-            onRemove: { removeContact(id: contact.id) }
+            onRemove: { removeContact(id: contact.id) },
+            isEmbedded: true
         )
         .draggable(contact.id)
         .dropDestination(for: String.self) { ids, _ in

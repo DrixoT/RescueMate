@@ -61,6 +61,10 @@ enum Motion {
     /// Shockwave expansion duration in seconds (matches website `uPulse / 1.3`).
     static let shockwaveDuration: Double = 1.3
 
+    /// How far inside a second boundary the countdown reads its time left, so floating-point error at the
+    /// boundary never shows the previous second.
+    static let countdownBoundaryEpsilon: TimeInterval = 0.001
+
     /// Countdown pulse cadence (1 s per DESIGN.md §1).
     static let countdownPulseInterval: TimeInterval = 1.0
 

@@ -17,6 +17,9 @@ struct VitalTile: View {
     let accentColor: Color
     let valueStyle: RMTextStyle
     let fillHeight: Bool
+    /// A shorter tile for when Guard also shows a banner: the reading in `sectionTitle`, a shorter trace and
+    /// no note, so the banner, both tiles and the circle fit above the tab bar.
+    let isCompact: Bool
     let isLoading: Bool
     let isDisabled: Bool
     let action: (() -> Void)?
@@ -30,9 +33,10 @@ struct VitalTile: View {
         emptyCaption: String = "No sensor",
         note: String? = nil,
         traceSamples: [Double]? = nil,
-        accentColor: Color = Color.rm.signal,
+        accentColor: Color = Color.rm.textSecondary,
         valueStyle: RMTextStyle = .heroNumber,
         fillHeight: Bool = false,
+        isCompact: Bool = false,
         isLoading: Bool = false,
         isDisabled: Bool = false,
         action: (() -> Void)? = nil
@@ -48,6 +52,7 @@ struct VitalTile: View {
         self.accentColor = accentColor
         self.valueStyle = valueStyle
         self.fillHeight = fillHeight
+        self.isCompact = isCompact
         self.isLoading = isLoading
         self.isDisabled = isDisabled
         self.action = action
@@ -102,14 +107,14 @@ struct VitalTile: View {
                 HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
                     if valueStyle == .heroNumber {
                         Text(hasValue ? (value ?? "—") : "—")
-                            .textStyle(.heroNumber)
+                            .textStyle(isCompact ? .sectionTitle : .heroNumber)
                             .foregroundStyle(hasValue ? Color.rm.textPrimary : Color.rm.textTertiary)
                             .contentTransition(.numericText())
                             .lineLimit(1)
                             .minimumScaleFactor(0.55)
                     } else {
                         Text(hasValue ? (value ?? "—") : "—")
-                            .textStyle(hasValue ? valueStyle : .heroNumber)
+                            .textStyle(hasValue || isCompact ? valueStyle : .heroNumber)
                             .foregroundStyle(hasValue ? Color.rm.textPrimary : Color.rm.textTertiary)
                             .lineLimit(2)
                             .minimumScaleFactor(0.8)
@@ -137,12 +142,17 @@ struct VitalTile: View {
                         footer(caption, color: Color.rm.textSecondary)
                             .frame(maxWidth: .infinity, minHeight: Metrics.heartTraceHeight, alignment: .bottomLeading)
                     } else {
-                        HeartTrace(samples: traceSamples, tint: accentColor)
+                        // The trace is the pulse itself, drawn in the Eclipse heartbeat's pink.
+                        HeartTrace(
+                            samples: traceSamples,
+                            tint: Color.rm.pinkHot,
+                            height: isCompact ? Metrics.heartTraceCompactHeight : Metrics.heartTraceHeight
+                        )
                             .opacity(isDisabled ? Metrics.disabledOpacity : 1.0)
                     }
                 }
 
-                if fillHeight && (traceSamples == nil || !hasValue) && valueStyle == .heroNumber {
+                if fillHeight && (traceSamples == nil || !hasValue) && valueStyle == .heroNumber && !isCompact {
                     Spacer(minLength: 0)
                 }
 
@@ -150,7 +160,7 @@ struct VitalTile: View {
                     footer(footerText, color: hasValue ? Color.rm.textSecondary : Color.rm.textTertiary)
                 }
 
-                if let note {
+                if let note, !isCompact {
                     if fillHeight { Spacer(minLength: 0) }
                     Text(note)
                         .textStyle(.footnote)

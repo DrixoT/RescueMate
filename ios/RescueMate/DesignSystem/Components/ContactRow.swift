@@ -32,8 +32,9 @@ enum ContactAlertStatus: String, CaseIterable, Sendable {
         switch self {
         case .queued: Color.rm.textTertiary
         case .calling: Color.rm.pink
-        case .reached: Color.rm.signal
-        case .texted: Color.rm.signal
+        // Delivered is good news but not "safe": white with its symbol. Green is only safe or protected.
+        case .reached: Color.rm.textPrimary
+        case .texted: Color.rm.textPrimary
         case .failed: Color.rm.amber
         }
     }
@@ -42,8 +43,8 @@ enum ContactAlertStatus: String, CaseIterable, Sendable {
         switch self {
         case .queued: Color.rm.neutralSoft
         case .calling: Color.rm.pinkSoft
-        case .reached: Color.rm.signalSoft
-        case .texted: Color.rm.signalSoft
+        case .reached: Color.rm.neutralSoft
+        case .texted: Color.rm.neutralSoft
         case .failed: Color.rm.amberSoft
         }
     }
