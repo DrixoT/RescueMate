@@ -59,14 +59,23 @@ export interface DispatchDeps extends Deps {
   sleep: (ms: number) => Promise<void>;
 }
 
-/** Longer than one provider request with all its in-task retries: after it, a send is tried again. */
+/**
+ * After this, an unconfirmed Twilio send is claimed and tried again. Its
+ * worker cannot still be talking to Twilio by then: the client gives each
+ * request 15 s and never retries on its own (`timeout: 15_000`,
+ * `autoRetry: false` in providers.ts), and withRetry makes at most 3 requests
+ * with 0.5 s and 2 s of backoff: 3 × 15 + 2.5 = 47.5 s plus a few
+ * transactions, well under 90 s. A push has no such bound (FCM's retries
+ * honour Retry-After), so a push claim is only taken over after LEASE.
+ */
 export const GRACE = 90 * SECOND;
 /** How long Cloud Tasks lets one dispatch run (timeoutSeconds in index.ts). */
 export const TASK_TIMEOUT = 5 * MINUTE;
 /**
- * The all-clear waits this long for an alert claim, longer than the claiming
- * task can live, so a slow worker (FCM's own retries honour Retry-After for
- * up to a minute each) can never send its alert after the all-clear.
+ * Longer than the claiming task can live. The all-clear waits this long for
+ * an alert claim whose worker has not said it finished, and a push claim is
+ * not taken over before it, so a slow worker (FCM's own retries honour
+ * Retry-After for up to a minute each) can never send after the all-clear.
  */
 const LEASE = TASK_TIMEOUT + MINUTE;
 export const TICK = MINUTE;
@@ -283,7 +292,8 @@ function mayHaveSent(attempt: StoredAttempt): boolean {
 
 /** A claimed send whose worker may still be talking to the provider. */
 function inFlight(attempt: StoredAttempt | undefined, now: number): boolean {
-  return !!attempt && unconfirmed(attempt) && attempt.claimedAt > 0 && now - attempt.claimedAt < LEASE;
+  return !!attempt && unconfirmed(attempt) && attempt.claimedAt > 0 && !attempt.workerDone &&
+    now - attempt.claimedAt < LEASE;
 }
 
 interface Claim {
@@ -308,7 +318,7 @@ async function claim(
     if (emergency?.status !== required || (guard && !(await guard(tx, emergency)))) return "skip";
     const now = run.d.now();
     const token = newToken();
-    const lease = { tokenHash: sha256(token), claimedAt: now, updatedAt: ts(now), uncertain: true };
+    const lease = { tokenHash: sha256(token), claimedAt: now, updatedAt: ts(now), uncertain: true, workerDone: false };
     const current = attemptSnap!.data() as StoredAttempt | undefined;
     if (current) {
       if (!unconfirmed(current) || current.claimedAt !== previousClaim) return "busy";
@@ -340,13 +350,25 @@ async function resume(run: Run, attemptId: string, required: EmergencyStatus, cl
   });
 }
 
-/** Applies provider evidence to an attempt; status only moves up. */
-async function record(run: Run, attemptId: string, patch: Evidence,
+/**
+ * Applies what a worker learned to an attempt; status only moves up. `holder`
+ * is the worker's claim, or the attempt as it saw it when it holds none.
+ * Once the attempt is no longer that (a later run claimed it), nothing is
+ * written: a newer claim's worker may still be sending, and only its own
+ * answer may end its claim. Only `also`, evidence that holds whatever the
+ * claim (a text Twilio accepted), still applies.
+ */
+async function record(run: Run, attemptId: string, holder: Claim | StoredAttempt, patch: Evidence,
   also?: (tx: Transaction) => void): Promise<StoredAttempt | undefined> {
   const ref = attemptRef(run.ref, attemptId);
   return run.d.db.runTransaction(async (tx) => {
     const current = (await tx.get(ref)).data() as StoredAttempt | undefined;
     if (!current) return undefined;
+    const own = "token" in holder ? current.tokenHash === sha256(holder.token) : current.claimedAt === holder.claimedAt;
+    if (!own) {
+      also?.(tx);
+      return current;
+    }
     const next = applyEvidence(current, patch, run.d.now());
     tx.update(ref, next);
     also?.(tx);
@@ -359,6 +381,8 @@ interface Evidence {
   uncertain?: boolean;
   /** This claim certainly sent nothing, so it does not count toward MAX_SENDS. */
   unsent?: boolean;
+  /** This claim's worker has returned: nothing of it can still send. */
+  workerDone?: boolean;
 }
 
 /** The update that applies `patch` to `current`; shared with the webhooks. */
@@ -368,6 +392,7 @@ export function applyEvidence(current: StoredAttempt, patch: Evidence, now: numb
   if (patch.submitted !== undefined) next.submitted = patch.submitted;
   if (patch.claimedAt !== undefined) next.claimedAt = patch.claimedAt;
   if (patch.uncertain !== undefined) next.uncertain = patch.uncertain;
+  if (patch.workerDone) next.workerDone = true;
   if (patch.unsent) next.sends = Math.max(0, current.sends - 1);
   if (patch.providerSid && !current.providerSid) next.providerSid = patch.providerSid;
   if (status === "failed" && current.status !== "failed") {
@@ -389,7 +414,7 @@ async function withRetry(run: Run, attemptId: string, required: EmergencyStatus,
   for (const delay of RETRY_DELAYS) {
     if (result.ok || result.kind !== "retryable") break;
     // Certainly not accepted: that request sent nothing.
-    await record(run, attemptId, { uncertain: claimed.prior });
+    await record(run, attemptId, claimed, { uncertain: claimed.prior });
     await run.d.sleep(delay);
     if (!(await resume(run, attemptId, required, claimed))) return undefined;
     result = await send(claimed.token);
@@ -397,8 +422,8 @@ async function withRetry(run: Run, attemptId: string, required: EmergencyStatus,
   return result;
 }
 
-async function giveUp(run: Run, attemptId: string): Promise<false> {
-  await record(run, attemptId, { status: "failed", failureReason: UNCONFIRMED, submitted: true });
+async function giveUp(run: Run, attemptId: string, seen: StoredAttempt): Promise<false> {
+  await record(run, attemptId, seen, { status: "failed", failureReason: UNCONFIRMED, submitted: true });
   return false;
 }
 
@@ -417,7 +442,7 @@ async function ensureSent(
     if (!settled(channel, existing.status) && existing.providerSid && now - existing.claimedAt > STALE[channel]) {
       try {
         const found = await run.d.telephony.lookup(channel, existing.providerSid);
-        if (found) await record(run, attemptId, { status: found.status });
+        if (found) await record(run, attemptId, existing, { status: found.status });
       } catch {
         // Ask again on the next tick.
       }
@@ -428,7 +453,7 @@ async function ensureSent(
   if (existing) {
     // A callback with this attempt's token may still confirm it; after that, send again.
     if (now - existing.claimedAt < GRACE) return true;
-    if (existing.sends >= MAX_SENDS) return giveUp(run, attemptId);
+    if (existing.sends >= MAX_SENDS) return giveUp(run, attemptId, existing);
   }
   const claimed = await claim(run, attemptId, meta, required, existing?.claimedAt, guard);
   if (claimed === "busy") return true;
@@ -437,19 +462,22 @@ async function ensureSent(
   if (!result) return false;
   const uncertain = claimed.prior;
   if (result.ok) {
-    const updated = await record(run, attemptId,
+    const updated = await record(run, attemptId, claimed,
       { status: result.status, providerSid: result.sid, submitted: true, uncertain }, accepted);
     return !updated || !settled(channel, updated.status);
   }
   if (result.kind === "rejected") {
-    await record(run, attemptId,
+    await record(run, attemptId, claimed,
       { status: "failed", failureReason: failureReason(channel, result.code), submitted: true, uncertain });
     return false;
   }
   logger.warn("send unconfirmed", { id: run.task.id, attemptId, kind: result.kind, code: result.code });
   // Certainly-not-sent goes again on the next run, as often as the window allows: it cannot duplicate.
-  // Maybe-sent waits out GRACE and counts toward MAX_SENDS.
-  if (result.kind === "retryable") await record(run, attemptId, { claimedAt: 0, uncertain: claimed.prior, unsent: true });
+  // Maybe-sent waits out GRACE and counts toward MAX_SENDS; the all-clear need not wait for it, as this
+  // worker has returned.
+  await record(run, attemptId, claimed, result.kind === "retryable"
+    ? { claimedAt: 0, uncertain: claimed.prior, unsent: true }
+    : { workerDone: true });
   return true;
 }
 
@@ -459,15 +487,16 @@ async function ensurePushed(
 ): Promise<boolean> {
   const existing = run.attempts.get(attemptId);
   if (existing && !unconfirmed(existing)) return false;
-  if (existing && run.d.now() - existing.claimedAt < GRACE) return true;
-  if (existing && existing.sends >= MAX_SENDS) return giveUp(run, attemptId);
+  // No bound on how long a push worker talks to FCM: its claim is exclusive for as long as it can live.
+  if (existing && run.d.now() - existing.claimedAt < LEASE) return true;
+  if (existing && existing.sends >= MAX_SENDS) return giveUp(run, attemptId, existing);
   const claimed = await claim(run, attemptId, meta, "alerting", existing?.claimedAt);
   if (claimed === "busy") return true;
   if (claimed === "skip") return false;
   const uncertain = claimed.prior;
   const devices = (await run.d.db.collection(`users/${recipientUid}/devices`).get()).docs;
   if (!devices.length) {
-    await record(run, attemptId, {
+    await record(run, attemptId, claimed, {
       status: "failed", failureReason: "They have no device signed in to RescueMate.", submitted: true, uncertain,
     });
     return false;
@@ -480,12 +509,12 @@ async function ensurePushed(
   } catch (error) {
     // FCM may have taken it: this claim stays maybe-sent and counts toward MAX_SENDS.
     logger.warn("push unconfirmed", { id: run.task.id, attemptId });
-    await record(run, attemptId, { claimedAt: 0 });
+    await record(run, attemptId, claimed, { claimedAt: 0 });
     return true;
   }
   const dead = new Set(outcome.invalid);
   await Promise.all(devices.filter((doc) => dead.has(doc.get("token"))).map((doc) => doc.ref.delete()));
-  await record(run, attemptId, outcome.sent > 0
+  await record(run, attemptId, claimed, outcome.sent > 0
     ? { submitted: true, uncertain }
     : { status: "failed", failureReason: "Their devices could not be reached.", submitted: true, uncertain });
   return false;

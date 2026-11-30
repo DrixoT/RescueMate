@@ -263,6 +263,8 @@ export async function resolveEmergency(d: Deps, uid: string, data: unknown): Pro
 }
 
 export async function registerDevice(d: Deps, uid: string, data: unknown): Promise<RegisterDeviceResponse> {
+  // Before anything is read or written: a token meant for another account must not move to this one.
+  requireOwner(data, uid, "This sign-in belongs to another account.");
   const { platform, token, session } = deviceFrom(data);
   const deviceId = sha256(token).slice(0, 40);
   const mine = d.db.doc(`users/${uid}/devices/${deviceId}`);

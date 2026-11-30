@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as callables from "../../src/callables";
 import { DISPATCH_WINDOW, GRACE, advance } from "../../src/dispatch";
-import { MINUTE } from "../../src/state";
+import { MINUTE, SECOND } from "../../src/state";
 import { callStatusWebhook, messageStatusWebhook, voiceWebhook } from "../../src/webhooks";
 import { PHONES, armRequest, attempts, db, dbWith, emergency, phoneProgress, twilioRequest, uid, world } from "./helpers";
 
@@ -424,6 +424,126 @@ test("aPushWorkerOutlivingGraceCannotLandAfterTheAllClear", async () => {
   const b = await attempts(owner2, late.id);
   assert.equal(b["push-0"]?.status, "failed");
   assert.equal(b["push-0"]?.failureReason, "Not sent, because you marked yourself safe first.");
+});
+
+test("overlappingPushWorkersNeverPutAnAlertAfterTheAllClear", async () => {
+  const w = world();
+  const linked = uid();
+  await db.doc(`users/${linked}/devices/d1`).set({ platform: "ios", token: "tok-live-0000000000000000" });
+  w.telephony.script = (channel) => (channel === "call" ? { ok: false, kind: "rejected", code: 21215 } : undefined);
+  const events: string[] = [];
+  const realSms = w.telephony.sms.bind(w.telephony);
+  w.telephony.sms = async (to, body, url) => {
+    if (to === PHONES[0]) events.push(/safe/.test(body) ? "clear sms" : "alert sms");
+    return realSms(to, body, url);
+  };
+  let pushes = 0;
+  let release!: () => void;
+  let entered!: () => void;
+  const inSend = new Promise<void>((resolve) => (entered = resolve));
+  w.push.send = async (tokens, message) => {
+    if (++pushes === 1) {
+      entered();
+      // FCM's own retries honour Retry-After for up to a minute each.
+      await new Promise<void>((resolve) => (release = resolve));
+    }
+    events.push("alert push");
+    w.push.sent.push({ tokens, message });
+    return { sent: tokens.length, invalid: [] };
+  };
+  const owner = uid();
+  const request = armRequest(w.clock);
+  request.contacts[0] = { ...request.contacts[0]!, uid: linked } as typeof request.contacts[number];
+  await callables.armEmergency(w.deps, owner, request);
+  w.clock.tick(2 * MINUTE);
+  const task = { uid: owner, id: request.id };
+  const slow = advance(w.deps, task);
+  await inSend;
+  // Past GRACE but inside that worker's own task timeout, while still alerting.
+  w.clock.tick(GRACE + 30 * SECOND);
+  await advance(w.deps, task);
+  assert.equal(pushes, 1, "the push claim is not taken over while its worker may still send");
+  await callables.resolveEmergency(w.deps, owner, { id: request.id, outcome: "safe" });
+  release();
+  await slow;
+  await advance(w.deps, task);
+  assert.equal(pushes, 1, "exactly one push");
+  assert.deepEqual(events, ["alert sms", "alert push", "clear sms"]);
+  assert.equal((await attempts(owner, request.id))["push-0"]?.sends, 1);
+});
+
+test("aLateRecordFromAnEarlierTextClaimCannotReleaseTheNewerOneBeforeTheAllClear", async () => {
+  const w = world();
+  w.telephony.script = (channel) => (channel === "call" ? { ok: false, kind: "rejected", code: 21215 } : undefined);
+  const events: string[] = [];
+  const realSms = w.telephony.sms.bind(w.telephony);
+  let releaseA!: () => void;
+  let releaseB!: () => void;
+  let enteredA!: () => void;
+  let enteredB!: () => void;
+  const inA = new Promise<void>((resolve) => (enteredA = resolve));
+  const inB = new Promise<void>((resolve) => (enteredB = resolve));
+  let alerts = 0;
+  w.telephony.sms = async (to, body, url) => {
+    if (to !== PHONES[0]) return realSms(to, body, url);
+    if (/safe/.test(body)) {
+      events.push("clear sms");
+      return realSms(to, body, url);
+    }
+    const n = ++alerts;
+    if (n === 1) {
+      // Twilio answers well inside the request's bound, but this worker records the answer late.
+      events.push("alert sms 1");
+      const result = await realSms(to, body, url);
+      enteredA();
+      await new Promise<void>((resolve) => (releaseA = resolve));
+      return result;
+    }
+    // The newer claim's request is still on its way to Twilio.
+    enteredB();
+    await new Promise<void>((resolve) => (releaseB = resolve));
+    events.push(`alert sms ${n}`);
+    return realSms(to, body, url);
+  };
+  const owner = uid();
+  const request = armRequest(w.clock);
+  await callables.armEmergency(w.deps, owner, request);
+  w.clock.tick(2 * MINUTE);
+  const task = { uid: owner, id: request.id };
+  const first = advance(w.deps, task);
+  await inA;
+  w.clock.tick(GRACE);
+  const second = advance(w.deps, task);
+  await inB;
+  await callables.resolveEmergency(w.deps, owner, { id: request.id, outcome: "safe" });
+  releaseA();
+  await first;
+  await advance(w.deps, task);
+  assert.deepEqual(events, ["alert sms 1"], "no all-clear while the newer claim's text may still go");
+  releaseB();
+  await second;
+  await advance(w.deps, task);
+  assert.deepEqual(events, ["alert sms 1", "alert sms 2", "clear sms"]);
+  const a = await attempts(owner, request.id);
+  assert.equal(a["sms-0"]?.sends, 2);
+  assert.equal(a["sms-0"]?.providerSid, w.telephony.to(PHONES[0]!, "sms")[1]!.sid, "the newer claim keeps its own SID");
+});
+
+test("anAmbiguousTextWhoseWorkerReturnedDoesNotHoldTheAllClear", async () => {
+  const w = world();
+  w.telephony.script = (channel, to) => {
+    if (channel === "call") return { ok: false, kind: "rejected", code: 21215 };
+    return to === PHONES[0] && w.telephony.to(PHONES[0]!, "sms").length === 0 ? { ok: false, kind: "ambiguous" } : undefined;
+  };
+  const { owner, request, task } = await alerting(w);
+  assert.equal((await attempts(owner, request.id))["sms-0"]?.status, "queued", "Twilio timed out: maybe sent");
+  await callables.resolveEmergency(w.deps, owner, { id: request.id, outcome: "safe" });
+  await advance(w.deps, task);
+  const clears = w.telephony.to(PHONES[0]!, "sms").filter((s) => /safe/.test(s.body ?? ""));
+  assert.equal(clears.length, 1, "the all-clear goes on the next run, not once the claim's lease runs out");
+  const a = await attempts(owner, request.id);
+  assert.equal(a["sms-0"]?.status, "failed");
+  assert.equal(a["sms-0"]?.failureReason, "We could not confirm this went through.");
 });
 
 test("aProviderOutageNeverUsesUpTheResendsOfAnAlertThatNeverLeft", async () => {

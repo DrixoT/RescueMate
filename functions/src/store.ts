@@ -25,6 +25,8 @@ export interface StoredAttempt extends EmergencyAttempt<Timestamp> {
    * older attempts: read it as `!submitted`.
    */
   uncertain?: boolean;
+  /** True once the worker holding the latest claim has returned, so nothing of it can still send. */
+  workerDone?: boolean;
 }
 
 /**
