@@ -139,15 +139,18 @@ private struct PinnedBottomBar<Bar: View>: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            // The mask is the viewport. It is laid out inside the safe area, which the inset below already ends
-            // at the bar's top edge (or at the tab bar), so it is opaque and then a fade, and everything past
-            // it, behind the bar, is not drawn. The bar needs no background of its own.
+            // The mask is the viewport. Its bottom is laid out inside the safe area, which the inset below
+            // already ends at the bar's top edge (or at the tab bar), so it is opaque and then a fade, and
+            // everything past it, behind the bar, is not drawn. The bar needs no background of its own. Its top
+            // runs to the screen's edge, so what a screen draws behind the status bar (a scrim) is not cut off
+            // at the safe-area line.
             .mask {
                 VStack(spacing: 0) {
                     Color.black
                     LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
                         .frame(height: Metrics.viewportFade)
                 }
+                .ignoresSafeArea(edges: .top)
             }
             .safeAreaInset(edge: .bottom, spacing: 0) { bar }
     }
