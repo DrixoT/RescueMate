@@ -1,4 +1,5 @@
 import Foundation
+import RescueMateCore
 import UIKit
 import UserNotifications
 
@@ -77,8 +78,9 @@ final class LiveNotificationService: NotificationService {
             let delivered = await self.center.deliveredNotifications()
             guard !delivered.contains(where: { $0.request.identifier == id }) else { return }
 
-            let content = Self.content(title: "Alerting your circle now",
-                                       body: "Open RescueMate to check your emergency status.", eventID: eventID)
+            // Neutral: when it fires the phone cannot know what the server did, or whether anyone was alerted.
+            let notice = EmergencyNotice.countdownEnded
+            let content = Self.content(title: notice.title, body: notice.body, eventID: eventID)
             let interval = date.timeIntervalSinceNow
             let trigger = interval > 0 ? UNTimeIntervalNotificationTrigger(timeInterval: interval, repeats: false) : nil
             do {
@@ -92,12 +94,12 @@ final class LiveNotificationService: NotificationService {
     }
 
     /// Same identifier, so it replaces the deadline notification whether it is still pending or already shown.
-    func showAlerting(eventID: String) async {
+    /// Called only with a notice that is true now (`EmergencyState.notice`).
+    func show(_ notice: EmergencyNotice, eventID: String) async {
         let id = Self.deadlinePrefix + eventID
         _ = await enqueue {
             guard await self.access() == .allowed else { return }
-            let content = Self.content(title: "Your circle is being alerted",
-                                       body: "Open RescueMate to see who has been reached.", eventID: eventID,
+            let content = Self.content(title: notice.title, body: notice.body, eventID: eventID,
                                        category: Self.alertingCategory)
             try await self.center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
         }.result

@@ -396,7 +396,7 @@ private struct UnschedulableNotifications: NotificationService {
     func access() async -> NotificationAccess { .allowed }
     func requestAccess() async -> NotificationAccess { .allowed }
     func scheduleDeadline(at date: Date, eventID: String) async throws { throw Failed() }
-    func showAlerting(eventID: String) async {}
+    func show(_ notice: EmergencyNotice, eventID: String) async {}
     func cancelEmergencyNotifications(eventID: String) async {}
     func pushTokens() -> AsyncStream<String> { AsyncStream { $0.finish() } }
 }
