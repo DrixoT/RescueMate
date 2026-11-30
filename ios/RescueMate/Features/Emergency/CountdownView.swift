@@ -371,11 +371,13 @@ struct CountdownView: View {
         .accessibilityAddTraits(.isHeader)
     }
 
-    /// Calling emergency services silences the countdown's tone; the countdown itself keeps running.
+    /// Calling emergency services silences the countdown's tone; the countdown itself keeps running. It stops
+    /// growing where the slide's label does, so no action on this screen is louder than "Slide if you're OK".
     private var callControl: some View {
         EmergencyCallButton(number: model.emergencyNumber) {
             alarm.stop()
         }
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 
     @ViewBuilder
