@@ -46,8 +46,8 @@ struct SetupMedicalStep: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
 
-                Text("All optional. Read out in the emergency call and shown in the app to the people alerted, "
-                     + "only when an alert goes out.")
+                // How they are shared is said once, on the toggle below.
+                Text("All optional. Only shared when an alert goes out.")
                     .textStyle(.callout)
                     .foregroundStyle(Color.rm.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -76,7 +76,7 @@ struct SetupMedicalStep: View {
                         .foregroundStyle(Color.rm.textPrimary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                .tint(Color.rm.signal)
+                .tint(Color.rm.pinkAction)
                 .onChange(of: sharesMedicalDetails) { _, _ in
                     Haptics.shared.selection()
                 }
@@ -150,7 +150,7 @@ struct SetupMedicalStep: View {
         HStack(alignment: .firstTextBaseline, spacing: Spacing.s) {
             Image(systemName: "checkmark.circle.fill")
                 .font(.footnote.weight(.semibold))
-                .foregroundStyle(Color.rm.signal)
+                .foregroundStyle(Color.rm.textSecondary)
                 .accessibilityHidden(true)
 
             Text(selectedSummaryItems.joined(separator: " · "))

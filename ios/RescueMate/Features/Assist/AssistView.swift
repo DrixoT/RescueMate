@@ -138,8 +138,8 @@ struct AssistScreen: View {
     @ViewBuilder private var modePill: some View {
         switch model.mode {
         case .online: StatusPill.online
-        // `ice` is the assistant's voice only, so the on-device pill reads as ready, not as speech.
-        case .onDevice: StatusPill("On device", tone: .signal, systemImage: "iphone", isLive: true)
+        // Neutral: green means safe and `ice` is the assistant's voice, so where the words go is plain status.
+        case .onDevice: StatusPill("On device", tone: .neutral, systemImage: "iphone", isLive: true)
         case nil: EmptyView()
         }
     }
@@ -244,7 +244,9 @@ struct AssistScreen: View {
         .scrollIndicators(.hidden)
         .scrollDismissesKeyboard(.interactively)
         .scrollPosition($scroll)
-        .defaultScrollAnchor(.bottom)
+        // The intro and the first rows start at the top, below the fade; only a conversation pins to its latest
+        // line (and new lines scroll to it).
+        .defaultScrollAnchor(model.lines.isEmpty ? .top : .bottom)
         .onScrollGeometryChange(for: Bool.self) { geometry in
             geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - Spacing.section
         } action: { _, isAtBottom in
@@ -404,13 +406,20 @@ struct AssistScreen: View {
 
     // MARK: Composer
 
+    /// At accessibility sizes the talk control scrolls with the transcript, so while a conversation is on the
+    /// field itself says what the assistant is doing and how to stop it.
+    private var composerPrompt: String {
+        guard isLargeText, model.isSessionOn else { return "Type instead" }
+        return "\(stateWord). Tap stop to end"
+    }
+
     private var canSend: Bool { !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     /// A glass capsule: the text fallback, and one button that talks while the field is empty and sends once
     /// there is something to send. Only the send is pink.
     private var composer: some View {
         HStack(spacing: Spacing.s) {
-            TextField("Message", text: $draft, prompt: Text("Type instead").foregroundStyle(Color.rm.textTertiary))
+            TextField("Message", text: $draft, prompt: Text(composerPrompt).foregroundStyle(Color.rm.textTertiary))
                 .textStyle(.body)
                 .foregroundStyle(Color.rm.textPrimary)
                 .tint(Color.rm.pink)
@@ -649,10 +658,12 @@ private struct TranscriptRow: View {
         .overlay(shape.strokeBorder(Color.rm.lineStrong, lineWidth: Stroke.hairline))
     }
 
-    /// Words still being recognised stay tertiary until they settle.
+    /// The person's words, at full contrast.
     private var personBubble: some View {
         words
-            .foregroundStyle(isPartial ? Color.rm.textTertiary : Color.rm.textPrimary)
+            // Full contrast always: the model can't tell a finished sentence from one still being heard, and
+            // dimming a finished one made it hard to read. VoiceOver still says "Still listening".
+            .foregroundStyle(Color.rm.textPrimary)
             .padding(.horizontal, Spacing.l)
             .padding(.vertical, Spacing.m)
             .background(Color.rm.neutralSoft, in: shape)

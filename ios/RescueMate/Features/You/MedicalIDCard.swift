@@ -91,9 +91,9 @@ struct MedicalIDCard: View {
         var text: String
     }
 
-    /// The pink Medical ID eyebrow an incoming alert shows, where the shared card is part of an emergency.
+    /// The Medical ID eyebrow an incoming alert shows. Quiet: on that screen pink is spent once, on Call.
     static var eyebrow: TelemetryLabel {
-        TelemetryLabel("Medical ID", color: Color.rm.pink, systemImage: "staroflife.fill")
+        TelemetryLabel("Medical ID", color: Color.rm.textTertiary, systemImage: "staroflife.fill")
     }
 
     /// "Age 35 · Born 2 Sep 1991".

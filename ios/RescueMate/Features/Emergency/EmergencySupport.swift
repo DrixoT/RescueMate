@@ -151,7 +151,10 @@ enum EmergencyHelpers {
     /// Measured from the reader's own size and insets, never its global frame: the emergency layer arrives
     /// scaled, and a global frame read mid-arrival would place the content off its resting spot until the
     /// next layout pass corrected it.
-    static func alertingContentTop(in proxy: GeometryProxy) -> CGFloat {
+    /// At accessibility sizes the screen takes the calm sky (no cap), so content starts just under the status
+    /// bar and the first contact or the directions are in view without scrolling.
+    static func alertingContentTop(in proxy: GeometryProxy, compact: Bool) -> CGFloat {
+        if compact { return Spacing.l }
         let insets = proxy.safeAreaInsets
         let screenHeight = insets.top + proxy.size.height + insets.bottom
         let rimBottom = screenHeight * EclipseGeometry.alertingRimBottomY
@@ -235,13 +238,37 @@ struct EmergencyCallButton: View {
 
 // MARK: - Resolved Emergency
 
+extension AllClearReceipt {
+    /// The reasons the server gives for a number it cannot use (`failureReason` in functions/src/state.ts).
+    private static let invalidNumber = "This phone number is not valid."
+    private static let cannotReceiveTexts = "This number cannot receive texts."
+
+    private var failureReason: String? {
+        if case .failed(let reason) = state { reason } else { nil }
+    }
+
+    /// A failed all-clear the person can follow up by calling: a number the phone can dial that the server
+    /// didn't reject as invalid.
+    var canCall: Bool {
+        guard let phone = contact?.phone, EmergencyHelpers.phoneURL(for: phone) != nil else { return false }
+        return failureReason != Self.invalidNumber
+    }
+
+    /// And by texting: not a number that can't receive texts.
+    var canText: Bool { canCall && failureReason != Self.cannotReceiveTexts }
+}
+
 extension ResolutionDelivery {
-    /// The server took the cancel or all-clear, or nothing was ever sent: the only outcomes the Eclipse
-    /// marks green. Sending, retrying and refused stay neutral.
-    var isConfirmed: Bool {
+    /// The resolved screen's Eclipse: green only for a fully delivered outcome (a text that failed keeps it
+    /// from green), amber while the person still has something to do (retrying, refused, a failed text),
+    /// a quiet ring while it is still sending.
+    func resolvedEclipse(anyTextFailed: Bool = false) -> EclipseState {
         switch self {
-        case .delivered, .notNeeded: true
-        case .sending, .retrying, .refused: false
+        case .delivered: anyTextFailed ? .attention(heartRate: nil) : .safe(confirmed: true)
+        case .notNeeded: .safe(confirmed: true)
+        case .sending: .safe(confirmed: false)
+        case .retrying: .attention(heartRate: nil)
+        case .refused(let refusal): refusal.code == Refusal.alreadyEnded ? .safe(confirmed: false) : .attention(heartRate: nil)
         }
     }
 }
@@ -321,7 +348,10 @@ struct ResolvedCopy: Equatable {
         switch delivery {
         case .delivered:
             ResolvedCopy(
-                mark: .status("Marked safe", tone: .signal, systemImage: "checkmark.circle.fill"),
+                // Green only once everyone alerted has been told; a failed text still needs the person.
+                mark: receipts.contains(where: { if case .failed = $0.state { true } else { false } })
+                    ? .status("Marked safe", tone: .amber, systemImage: "exclamationmark.triangle.fill")
+                    : .status("Marked safe", tone: .signal, systemImage: "checkmark.circle.fill"),
                 title: "You're marked safe",
                 detail: hadNobodyToTell
                     ? "No alert had reached anyone yet, so there's nobody to tell."
@@ -371,7 +401,9 @@ struct ResolvedCopy: Equatable {
             if case .failed = $0.state { true } else { false }
         }
         if !failed.isEmpty {
-            return "\(allClearNames(failed)) didn't get the text. Call or text them so they don't worry."
+            // Only promise a follow-up the person's details allow.
+            let followUp = failed.contains(where: \.canCall) ? " Call or text them so they don't worry." : ""
+            return "\(allClearNames(failed)) didn't get the text.\(followUp)"
         }
         guard !awaitsRecipients, !receipts.isEmpty, receipts.allSatisfy({ $0.state == .sent }) else {
             return "Everyone who was alerted is being texted that you're OK."
@@ -409,8 +441,12 @@ struct ResolvedEmergencyView<Actions: View, FailedActions: View>: View {
     /// The actions for one contact whose text failed; `leads` is true for the first, whose call is primary.
     let failedActions: (_ contact: EmergencyContact, _ leads: Bool) -> FailedActions
     let actions: Actions
+    /// True when `actions` holds the thing that reaches the circle (texting them while the all-clear is not
+    /// through): then it is the primary action and the way back is quiet.
+    let actionsLead: Bool
 
-    init(copy: ResolvedCopy, receipts: [AllClearReceipt] = [], onDone: @escaping () -> Void,
+    init(copy: ResolvedCopy, receipts: [AllClearReceipt] = [], actionsLead: Bool = false,
+         onDone: @escaping () -> Void,
          @ViewBuilder failedActions: @escaping (EmergencyContact, Bool) -> FailedActions = { _, _ in EmptyView() },
          @ViewBuilder actions: () -> Actions) {
         self.copy = copy
@@ -418,6 +454,7 @@ struct ResolvedEmergencyView<Actions: View, FailedActions: View>: View {
         self.onDone = onDone
         self.failedActions = failedActions
         self.actions = actions()
+        self.actionsLead = actionsLead
     }
 
     @ViewBuilder private var mark: some View {
@@ -465,12 +502,12 @@ struct ResolvedEmergencyView<Actions: View, FailedActions: View>: View {
                     .frame(maxWidth: .infinity)
                     .padding(.horizontal, Spacing.gutter)
                     .padding(.top, Spacing.hero)
-                    .padding(.bottom, Spacing.m)
+                    .padding(.bottom, Spacing.l)
                     .animation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion), value: receipts)
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollIndicators(.hidden)
-                .safeAreaInset(edge: .bottom, spacing: 0) { doneBar }
+                .pinnedBottomBar { doneBar }
                 .padding(.top, orbBottom)
             }
         }
@@ -487,12 +524,12 @@ struct ResolvedEmergencyView<Actions: View, FailedActions: View>: View {
             .frame(maxWidth: .infinity)
             .padding(.horizontal, Spacing.gutter)
             .padding(.top, Spacing.l)
-            .padding(.bottom, Spacing.m)
+            .padding(.bottom, Spacing.l)
             .animation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion), value: receipts)
         }
         .scrollBounceBehavior(.basedOnSize)
         .scrollIndicators(.hidden)
-        .safeAreaInset(edge: .bottom, spacing: 0) { doneBar }
+        .pinnedBottomBar { doneBar }
     }
 
     @ViewBuilder private var words: some View {
@@ -530,7 +567,7 @@ struct ResolvedEmergencyView<Actions: View, FailedActions: View>: View {
     /// The way back. While someone didn't get the all-clear, reaching them leads and this steps back.
     private var doneBar: some View {
         Group {
-            if failedContacts.isEmpty {
+            if failedContacts.isEmpty && !actionsLead {
                 PrimaryButton("Return to Guard", action: done)
             } else {
                 QuietButton("Return to Guard", action: done)
@@ -540,10 +577,6 @@ struct ResolvedEmergencyView<Actions: View, FailedActions: View>: View {
         .padding(.horizontal, Spacing.gutter)
         .padding(.top, Spacing.xl)
         .padding(.bottom, Spacing.l)
-        .background(alignment: .bottom) {
-            BottomFade(feather: Spacing.xl)
-                .ignoresSafeArea(edges: .bottom)
-        }
     }
 
     private func done() {
@@ -555,9 +588,11 @@ struct ResolvedEmergencyView<Actions: View, FailedActions: View>: View {
         reduceMotion ? .opacity : .opacity.combined(with: .offset(y: Motion.staggerRise))
     }
 
+    /// The people whose all-clear failed and who can still be called: the ones the screen offers a follow-up
+    /// for. Someone with no usable number is named in the copy and offered nothing it can't do.
     private var failedContacts: [EmergencyContact] {
         receipts.compactMap { receipt in
-            if case .failed = receipt.state { receipt.contact } else { nil }
+            if case .failed = receipt.state, receipt.canCall { receipt.contact } else { nil }
         }
     }
 }
@@ -625,10 +660,11 @@ extension View {
             }
             .ignoresSafeArea(edges: .bottom)
         }
-        // Only the status bar gets a scrim: the clock and battery sit where the rim leaves the screen.
+        // Only the status bar gets a scrim: the clock and battery sit where the rim leaves the screen, so it
+        // reaches well past their glyphs and fades out above the content.
         .background(alignment: .top) {
             EclipseScrim(placement: .top)
-                .frame(height: Spacing.m)
+                .frame(height: Spacing.section)
                 .ignoresSafeArea(edges: .top)
         }
     }

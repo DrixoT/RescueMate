@@ -181,6 +181,8 @@ inline float rmBeat(float u) {
     // Angle from 12 o'clock, clockwise, 0...1: the lit arc (the charge, or the time left) starts there.
     float angle = fract(atan2(q.x, -q.y) / 6.2831853);
     float arcLit = ticks.x > 0.001 ? smoothstep(ticks.x + 0.004, ticks.x - 0.004, angle) : 0.0;
+    // Where the arc begins, at 12 o'clock, it fades in rather than cutting, unless it is a full circle.
+    if (ticks.x < 0.995) { arcLit *= smoothstep(0.0, 0.012, angle); }
     float outside = max(d, 0.0);
     float scaleW = mix(22.0, 72.0, clamp(rad / 420.0, 0.0, 1.0));
     float energyFactor = 1.0 + energy * 0.45 + audio * 1.4;

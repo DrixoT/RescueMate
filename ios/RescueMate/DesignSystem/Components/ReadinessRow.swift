@@ -92,16 +92,20 @@ struct ReadinessRow: View {
         if action != nil, !dynamicTypeSize.isAccessibilitySize {
             HStack(alignment: .center, spacing: Spacing.m) {
                 statusIcon
-                textBlock
+                textBlock(showsCounter: false)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                actionCapsule
-                    .fixedSize()
+                // The count rides under the fix, so it never costs the words a line.
+                VStack(alignment: .trailing, spacing: Spacing.xs) {
+                    actionCapsule
+                    counterText
+                }
+                .fixedSize()
             }
         } else {
             HStack(alignment: .top, spacing: Spacing.m) {
                 statusIcon
                 VStack(alignment: .leading, spacing: Spacing.s) {
-                    textBlock
+                    textBlock(showsCounter: true)
                     if action != nil {
                         inlineAction
                     }
@@ -141,7 +145,7 @@ struct ReadinessRow: View {
         .accessibilityHidden(true)
     }
 
-    private var textBlock: some View {
+    private func textBlock(showsCounter: Bool) -> some View {
         VStack(alignment: .leading, spacing: Spacing.xs) {
             Text(title)
                 .textStyle(.headline)
@@ -151,13 +155,19 @@ struct ReadinessRow: View {
                 .textStyle(.footnote)
                 .foregroundStyle(Color.rm.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
-            // Under the words, so the title keeps its line.
-            if let counter {
-                Text(counter)
-                    .textStyle(.telemetry)
-                    .foregroundStyle(Color.rm.amber)
+            if showsCounter {
+                counterText
                     .padding(.top, Spacing.xs)
             }
+        }
+    }
+
+    @ViewBuilder
+    private var counterText: some View {
+        if let counter {
+            Text(counter)
+                .textStyle(.telemetry)
+                .foregroundStyle(Color.rm.amber)
         }
     }
 

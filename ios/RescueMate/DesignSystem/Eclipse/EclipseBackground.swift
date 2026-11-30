@@ -100,8 +100,11 @@ struct EclipseBackground: View {
             }
         }
         .onChange(of: controller.state.chargeProgress) { old, new in
-            // Letting go (or the countdown taking over) springs the charge back from where it was.
-            if new == 0, old > 0 {
+            // Letting go springs the charge back from where it was. A completed hold hands straight over to the
+            // countdown, whose own energy takes over: a released charge on top of it would flare.
+            if case .countdown = controller.state {
+                chargeRelease = nil
+            } else if new == 0, old > 0 {
                 chargeRelease = ChargeRelease(from: old, at: Date())
             } else if new > 0 {
                 chargeRelease = nil

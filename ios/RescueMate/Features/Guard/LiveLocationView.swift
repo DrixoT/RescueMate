@@ -44,7 +44,7 @@ struct LiveLocationView: View {
             .padding(.bottom, Spacing.section)
         }
         .scrollBounceBehavior(.basedOnSize)
-        .safeAreaInset(edge: .bottom, spacing: 0) { shareBar }
+        .pinnedBottomBar { shareBar }
         .animation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion), value: fix == nil)
         .animation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion), value: access)
         .task { await watchAccess() }
@@ -175,7 +175,7 @@ struct LiveLocationView: View {
                         value: "\(fix.accuracy.formatted(.number.precision(.fractionLength(0)))) m",
                         detail: fix.accuracy <= preciseAccuracy ? "Precise" : "Approximate")
                 // "Now" while the fix is fresh, never "0 sec ago".
-                readout("Updated", systemImage: "clock", tint: isCurrent ? Color.rm.signal : Color.rm.amber,
+                readout("Updated", systemImage: "clock", tint: isCurrent ? Color.rm.textSecondary : Color.rm.amber,
                         value: age < 5 ? "Now" : age < 60 ? "\(Int(age)) sec ago" : "\(Int(age / 60)) min ago",
                         detail: fix.timestamp.formatted(date: .omitted, time: .shortened))
             }
@@ -262,10 +262,6 @@ struct LiveLocationView: View {
             .padding(.top, Spacing.xl)
             .padding(.bottom, Spacing.l)
             .frame(maxWidth: .infinity)
-            .background(alignment: .bottom) {
-                BottomFade()
-                    .ignoresSafeArea(edges: .bottom)
-            }
             .transition(.opacity)
         }
     }

@@ -70,7 +70,7 @@ struct DetectionView: View {
                     .contentTransition(.opacity)
             }
         }
-        .tint(Color.rm.signal)
+        .tint(Color.rm.pinkAction)
         .padding(.horizontal, Spacing.xl)
         .padding(.vertical, Spacing.l)
     }

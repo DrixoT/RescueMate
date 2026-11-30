@@ -45,7 +45,7 @@ so any still frame shows a pulse. No sensor, no line.
 |---|---|---|---|
 | `hero` | Onboarding, sign-in | Orb, diameter 48% of width, centre at 26% of height; words start below its rim | Pink. Rises into place on first appearance; pulse ring breathes every 5 s |
 | `horizon` | Spare: a wide arc rising from the bottom edge, rim ticks along the crest | — | Pink. Slow corona drift, rises on appear |
-| `guarding` | Home, protection on, nothing open | Orb, diameter 52% of width, centre at 40% of height | Pink. Bright corona; pulse ring at the measured heart rate, else every 5 s; heartbeat line only with live readings |
+| `guarding` | Home, protection on, nothing open | Orb, diameter 52% of width, centre at 36% of height | Pink. Bright corona; pulse ring at the measured heart rate, else every 5 s; heartbeat line only with live readings |
 | `attention` | Home, protection on, a readiness item open | Same orb | Amber corona, ticks and pulse ring at 70% energy; same heart-rate rules |
 | `paused` | Home, protection off | Same orb | Corona at 30%, no pulse ring, no heartbeat line, ticks dim |
 | `charging` | SOS being held | Same orb | A white-hot arc grows clockwise from 12 o'clock on the rim, its ticks lit and staying lit (60 over 1.5 s, complete exactly when the hold completes); the corona brightens and calms rather than flickering; let go early and the arc drains back on the `fluid` spring, never cuts. The disc stays dark |
@@ -89,7 +89,7 @@ Black is real black (`#000000`) so the OLED panel turns off around the corona.
 | `ember` | `#FF9EC7` | The white-hot rim, and the SOS word while it is held |
 | `pinkSoft` | pink 16% | Selected pill background, pink-tinted chips |
 | `violet` | `#52056B` | Nebula only. Never a UI color. |
-| `signal` | `#00FF9D` | "Protected", connected, delivered, safe. Always with a word or icon. |
+| `signal` | `#00FF9D` | Safe or protected, and nothing else: `PROTECTED`, a confirmed cancel or all-clear (the green Eclipse), the incoming "Marked safe". Always with a word or icon. Granted permissions, saved lists, connections, delivery and online/on-device status are neutral (`textSecondary`, with a checkmark where a status is needed); a contact reached or texted is white with its symbol. |
 | `amber` | `#FFB020` | Needs attention: missing permission, sensor disconnected, offline |
 | `ice` | `#00F3FF` | The assistant's voice (speaking indicator, its transcript label). Nothing else. |
 | `textPrimary` | `#FFFFFF` | Titles, values, body |
@@ -158,6 +158,10 @@ screens. Sentence case everywhere else; no all-caps titles in SF Pro.
 - Never glass on glass: a control inside a glass card is drawn flat on the card (`isEmbedded`), and rows in
   a list group share one glass surface divided by `line` hairlines.
 - **Light, not shadow:** depth on black comes from the corona's light and the glass edges. No drop shadows.
+- **Nothing at rest is sliced.** A pinned bottom bar sits under a scroll viewport that fades out above it
+  through a mask (`pinnedBottomBar`), never a painted band content runs under; the same mask stops content
+  at the tab bar. Content's bottom padding is at least `Metrics.viewportFade`, so its end rests clear of the
+  fade.
 - With Reduce Transparency on, every glass surface becomes opaque `ink` with a 1 px `lineStrong` border;
   with Increase Contrast the border is `lineHighContrast` at 1.5 px whether or not glass is on.
 
@@ -199,7 +203,7 @@ Haptics are part of the interface, not garnish, because a frightened person may 
 | SOS triggered | Heavy impact, then warning notification |
 | Each countdown second | Soft tick; rigid tick for the last 10 |
 | Cancelled / "I'm OK" | Success notification |
-| Contact reached | Light impact |
+| Contact responded | Light impact |
 | Any error | Error notification |
 
 ---
@@ -214,7 +218,7 @@ Haptics are part of the interface, not garnish, because a frightened person may 
 | `GlassCard` | A glass surface, radius `card`, padding `l`. |
 
 | `VitalTile` | Interactive glass tile: telemetry label, hero number, optional live trace (heart rate, drawn only from real samples). Shows `—` and what is missing when empty; never fake values. Opens its detail. |
-| `ContactRow` | Initials avatar, name, relationship, live status during an emergency (calling, reached, texted, failed). |
+| `ContactRow` | Initials avatar, name, relationship, live status during an emergency: queued, calling (pink, live dot), texted, failed (amber), and responded (they pressed 1 on the alert call or replied to the text: "Responded", with when, e.g. "2 min ago"; the server writes nothing less as a response). VoiceOver says the same words. |
 | `PrimaryButton` | Full-width, 56 pt, `pinkAction` fill, white 17 pt semibold. One per screen. A pinned one sits on a fade to black (`BottomFade`), never in a glass tray. |
 | `SecondaryButton` | Full-width, 56 pt glass capsule, one press scale. A brand mark (Google's "G" from the GoogleSignIn package's own resources) may stand in for its symbol. |
 | `QuietButton` | Text-only, `textSecondary`, 44 pt. |
@@ -328,9 +332,11 @@ the person), because they scroll through a fade under the orb, where glass does 
   xxxLarge, inside the square inscribed in the disc, so no text reaches the rim. Assist at accessibility sizes
   gives the sky back (`ambient`) and puts its talk control and caption at the top of the transcript, so the
   conversation scrolls with them and can never sit under them.
-  At accessibility sizes no text sits on a ring: the countdown claims the `ambient` sky and stacks its title,
+  At accessibility sizes no text sits on a ring: the countdown, alerting and the incoming alert claim the
+  `ambient` sky (content starts under the status bar, so the first contact's state and Directions are in view);
+  the countdown and stacks its title,
   numerals, reason and reassurance on clean dark, and a `ContactRow` drops its avatar and status pill and
-  writes the status into its second line with its symbol ("Sister · Reached"). The resolved screens
+  writes the status into its second line with its symbol ("Sister · Responded"). The resolved screens
   (cancelled, marked safe) and setup's finish do the same: they claim `ambient` and stack the status pill,
   title, detail and actions from under the status bar, with the main action pinned. A pinned bar's top
   padding is larger than its fade's feather, so the last line above it is never half-covered.

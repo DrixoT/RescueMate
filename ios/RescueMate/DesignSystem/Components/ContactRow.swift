@@ -4,7 +4,8 @@ import SwiftUI
 enum ContactAlertStatus: String, CaseIterable, Sendable {
     case queued
     case calling
-    case reached
+    /// They pressed 1 on the alert call or replied to the text (the server writes nothing less as this).
+    case responded
     case texted
     case failed
 
@@ -12,7 +13,7 @@ enum ContactAlertStatus: String, CaseIterable, Sendable {
         switch self {
         case .queued: "Queued"
         case .calling: "Calling"
-        case .reached: "Reached"
+        case .responded: "Responded"
         case .texted: "Texted"
         case .failed: "Failed"
         }
@@ -22,7 +23,7 @@ enum ContactAlertStatus: String, CaseIterable, Sendable {
         switch self {
         case .queued: "clock"
         case .calling: "phone.arrow.up.right.fill"
-        case .reached: "checkmark.circle.fill"
+        case .responded: "hand.raised.fill"
         case .texted: "message.fill"
         case .failed: "exclamationmark.triangle.fill"
         }
@@ -32,8 +33,9 @@ enum ContactAlertStatus: String, CaseIterable, Sendable {
         switch self {
         case .queued: Color.rm.textTertiary
         case .calling: Color.rm.pink
-        case .reached: Color.rm.signal
-        case .texted: Color.rm.signal
+        // Delivered is good news but not "safe": white with its symbol. Green is only safe or protected.
+        case .responded: Color.rm.textPrimary
+        case .texted: Color.rm.textPrimary
         case .failed: Color.rm.amber
         }
     }
@@ -42,8 +44,8 @@ enum ContactAlertStatus: String, CaseIterable, Sendable {
         switch self {
         case .queued: Color.rm.neutralSoft
         case .calling: Color.rm.pinkSoft
-        case .reached: Color.rm.signalSoft
-        case .texted: Color.rm.signalSoft
+        case .responded: Color.rm.neutralSoft
+        case .texted: Color.rm.neutralSoft
         case .failed: Color.rm.amberSoft
         }
     }
@@ -181,7 +183,7 @@ struct ContactRow: View {
         }
     }
 
-    /// "Sister", or at accessibility sizes during an alert "Sister · Reached" with the status's symbol.
+    /// "Sister", or at accessibility sizes during an alert "Sister · Responded" with the status's symbol.
     @ViewBuilder
     private var relationshipLine: some View {
         if dynamicTypeSize.isAccessibilitySize, !isLoading, let status {
@@ -268,7 +270,7 @@ private struct ContactRowButtonStyle: ButtonStyle {
             VStack(spacing: 0) {
                 ContactRow(name: "Maya Patel", relationship: "Sister", status: .calling, isEmbedded: true)
                 Divider().overlay(Color.rm.line)
-                ContactRow(name: "David Chen", relationship: "Partner", status: .reached, isEmbedded: true)
+                ContactRow(name: "David Chen", relationship: "Partner", status: .responded, isEmbedded: true)
                 Divider().overlay(Color.rm.line)
                 ContactRow(name: "Elena Morales", relationship: "Neighbor", status: .texted, isEmbedded: true)
                 Divider().overlay(Color.rm.line)

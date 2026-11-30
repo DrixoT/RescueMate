@@ -64,7 +64,7 @@ struct YouView: View {
     /// dropped is, so it shows in amber.
     @ViewBuilder private var sensorBadge: some View {
         switch model.sensor {
-        case .connected: InlineStatus("Connected", tone: .signal)
+        case .connected: InlineStatus("Connected", tone: .neutral)
         case .connecting: InlineStatus("Connecting", tone: .neutral, systemImage: "ellipsis")
         case .lost: InlineStatus("Disconnected", tone: .amber, systemImage: "exclamationmark.triangle.fill")
         case .none: EmptyView()
@@ -74,7 +74,7 @@ struct YouView: View {
     private var detectionDetail: String {
         let settings = model.data.settings
         guard settings.isProtectionOn else { return "Protection is paused" }
-        return "\(settings.isFallDetectionOn ? "Fall detection on" : "Fall detection off") · \(settings.countdownSeconds) s countdown"
+        return "\(settings.isFallDetectionOn ? "Fall detection on while RescueMate is open" : "Fall detection off") · \(settings.countdownSeconds) s countdown"
     }
 
     private var historyDetail: String {

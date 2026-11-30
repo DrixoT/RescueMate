@@ -64,33 +64,39 @@ struct IncomingAlertView: View {
                 }
                 .animation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion), value: alert.medical)
                 .padding(.horizontal, Spacing.gutter)
-                .padding(.top, EmergencyHelpers.alertingContentTop(in: proxy))
+                .padding(.top, EmergencyHelpers.alertingContentTop(in: proxy, compact: dynamicTypeSize.isAccessibilitySize))
                 .padding(.bottom, Spacing.section)
             }
             .scrollContentBackground(.hidden)
             .scrollBounceBehavior(.basedOnSize)
-            .fadesBelowAlertingRim(contentTop: EmergencyHelpers.alertingContentTop(in: proxy))
-            .safeAreaInset(edge: .bottom, spacing: 0) {
+            .fadesBelowAlertingRim(contentTop: EmergencyHelpers.alertingContentTop(in: proxy, compact: dynamicTypeSize.isAccessibilitySize))
+            .pinnedBottomBar {
                 bottomBar
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // Once they are safe the sky stands down with them.
-        .eclipse(alert.isResolved ? .ambient : .alerting)
+        // At accessibility sizes it takes the calm sky too, so the address and Directions are in view at once.
+        .eclipse(alert.isResolved || dynamicTypeSize.isAccessibilitySize ? .ambient : .alerting)
         .onChange(of: alert.isResolved) { _, isResolved in
             guard isResolved else { return }
-            Haptics.shared.cancelled()
-            UIAccessibility.post(notification: .announcement, argument: "\(senderDisplayName) marked themselves safe.")
+            announceSafe()
         }
         .onAppear {
             configureCamera()
             if !hasAnnounced {
                 hasAnnounced = true
-                Haptics.shared.sosTriggered()
-                UIAccessibility.post(
-                    notification: .announcement,
-                    argument: "\(senderDisplayName) needs help. \(alert.kind.incomingReason)."
-                )
+                // Opened after they marked themselves safe: say that, the way the live change says it, never
+                // "needs help".
+                if alert.isResolved {
+                    announceSafe()
+                } else {
+                    Haptics.shared.sosTriggered()
+                    UIAccessibility.post(
+                        notification: .announcement,
+                        argument: "\(senderDisplayName) needs help. \(alert.kind.incomingReason)."
+                    )
+                }
             }
         }
         // The pin follows them as they move (the watch only changes the location for a new fix).
@@ -100,10 +106,16 @@ struct IncomingAlertView: View {
         }
     }
 
+    /// The one resolved-state feedback, on opening an already-safe alert and on the live change to safe.
+    private func announceSafe() {
+        Haptics.shared.cancelled()
+        UIAccessibility.post(notification: .announcement, argument: "\(senderDisplayName) marked themselves safe.")
+    }
+
     // MARK: - Top Bar
 
-    /// The pill and Close on one line where both fit whole; at the largest sizes Close sits above the pill,
-    /// so neither is squeezed or wrapped.
+    /// The pill, the emergency call (while they still need help) and Close on one line where they fit whole;
+    /// at larger sizes the call and Close share a line above the pill, so nothing is squeezed or wrapped.
     private var topBar: some View {
         // Only a state the server is still confirming is shown as live; otherwise it is the last one known.
         let pill = alert.isResolved
@@ -118,14 +130,22 @@ struct IncomingAlertView: View {
         }
         .fixedSize()
 
+        // If they don't pick up, the next step is the emergency number: it is one tap away here too.
+        let call = alert.isResolved ? nil : EmergencyCallButton(number: model.emergencyNumber)
+
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: Spacing.m) {
                 pill.fixedSize()
                 Spacer(minLength: Spacing.s)
+                call
                 close
             }
             VStack(alignment: .leading, spacing: Spacing.s) {
-                close.frame(maxWidth: .infinity, alignment: .trailing)
+                HStack(spacing: Spacing.m) {
+                    call
+                    Spacer(minLength: Spacing.s)
+                    close
+                }
                 pill.fixedSize()
             }
         }
@@ -148,7 +168,7 @@ struct IncomingAlertView: View {
                 HStack(spacing: Spacing.s) {
                     Image(systemName: alert.isResolved ? "checkmark.circle.fill" : alert.kind.systemImage)
                         .font(.callout.weight(.semibold))
-                        .foregroundStyle(alert.isResolved ? Color.rm.signal : Color.rm.ember)
+                        .foregroundStyle(alert.isResolved ? Color.rm.signal : Color.rm.textSecondary)
                         .accessibilityHidden(true)
 
                     Text(alert.isResolved
@@ -234,12 +254,13 @@ struct IncomingAlertView: View {
 
     private func addressRow(_ coordinate: Coordinate) -> some View {
         HStack(alignment: .top, spacing: Spacing.m) {
+            // Neutral: pink is spent once here, on Call.
             ZStack {
                 Circle()
-                    .fill(Color.rm.pinkSoft)
+                    .fill(Color.rm.neutralSoft)
                 Image(systemName: "location.fill")
                     .font(.callout.weight(.semibold))
-                    .foregroundStyle(Color.rm.pink)
+                    .foregroundStyle(Color.rm.textSecondary)
             }
             .frame(width: Metrics.avatarSize, height: Metrics.avatarSize)
             .accessibilityHidden(true)
@@ -340,22 +361,24 @@ struct IncomingAlertView: View {
         }
     }
 
+    /// Pink while they need help; green once they are safe, with the pill.
     private var senderMapPin: some View {
-        ZStack {
+        let safe = alert.isResolved
+        return ZStack {
             Circle()
-                .fill(Color.rm.pinkSoft)
+                .fill(safe ? Color.rm.signalSoft : Color.rm.pinkSoft)
                 .frame(width: Metrics.avatarSize + Spacing.m, height: Metrics.avatarSize + Spacing.m)
             Circle()
-                .fill(Color.rm.pink)
+                .fill(safe ? Color.rm.signal : Color.rm.pink)
                 .frame(width: Metrics.avatarSize - Spacing.s, height: Metrics.avatarSize - Spacing.s)
                 .overlay {
                     Circle()
-                        .strokeBorder(Color.rm.ember, lineWidth: Stroke.focus)
+                        .strokeBorder(safe ? Color.rm.signal : Color.rm.ember, lineWidth: Stroke.focus)
                 }
             // The pin's circles are a fixed size, so its initials stop growing with them.
             Text(senderInitials)
                 .textStyle(.telemetry)
-                .foregroundStyle(Color.rm.textPrimary)
+                .foregroundStyle(safe ? Color.rm.void : Color.rm.textPrimary)
                 .dynamicTypeSize(...DynamicTypeSize.large)
         }
         .accessibilityHidden(true)
@@ -418,10 +441,6 @@ struct IncomingAlertView: View {
         // Clears the fade's feather, so the last line above the bar is never half-covered.
         .padding(.top, Spacing.xxl)
         .padding(.bottom, Spacing.l)
-        .background(alignment: .bottom) {
-            BottomFade(feather: Spacing.xl)
-                .ignoresSafeArea(edges: .bottom)
-        }
     }
 
     // MARK: - Helpers
@@ -450,7 +469,8 @@ struct IncomingAlertView: View {
     }
 
     /// "Coit Tower, 1 Telegraph Hill Blvd, San Francisco": the geocoder's line ends at the city (no state or
-    /// postal code), and keeps the country only when it is not the viewer's own.
+    /// postal code), and keeps the country only when it is known not to be the viewer's own: with no region
+    /// on this iPhone's locale it is left out rather than shown for a likely-domestic address.
     static func addressLine(_ line: String, city: String, viewerRegion: Locale.Region? = Locale.current.region)
         -> String {
         func name(_ region: Locale.Region) -> String? {
@@ -463,7 +483,7 @@ struct IncomingAlertView: View {
             parts = Array(parts[...index])
             parts[index] = city
         }
-        if let country, country != viewerRegion.flatMap(name) {
+        if let country, let viewerRegion, country != name(viewerRegion) {
             parts.append(country)
         }
         return parts.joined(separator: ", ")

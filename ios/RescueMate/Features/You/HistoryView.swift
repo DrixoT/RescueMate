@@ -90,7 +90,7 @@ private struct HistoryRow: View {
         let texted = names { $0 == .texted }
         let failed = names { if case .failed = $0 { true } else { false } }
         var lines: [String] = []
-        if !answered.isEmpty { lines.append("\(answered.formatted()) answered.") }
+        if !answered.isEmpty { lines.append("\(answered.formatted()) responded.") }
         if !texted.isEmpty { lines.append("\(texted.formatted()) \(texted.count == 1 ? "was" : "were") texted.") }
         if !failed.isEmpty { lines.append("\(failed.formatted()) couldn't be reached.") }
         if lines.isEmpty { lines.append("Nobody was reached before you marked yourself safe.") }

@@ -112,7 +112,7 @@ struct SetupPermissionsStep: View {
 
             switch status {
             case .granted:
-                TelemetryLabel("Allowed", color: Color.rm.signal, systemImage: "checkmark.circle.fill")
+                TelemetryLabel("Allowed", color: Color.rm.textSecondary, systemImage: "checkmark.circle.fill")
             case .denied:
                 TelemetryLabel("Not allowed", color: Color.rm.amber, systemImage: "exclamationmark.triangle.fill")
             case .unavailable:

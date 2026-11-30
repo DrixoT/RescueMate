@@ -53,6 +53,12 @@ struct GuardView: View {
 
     private var needsAttention: Bool { model.needsAttention }
 
+    /// Something sits above the tiles (a readiness banner, a storage problem, the paused notice): the tiles go
+    /// compact so everything still fits above the tab bar.
+    private var hasBanner: Bool {
+        !model.readiness.isEmpty || model.storageProblem != nil || !isProtectionOn
+    }
+
     var body: some View {
         // The outer reader keeps the real safe-area insets (status bar, tab bar); the inner one fills
         // the whole screen so the SOS control can sit exactly on the Eclipse orb.
@@ -73,10 +79,10 @@ struct GuardView: View {
             appendHeartRate(sample)
         }
         .onChange(of: model.emergency.state) { _, newState in
-            if !newState.isIdle {
-                isTriggeringSOS = false
-                holdProgress = 0
-            }
+            // A completed hold keeps its "Starting alert" look while Guard fades out under the countdown (clearing
+            // it here snapped the prompt back mid-fade); it is ready again once the emergency is over.
+            holdProgress = 0
+            if newState.isIdle { isTriggeringSOS = false }
         }
         .task(id: model.location) {
             await resolveLocationName()
@@ -265,7 +271,7 @@ struct GuardView: View {
                 }
                 .padding(.horizontal, Spacing.gutter)
                 .padding(.top, Spacing.s)
-                .padding(.bottom, Spacing.xxl)
+                .padding(.bottom, Metrics.viewportFade)
                 // Fixing the banner's item brings up the next on a spring; the tiles move with it.
                 .animation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion), value: model.readiness.first?.id)
                 .id(Self.cardsAnchor)
@@ -281,7 +287,7 @@ struct GuardView: View {
                         .frame(height: Spacing.l)
                     Color.rm.void
                     LinearGradient(colors: [Color.rm.void, .clear], startPoint: .top, endPoint: .bottom)
-                        .frame(height: Spacing.xxl)
+                        .frame(height: Metrics.viewportFade)
                 }
             }
             .onChange(of: attentionRequest) { _, _ in
@@ -476,6 +482,7 @@ struct GuardView: View {
                     emptyCaption: "Not watching",
                     accentColor: Color.rm.textTertiary,
                     fillHeight: fillHeight,
+                isCompact: hasBanner,
                     action: openSensor
                 )
             }
@@ -485,8 +492,9 @@ struct GuardView: View {
                 value: "\(sample.bpm)",
                 unit: "bpm",
                 traceSamples: heartSamples,
-                accentColor: Color.rm.signal,
+                accentColor: Color.rm.textSecondary,
                 fillHeight: fillHeight,
+                isCompact: hasBanner,
                 action: openSensor
             )
         }
@@ -505,7 +513,7 @@ struct GuardView: View {
         case .connecting(let sensor):
             icon = "heart.fill"
             emptyCaption = "Connecting to \(sensor.name)"
-            accent = Color.rm.signal
+            accent = Color.rm.textSecondary
             isLoading = true
         case .lost(let sensor):
             icon = "heart.slash"
@@ -515,7 +523,7 @@ struct GuardView: View {
         case .connected:
             icon = "heart.fill"
             emptyCaption = "Waiting for reading"
-            accent = Color.rm.signal
+            accent = Color.rm.textSecondary
             isLoading = true
         }
 
@@ -526,6 +534,7 @@ struct GuardView: View {
             emptyCaption: emptyCaption,
             accentColor: accent,
             fillHeight: fillHeight,
+                isCompact: hasBanner,
             isLoading: isLoading,
             action: openSensor
         )
@@ -545,9 +554,10 @@ struct GuardView: View {
                 caption: coordinate.formattedAccuracy,
                 // Live location's own rule, so the tile says when the circle can see this.
                 note: "Shared only while your circle is being alerted.",
-                accentColor: Color.rm.signal,
+                accentColor: Color.rm.textSecondary,
                 valueStyle: .sectionTitle,
-                fillHeight: fillHeight
+                fillHeight: fillHeight,
+                isCompact: hasBanner
             ) {
                 Haptics.shared.selection()
                 model.guardPath.append(.liveLocation)
@@ -565,7 +575,8 @@ struct GuardView: View {
             emptyCaption: emptyCaption,
             accentColor: Color.rm.amber,
             valueStyle: .sectionTitle,
-            fillHeight: fillHeight
+            fillHeight: fillHeight,
+            isCompact: hasBanner
         ) {
             Haptics.shared.selection()
             model.guardPath.append(.liveLocation)

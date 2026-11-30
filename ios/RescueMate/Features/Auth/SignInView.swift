@@ -475,7 +475,7 @@ struct SignInView: View {
                         Label("If there's an account for \(resetSentTo), a reset link is on its way. Check your email.",
                               systemImage: "checkmark.circle.fill")
                             .textStyle(.footnote)
-                            .foregroundStyle(Color.rm.signal)
+                            .foregroundStyle(Color.rm.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                             .transition(.opacity)
                     }

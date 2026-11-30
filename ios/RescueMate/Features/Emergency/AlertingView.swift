@@ -22,11 +22,15 @@ struct AlertingView: View {
     private var eclipseState: EclipseState {
         switch model.emergency.state {
         case .alerting:
-            return .alerting
+            // At accessibility sizes the cap would take the top of a viewport the words need: the calm sky,
+            // as the countdown does.
+            return dynamicTypeSize.isAccessibilitySize ? .ambient : .alerting
         case .resolved:
             // At accessibility sizes the marked-safe words stack from the top, so no ring sits behind them.
             if dynamicTypeSize.isAccessibilitySize { return .ambient }
-            return .safe(confirmed: delivery?.isConfirmed ?? false)
+            return (delivery ?? .sending).resolvedEclipse(
+                anyTextFailed: allClearReceipts.contains { if case .failed = $0.state { true } else { false } }
+            )
         case .countdown(let event, let deadline, _):
             return .countdown(start: event.triggeredAt, deadline: deadline)
         case .idle:
@@ -111,14 +115,14 @@ struct AlertingView: View {
                     }
                 }
                 .padding(.horizontal, Spacing.gutter)
-                .padding(.top, EmergencyHelpers.alertingContentTop(in: proxy))
+                .padding(.top, EmergencyHelpers.alertingContentTop(in: proxy, compact: dynamicTypeSize.isAccessibilitySize))
                 .padding(.bottom, Spacing.section)
                 .animation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion), value: needsDirectFallback)
             }
             .scrollContentBackground(.hidden)
             .scrollBounceBehavior(.basedOnSize)
-            .fadesBelowAlertingRim(contentTop: EmergencyHelpers.alertingContentTop(in: proxy))
-            .safeAreaInset(edge: .bottom, spacing: 0) {
+            .fadesBelowAlertingRim(contentTop: EmergencyHelpers.alertingContentTop(in: proxy, compact: dynamicTypeSize.isAccessibilitySize))
+            .pinnedBottomBar {
                 activeBottomBar(hasNobodyToAlert: hasNobodyToAlert)
             }
         }
@@ -300,10 +304,12 @@ struct AlertingView: View {
             TelemetryLabel("Contacts", color: Color.rm.textSecondary)
 
             GlassCard(padding: Spacing.l) {
+                // Ticks so "responded · 2 min ago" stays true while the screen is open.
+                TimelineView(.periodic(from: .now, by: 30)) { context in
                 VStack(spacing: 0) {
                     ForEach(Array(model.data.contacts.enumerated()), id: \.element.id) { index, contact in
                         let attempt = attemptByContactID[contact.id]
-                        let mapped = mapStatus(attempt?.status)
+                        let mapped = mapStatus(attempt, now: context.date)
 
                         ContactRow(
                             name: contact.name,
@@ -319,16 +325,22 @@ struct AlertingView: View {
                         }
                     }
                 }
+                }
             }
         }
     }
 
-    private func mapStatus(_ status: ContactAttempt.Status?) -> (status: ContactAlertStatus, detail: String?) {
-        guard let status else { return (.queued, nil) }
-        switch status {
+    /// A response (they pressed 1 or replied) is its own fact and wins over where the call or text stands:
+    /// the row says they responded, and when.
+    private func mapStatus(_ attempt: ContactAttempt?, now: Date) -> (status: ContactAlertStatus, detail: String?) {
+        guard let attempt else { return (.queued, nil) }
+        if let respondedAt = attempt.respondedAt {
+            return (.responded, sentAgo(respondedAt, now: now).capitalizedFirst)
+        }
+        switch attempt.status {
         case .queued: return (.queued, nil)
         case .calling: return (.calling, nil)
-        case .reached: return (.reached, nil)
+        case .reached: return (.responded, nil)
         case .texted: return (.texted, nil)
         case .failed(let reason):
             let trimmed = reason.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -448,10 +460,6 @@ struct AlertingView: View {
         .padding(.horizontal, Spacing.gutter)
         .padding(.top, Spacing.xl)
         .padding(.bottom, Spacing.l)
-        .background(alignment: .bottom) {
-            BottomFade(feather: Spacing.xl)
-                .ignoresSafeArea(edges: .bottom)
-        }
     }
 
     // MARK: - Resolved (Marked Safe)
@@ -485,16 +493,23 @@ struct AlertingView: View {
     }
 
     private var markedSafeView: some View {
-        ResolvedEmergencyView(copy: markedSafeCopy, receipts: allClearReceipts) {
+        // While the all-clear isn't through, texting the circle is the thing to do; a failed text already
+        // leads with that person's call.
+        let textLeads = offersDirectText
+            && !allClearReceipts.contains { if case .failed = $0.state { true } else { false } }
+        return ResolvedEmergencyView(copy: markedSafeCopy, receipts: allClearReceipts, actionsLead: textLeads) {
             model.emergency.dismiss()
         } failedActions: { contact, leads in
             VStack(spacing: Spacing.s) {
                 directCallButton(for: contact, isPrimary: leads)
-                directTextButton(to: contact) { safeMessageBody }
+                // No "Text" for a number that can't receive texts.
+                if allClearReceipts.first(where: { $0.contact?.id == contact.id })?.canText ?? true {
+                    directTextButton(to: contact) { safeMessageBody }
+                }
             }
         } actions: {
             if offersDirectText {
-                directTextButton { safeMessageBody }
+                directTextButton(isPrimary: textLeads) { safeMessageBody }
                     .padding(.top, Spacing.s)
             }
 
@@ -511,7 +526,7 @@ struct AlertingView: View {
     // MARK: - Helpers
 
     private func syncReachedHaptics(attempts: [ContactAttempt], announce: Bool) {
-        for attempt in attempts where attempt.status == .reached {
+        for attempt in attempts where attempt.hasResponded || attempt.status == .reached {
             guard !reachedContactIDs.contains(attempt.contactID) else { continue }
             reachedContactIDs.insert(attempt.contactID)
             if announce {
@@ -519,7 +534,7 @@ struct AlertingView: View {
                 if let contact = model.data.contacts.first(where: { $0.id == attempt.contactID }) {
                     UIAccessibility.post(
                         notification: .announcement,
-                        argument: "\(EmergencyHelpers.firstName(of: contact.name)) was reached."
+                        argument: "\(EmergencyHelpers.firstName(of: contact.name)) responded."
                     )
                 }
             }
@@ -543,11 +558,22 @@ struct AlertingView: View {
         }
     }
 
-    private func directTextButton(to contact: EmergencyContact? = nil, body: @escaping () -> String) -> some View {
+    /// `isPrimary` when texting is the screen's one thing to do (the all-clear isn't through yet).
+    @ViewBuilder
+    private func directTextButton(
+        to contact: EmergencyContact? = nil,
+        isPrimary: Bool = false,
+        body: @escaping () -> String
+    ) -> some View {
         let title = contact.map { "Text \(EmergencyHelpers.firstName(of: $0.name))" } ?? "Text your circle"
-        return SecondaryButton(title, systemImage: "message.fill") {
+        let send = {
             let recipients = contact.map { [$0.phone] } ?? model.data.contacts.map(\.phone)
             openFallbackMessageComposer(body: body(), recipients: recipients)
+        }
+        if isPrimary {
+            PrimaryButton(title, systemImage: "message.fill", action: send)
+        } else {
+            SecondaryButton(title, systemImage: "message.fill", action: send)
         }
     }
 
@@ -605,4 +631,9 @@ struct AlertingView: View {
     AlertingView()
         .previewApp(.alerting)
         .environment(\.dynamicTypeSize, .accessibility3)
+}
+
+private extension String {
+    /// "just now" → "Just now", for a phrase that starts a line.
+    var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
 }

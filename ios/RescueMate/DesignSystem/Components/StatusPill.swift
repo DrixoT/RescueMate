@@ -78,7 +78,7 @@ struct StatusPill: View {
     }
 
     static var online: StatusPill {
-        StatusPill("Online", tone: .signal, systemImage: "dot.radiowaves.left.and.right", isLive: true)
+        StatusPill("Online", tone: .neutral, systemImage: "dot.radiowaves.left.and.right", isLive: true)
     }
 
     static var onDevice: StatusPill {

@@ -175,6 +175,7 @@ nonisolated enum Metrics {
     static let wordmarkOrbitSize: CGFloat = 32
     static let avatarSize: CGFloat = 44
     static let heartTraceHeight: CGFloat = 42
+    static let heartTraceCompactHeight: CGFloat = 26
     static let heartTraceDotSize: CGFloat = 5
     static let iconSmall: CGFloat = 14
     static let iconMedium: CGFloat = 18
@@ -201,8 +202,8 @@ nonisolated enum Metrics {
     static let scrimBleed: CGFloat = 28
     /// The least the wordmark may shrink to stay on one line.
     static let wordmarkMinimumScale: CGFloat = 0.8
-    /// How dark a bottom fade is a third of the way down, before it reaches full black.
-    static let bottomFadeMidOpacity: Double = 0.85
+    /// The soft fade at the foot of a scroll viewport (above a pinned bar or the tab bar).
+    static let viewportFade: CGFloat = 16
     static let scrimEdgeHeight: CGFloat = 140
     static let incomingMapHeight: CGFloat = 240
     /// The incoming alert's map once a Medical ID shares the screen with it.

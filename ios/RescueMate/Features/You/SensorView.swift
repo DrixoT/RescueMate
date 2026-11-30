@@ -56,7 +56,7 @@ struct SensorView: View {
 
     @ViewBuilder private var statusPill: some View {
         switch model.sensor {
-        case .connected: StatusPill("Connected", tone: .signal, systemImage: "heart.fill", isLive: true)
+        case .connected: StatusPill("Connected", tone: .neutral, systemImage: "heart.fill", isLive: true)
         case .connecting: StatusPill("Connecting", tone: .neutral, systemImage: "antenna.radiowaves.left.and.right")
         case .lost: StatusPill("Disconnected", tone: .amber, systemImage: "heart.slash")
         case .none: EmptyView()

@@ -174,7 +174,7 @@ struct SetupView: View {
             }
             .scrollContentBackground(.hidden)
             .scrollDismissesKeyboard(.interactively)
-            .safeAreaInset(edge: .bottom, spacing: 0) {
+            .pinnedBottomBar {
                 bottomBar
             }
         }
@@ -311,11 +311,6 @@ struct SetupView: View {
         .padding(.top, Spacing.xl)
         .padding(.bottom, Spacing.s)
         .frame(maxWidth: .infinity)
-        .background(alignment: .bottom) {
-            // Opaque from just above the button, so a card scrolling behind is black before it reaches it.
-            BottomFade(feather: Spacing.xl)
-                .ignoresSafeArea(edges: .bottom)
-        }
     }
 
     // MARK: - Finish Moment
@@ -396,21 +391,17 @@ struct SetupView: View {
             .frame(maxWidth: .infinity)
             .padding(.horizontal, Spacing.gutter)
             .padding(.top, Spacing.l)
-            .padding(.bottom, Spacing.m)
+            .padding(.bottom, Spacing.l)
             .opacity(isRevealed ? 1 : 0)
             .offset(y: isRevealed ? 0 : Motion.staggerRise)
             .animation(Motion.resolved(Motion.fluid, reduceMotion: reduceMotion), value: isMomentProtected)
         }
         .scrollBounceBehavior(.basedOnSize)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        .pinnedBottomBar {
             momentActions
                 .padding(.horizontal, Spacing.gutter)
                 .padding(.top, Spacing.xxl)
                 .padding(.bottom, Spacing.l)
-                .background(alignment: .bottom) {
-                    BottomFade(feather: Spacing.xl)
-                        .ignoresSafeArea(edges: .bottom)
-                }
         }
     }
 
@@ -440,11 +431,7 @@ struct SetupView: View {
                 ReadinessRow(title: item.title, detail: firstThingToFix(firstName: firstName))
                     .transition(.opacity)
             } else {
-                Text(
-                    isProtected
-                        ? (firstName.map { "We'll call \($0) first if you need help." } ?? "")
-                        : firstThingToFix(firstName: firstName)
-                )
+                Text(isProtected ? protectedLine(firstName: firstName) : firstThingToFix(firstName: firstName))
                 .textStyle(.body)
                 .foregroundStyle(Color.rm.textSecondary)
                 .multilineTextAlignment(.center)
@@ -459,7 +446,8 @@ struct SetupView: View {
                 PrimaryButton(fixLabel(for: item), isLoading: isFixing) {
                     performFix(fix)
                 }
-                QuietButton("Start using RescueMate") {
+                // The way past it says what the person goes on without.
+                QuietButton(skipLabel(for: item)) {
                     startUsing()
                 }
             } else {
@@ -467,6 +455,19 @@ struct SetupView: View {
                     startUsing()
                 }
             }
+        }
+    }
+
+    /// The honest skip: it names what is still off.
+    private func skipLabel(for item: ReadinessItem) -> String {
+        switch item.id {
+        case .location: "Continue without location"
+        case .notifications: "Continue without notifications"
+        case .motion: "Continue without fall detection"
+        case .sensor: "Continue without the sensor"
+        // With a circle, this item is a saved number the backend can't use.
+        case .noContacts: model.data.contacts.isEmpty ? "Continue without a circle" : "Continue without fixing it"
+        case .offline: "Continue offline"
         }
     }
 
@@ -508,6 +509,13 @@ struct SetupView: View {
     }
 
     /// The open item, said as what to do and what it gives the person.
+    /// Who is called first, and, when fall detection is on, its one limit: the promise this screen sets.
+    private func protectedLine(firstName: String?) -> String {
+        let call = firstName.map { "We'll call \($0) first if you need help." }
+        let falls = model.data.settings.isFallDetectionOn ? "Falls are noticed while RescueMate is open." : nil
+        return [call, falls].compactMap { $0 }.joined(separator: " ")
+    }
+
     private func firstThingToFix(firstName: String?) -> String {
         let circle = firstName ?? "your circle"
         guard let item = openItem else {
