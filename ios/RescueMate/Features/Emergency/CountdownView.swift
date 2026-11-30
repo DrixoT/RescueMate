@@ -388,21 +388,25 @@ struct CountdownView: View {
             model.emergency.imOK()
         }
 
-        if hasNobodyToAlert {
-            SecondaryButton("Call \(model.emergencyNumber)", systemImage: "phone.fill") {
-                alarm.stop()
-                Haptics.shared.selection()
-                if let url = EmergencyHelpers.phoneURL(for: model.emergencyNumber) {
-                    openURL(url)
+        // Under the slide, and never louder than it: this button stops growing where the slide's label does.
+        Group {
+            if hasNobodyToAlert {
+                SecondaryButton("Call \(model.emergencyNumber)", systemImage: "phone.fill") {
+                    alarm.stop()
+                    Haptics.shared.selection()
+                    if let url = EmergencyHelpers.phoneURL(for: model.emergencyNumber) {
+                        openURL(url)
+                    }
+                }
+            } else {
+                SecondaryButton("Alert now") {
+                    alarm.stop()
+                    Haptics.shared.selection()
+                    model.emergency.alertNow()
                 }
             }
-        } else {
-            SecondaryButton("Alert now") {
-                alarm.stop()
-                Haptics.shared.selection()
-                model.emergency.alertNow()
-            }
         }
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 
     // MARK: - Per-Second Pulse, Haptic, Audio & Announcement

@@ -201,12 +201,16 @@ struct IncomingAlertView: View {
                         .foregroundStyle(alert.isResolved ? Color.rm.signal : Color.rm.textSecondary)
                         .accessibilityHidden(true)
 
+                    // At accessibility sizes the clock time leaves the line (VoiceOver still reads it), so the
+                    // address's first line has the room.
+                    let full = "\(alert.kind.incomingReason) · \(relative) (\(clockTime))"
                     Text(alert.isResolved
                          ? "They marked themselves safe."
-                         : "\(alert.kind.incomingReason) · \(relative) (\(clockTime))")
+                         : (dynamicTypeSize.isAccessibilitySize ? "\(alert.kind.incomingReason) · \(relative)" : full))
                         .textStyle(.callout)
                         .foregroundStyle(Color.rm.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityLabel(alert.isResolved ? "They marked themselves safe." : full)
                 }
             }
         }

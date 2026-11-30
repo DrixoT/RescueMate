@@ -102,7 +102,8 @@ struct AlertingView: View {
                         remote: remote,
                         hasNobodyToAlert: hasNobodyToAlert,
                         needsDirectFallback: needsDirectFallback,
-                        responder: firstResponder(attempts)
+                        responder: firstResponder(attempts),
+                        attempts: attempts
                     )
 
                     if needsDirectFallback {
@@ -116,7 +117,8 @@ struct AlertingView: View {
                         // view on arrival; the rows already say who is being called and texted.
                         if isLargeText {
                             lede(event: event, remote: remote, hasNobodyToAlert: hasNobodyToAlert,
-                                 responder: model.emergency.state.automatedAlertsFailed ? nil : firstResponder(attempts))
+                                 responder: model.emergency.state.automatedAlertsFailed ? nil : firstResponder(attempts),
+                                 attempts: attempts)
                         }
                         locationCard(remote: remote)
                     }
@@ -165,7 +167,8 @@ struct AlertingView: View {
         remote: RemoteStatus,
         hasNobodyToAlert: Bool,
         needsDirectFallback: Bool,
-        responder: Responder?
+        responder: Responder?,
+        attempts: [ContactAttempt]
     ) -> some View {
         let automatedAlertsFailed = model.emergency.state.automatedAlertsFailed
         // Once someone has answered, that is what the person most needs to see; the pill stays ALERTING.
@@ -197,7 +200,8 @@ struct AlertingView: View {
 
             // At accessibility sizes every lede follows the contact rows (see activeAlertingView).
             if !isLargeText || hasNobodyToAlert {
-                lede(event: event, remote: remote, hasNobodyToAlert: hasNobodyToAlert, responder: responded)
+                lede(event: event, remote: remote, hasNobodyToAlert: hasNobodyToAlert, responder: responded,
+                     attempts: attempts)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -224,15 +228,18 @@ struct AlertingView: View {
             .min { $0.at < $1.at }
     }
 
-    /// The line under the headline: who answered and when once someone has, else what is happening. Above
-    /// the rows at reading sizes ("Everyone's status is below."), after them at accessibility sizes.
+    /// The line under the headline. Once someone has answered: who and when, then what is still happening to
+    /// everyone else, read only from their attempts. Otherwise what is happening. Above the rows at reading
+    /// sizes; after them at accessibility sizes, where the headline and the row already say who answered and
+    /// when, so only what is still happening remains.
     @ViewBuilder
     private func lede(event: EmergencyEvent, remote: RemoteStatus, hasNobodyToAlert: Bool,
-                      responder: Responder?) -> some View {
+                      responder: Responder?, attempts: [ContactAttempt]) -> some View {
         if let responder {
             TimelineView(.periodic(from: responder.at, by: 30)) { context in
                 let answered = "\(responder.name) answered the alert \(sentAgo(responder.at, now: context.date))."
-                Text(isLargeText ? answered : "\(answered) Everyone's status is below.")
+                let rest = whatIsStillHappening(attempts)
+                Text(isLargeText ? (rest ?? answered) : [answered, rest].compactMap { $0 }.joined(separator: " "))
                     .textStyle(.callout)
                     .foregroundStyle(Color.rm.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -240,6 +247,30 @@ struct AlertingView: View {
         } else {
             headerDetailText(event: event, remote: remote, hasNobodyToAlert: hasNobodyToAlert)
         }
+    }
+
+    /// Everyone who hasn't answered, by where their own attempt stands: still being alerted (queued or being
+    /// called), not reached (failed), or, when neither, all texted. Nothing the rows don't show.
+    private func whatIsStillHappening(_ attempts: [ContactAttempt]) -> String? {
+        let byID = Dictionary(attempts.map { ($0.contactID, $0) }, uniquingKeysWith: { _, latest in latest })
+        var inProgress: [String] = [], failed: [String] = [], texted = 0, others = 0
+        for contact in model.data.contacts {
+            let attempt = byID[contact.id]
+            if let attempt, responseTime(attempt) != nil { continue }
+            others += 1
+            let name = EmergencyHelpers.firstName(of: contact.name)
+            switch attempt?.status {
+            case nil, .queued?, .calling?: inProgress.append(name)
+            case .failed?: failed.append(name)
+            case .texted?: texted += 1
+            case .reached?: break
+            }
+        }
+        var parts: [String] = []
+        if !inProgress.isEmpty { parts.append("Still alerting \(inProgress.formatted()).") }
+        if !failed.isEmpty { parts.append("Couldn't reach \(failed.formatted()).") }
+        if parts.isEmpty, others > 0, texted == others { parts.append("Everyone else has been texted.") }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 
     private func headerDetailText(event: EmergencyEvent, remote: RemoteStatus, hasNobodyToAlert: Bool) -> some View {

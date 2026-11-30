@@ -358,10 +358,9 @@ struct ResolvedCopy: Equatable {
         switch delivery {
         case .delivered:
             ResolvedCopy(
-                // Green only once everyone alerted has been told; a failed text still needs the person.
-                mark: receipts.contains(where: { if case .failed = $0.state { true } else { false } })
-                    ? .status("Marked safe", tone: .amber, systemImage: "exclamationmark.triangle.fill")
-                    : .status("Marked safe", tone: .signal, systemImage: "checkmark.circle.fill"),
+                // Green only once everyone alerted has been told. While a text has failed the pill names that
+                // problem ("Jordan not told"); the title already says the person is marked safe.
+                mark: notToldMark(receipts) ?? .status("Marked safe", tone: .signal, systemImage: "checkmark.circle.fill"),
                 title: "You're marked safe",
                 detail: hadNobodyToTell
                     ? "No alert had reached anyone yet, so there's nobody to tell."
@@ -421,6 +420,14 @@ struct ResolvedCopy: Equatable {
         if receipts.count > 3 { return "Everyone alerted has been texted that you're OK." }
         let verb = receipts.count == 1 ? "has" : "have"
         return "\(allClearNames(receipts)) \(verb) been texted that you're OK."
+    }
+
+    /// "Jordan not told", or "2 not told" when more than one all-clear text failed; nil when none did.
+    private static func notToldMark(_ receipts: [AllClearReceipt]) -> Mark? {
+        let failed = receipts.filter { if case .failed = $0.state { true } else { false } }
+        guard !failed.isEmpty else { return nil }
+        let who = failed.count == 1 ? allClearNames(failed) : "\(failed.count)"
+        return .status("\(who) not told", tone: .amber, systemImage: "exclamationmark.triangle.fill")
     }
 
     private static func allClearNames(_ receipts: [AllClearReceipt]) -> String {
@@ -702,13 +709,16 @@ extension View {
             }
             .ignoresSafeArea(edges: .bottom)
         }
-        // Only the status bar gets a scrim: the clock and battery sit where the rim leaves the screen. It spans
-        // the whole top safe area plus a fade, measured from the screen's top edge (a frame shorter than the
-        // inset, as before, ended above the glyphs).
+        // Only the status bar gets a scrim: the clock and battery sit where the rim leaves the screen. This view
+        // (the scroll view) starts at the safe area's top edge, `topSafe` below the screen's, and a fixed-height
+        // frame does not grow into the safe area, so the scrim is moved up by exactly `topSafe`: in screen
+        // coordinates it runs from 0 to `topSafe + Spacing.section`, black behind the glyphs and fading to clear
+        // below them, with no edge at the safe-area line.
         .background(alignment: .top) {
             EclipseScrim(placement: .top)
                 .frame(height: topSafe + Spacing.section)
-                .ignoresSafeArea(edges: .top)
+                .offset(y: -topSafe)
+                .allowsHitTesting(false)
         }
     }
 }
