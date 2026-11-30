@@ -33,6 +33,8 @@ final class AppModel {
     let emergency: EmergencyCoordinator
 
     private(set) var session: AuthState = .unknown
+    /// Closed from the start of a sign-out or deletion until the auth stream says signed-out.
+    @ObservationIgnored private var signOutGuard = SignOutGuard()
     /// The account the hold last turned away (`AppSnapshot.SignIn.hold`), while this phone's emergency waits
     /// for its own account. Cleared once that account or nobody is signed in.
     private(set) var heldOut: AuthUser?
@@ -295,7 +297,15 @@ final class AppModel {
     /// shown as signed in over them.
     private func sessionChanged(_ state: AuthState) {
         // The held-off account signing out leaves the session as it was (signed out), but not who was held off.
-        if state == .signedOut { heldOut = nil }
+        if state == .signedOut {
+            heldOut = nil
+            signOutGuard.authReportedSignedOut()
+        }
+        // A sign-in the stream queued before a sign-out or deletion, handled after it: never adopted, so the
+        // account's backup is not synced back onto the emptied phone (`SignOutGuard`).
+        if case .signedIn = state, !signOutGuard.admitsSignIn {
+            return log.notice("Ignored a sign-in from before the sign-out.")
+        }
         guard state != session else { return }
         // Automatic triggers follow who is signed in (`triggersAutomatically`).
         defer { applySettings() }
@@ -392,16 +402,18 @@ final class AppModel {
     /// edit meanwhile cancels this run and starts another, so it is never overwritten.
     private func sync() async {
         guard case .signedIn(let user) = session, data.account == user.id else { return }
+        let generation = signOutGuard.generation
         let local = data.cloudRecord
         do {
             let remote = try await env.cloud.download(for: user.id)
-            guard !Task.isCancelled, session == .signedIn(user) else { return }
+            guard !Task.isCancelled, session == .signedIn(user), signOutGuard.mayApplySync(startedAt: generation)
+            else { return }
             let (record, upload) = CloudMerge.reconcile(local: local, remote: remote,
                                                         isFirstSync: data.syncedAccount != user.id,
                                                         hasLocalChanges: data.hasUnsyncedChanges)
             if upload { try await env.cloud.upload(record, for: user.id) }
             guard !Task.isCancelled, session == .signedIn(user), data.account == user.id,
-                  data.cloudRecord == local else { return }
+                  signOutGuard.mayApplySync(startedAt: generation), data.cloudRecord == local else { return }
             data.cloudRecord = record
             data.syncedAccount = user.id
             data.hasUnsyncedChanges = false
@@ -437,8 +449,14 @@ final class AppModel {
     /// phone, so the next person to use it sees nothing of theirs.
     func signOut() async throws {
         try requireNoActiveEmergency()
-        try await env.push.unregister()
-        try await env.auth.signOut()
+        signOutGuard.begin()
+        do {
+            try await env.push.unregister()
+            try await env.auth.signOut()
+        } catch {
+            signOutGuard.failed()
+            throw error
+        }
         await leave()
     }
 
@@ -446,7 +464,13 @@ final class AppModel {
     /// the phone forgets it too.
     func deleteAccount() async throws {
         try requireNoActiveEmergency()
-        try await env.auth.deleteAccount()
+        signOutGuard.begin()
+        do {
+            try await env.auth.deleteAccount()
+        } catch {
+            signOutGuard.failed()
+            throw error
+        }
         await leave()
     }
 
@@ -490,6 +514,7 @@ final class AppModel {
     private func clearAccountData() -> Task<Void, Never> {
         syncing?.cancel()
         syncing = nil
+        signOutGuard.cleared()
         incomingAlert = nil
         isBackedUp = true
         data = AppSnapshot(hasSeenOnboarding: true)

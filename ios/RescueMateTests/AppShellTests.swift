@@ -220,7 +220,9 @@ private struct OfflineDispatcher: AlertDispatcher {
 
 /// An auth stream the test drives, as Firebase's listener would.
 private final class ScriptedAuth: AuthService {
-    let state = Broadcast<AuthState>(.signedIn(PreviewPersona.authUser))
+    let state: Broadcast<AuthState>
+    /// `.unknown` holds back the first sign-in, so a test can deliver it whenever it wants (as a late one).
+    init(initial: AuthState = .signedIn(PreviewPersona.authUser)) { state = Broadcast<AuthState>(initial) }
     /// Who the sign-in buttons sign in as.
     var signsInAs = PreviewPersona.authUser
     var cacheClearFails = false
@@ -231,7 +233,9 @@ private final class ScriptedAuth: AuthService {
     func signIn(email: String, password: String) async throws {}
     func signUp(email: String, password: String) async throws {}
     func sendPasswordReset(email: String) async throws {}
-    func signOut() async throws { state.send(.signedOut) }
+    /// `false`: the test reports the sign-out itself, after any stale event it delivers first.
+    var reportsSignOut = true
+    func signOut() async throws { if reportsSignOut { state.send(.signedOut) } }
     func deleteAccount() async throws { state.send(.signedOut) }
     func clearCloudCache() async throws { if cacheClearFails { throw CacheNotCleared() } }
 }
@@ -270,6 +274,33 @@ private final class RecordingCloud: CloudSync {
         // written under the account that replaced them.
         #expect(cloud.downloads.first == PreviewPersona.authUser.id)
         #expect(!cloud.uploads.contains { $0.uid == "someone-else" && $0.name == PreviewPersona.user.name })
+    }
+
+    /// The flaky order, forced: the stream's sign-in, queued before the sign-out, is handled after the details
+    /// were cleared, while the account's backup waits in the cloud.
+    @Test func aSignInFromBeforeTheSignOutIsNotAdoptedOrSyncedAfterTheClear() async throws {
+        var env = AppEnvironment.preview()
+        let auth = ScriptedAuth(initial: .unknown)
+        auth.reportsSignOut = false
+        let cloud = RecordingCloud()
+        env.auth = auth
+        env.cloud = cloud
+        let model = AppModel(env: env)
+        await model.start()
+        #expect(!model.data.contacts.isEmpty)
+        try await model.signOut() // ScriptedAuth reports `.signedOut` after the stale sign-in below
+        #expect(model.data.contacts.isEmpty && model.data.account == nil)
+        auth.state.send(.signedIn(PreviewPersona.authUser))
+        auth.state.send(.signedOut)
+        #expect(await eventually { model.session == .signedOut })
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(cloud.downloads.isEmpty, "the backup was never synced back onto the emptied phone")
+        #expect(model.data.user == nil && model.data.contacts.isEmpty && model.data.medical.isEmpty)
+        #expect(model.data.account == nil && model.data.syncedAccount == nil)
+        // A real sign-in afterwards is the account's again.
+        auth.state.send(.signedIn(PreviewPersona.authUser))
+        #expect(await eventually { model.session == .signedIn(PreviewPersona.authUser) })
+        #expect(await eventually { cloud.downloads == [PreviewPersona.authUser.id] })
     }
 
     @Test func theOwnerSignsBackInFromAboveTheirEmergencyAndAnotherAccountIsToldWhy() async throws {

@@ -296,3 +296,27 @@ import Testing
         #expect(gate.signingOut == nil)
     }
 }
+
+@Suite struct LeavingThePhoneGuard {
+    @Test func aSignInQueuedBeforeSignOutIsNeverAdoptedAfterTheClear() {
+        var guardian = SignOutGuard()
+        #expect(guardian.admitsSignIn)
+        guardian.begin()
+        let before = guardian.generation
+        guardian.cleared()
+        // The stale `.signedIn` the stream queued before sign-out arrives now: not adopted, nothing synced.
+        #expect(!guardian.admitsSignIn)
+        #expect(!guardian.mayApplySync(startedAt: before), "a sync that started before the clear is never applied")
+        // The stream reports the sign-out: a real sign-in afterwards (same account or another) is adopted.
+        guardian.authReportedSignedOut()
+        #expect(guardian.admitsSignIn)
+        #expect(guardian.mayApplySync(startedAt: guardian.generation))
+    }
+
+    @Test func aLeaveThatFailedAdmitsTheStillSignedInAccountAgain() {
+        var guardian = SignOutGuard()
+        guardian.begin()
+        guardian.failed()
+        #expect(guardian.admitsSignIn && guardian.mayApplySync(startedAt: guardian.generation))
+    }
+}
