@@ -283,10 +283,11 @@ flow covers the tab bar entirely; nothing else is reachable until it resolves.
    shared: no placeholder. When the sender marks themselves safe while the alert is open, the screen stands
    down with them: the `ambient` sky, a "Marked safe" pill, "<Name> is safe", and the Medical ID goes (it is
    shared only for as long as they need help).
-8. **Circle** (`ambient`): ordered list of contacts (drag to reorder; order is call order), add from Contacts,
-   by hand or by scanning a RescueMate QR. Scanning a signed-in contact's code can also link their account
-   to their existing number. The linked row quietly says "Also alerted in the app."
-   "Share my code" shows your QR and explains what someone gets when they scan it.
+8. **Circle** (`ambient`): "Scan a code" and "Share my code" as two equal glass capsules, one line on call
+   order, then the people in call order on one glass group (hold and drag to reorder; order is call order),
+   each saying how they're reached: "Also alerted in the app." (linked by scanning their code) or "Texts and
+   calls only." with a Scan action beside it. Add from Contacts, by hand or by scanning. "Share my code" shows
+   your QR and explains what someone gets when they scan it.
 9. **Assist** (`voice`): the orb listens and speaks; transcript below as it happens; a text field as fallback;
    a `StatusPill` says `ONLINE` or `ON DEVICE`.
 10. **You** (`ambient`): Medical ID card first, then Heart-rate sensor, Detection (fall detection,

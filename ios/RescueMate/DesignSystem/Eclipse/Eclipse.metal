@@ -183,6 +183,10 @@ inline float rmBeat(float u) {
     float arcLit = ticks.x > 0.001 ? smoothstep(ticks.x + 0.004, ticks.x - 0.004, angle) : 0.0;
     // Where the arc begins, at 12 o'clock, it fades in rather than cutting, unless it is a full circle.
     if (ticks.x < 0.995) { arcLit *= smoothstep(0.0, 0.012, angle); }
+    // The broad rim glow spreads ~45 pt radially, so its ends taper over a matching angle (0.035 of a turn)
+    // at both 12 o'clock and the leading edge; the tight feather above stays on the thin rim line.
+    float arcGlow = ticks.x > 0.001 ? smoothstep(ticks.x + 0.035, ticks.x - 0.035, angle) : 0.0;
+    if (ticks.x < 0.995) { arcGlow *= smoothstep(0.0, 0.035, angle); }
     float outside = max(d, 0.0);
     float scaleW = mix(22.0, 72.0, clamp(rad / 420.0, 0.0, 1.0));
     float energyFactor = 1.0 + energy * 0.45 + audio * 1.4;
@@ -225,7 +229,7 @@ inline float rmBeat(float u) {
                   + glowTint * rimGlow
                   + rimTint * rim * (1.1 + emberMix * 0.95)
                   // The lit arc burns white along the rim, from 12 o'clock clockwise.
-                  + RM_WHITE * (rim * 1.4 + rimGlow * 0.35) * arcLit;
+                  + RM_WHITE * (rim * 1.4 * arcLit + rimGlow * 0.35 * arcGlow);
         coronaCol *= bright * corona;
     }
 

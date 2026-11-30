@@ -214,6 +214,8 @@ struct EmergencyCallButton: View {
     @Environment(\.openURL) private var openURL
 
     let number: String
+    /// Full width and free to wrap, for a top bar's narrowest form; otherwise a capsule at its own size.
+    var fillsWidth = false
     var onCall: () -> Void = {}
 
     var body: some View {
@@ -222,17 +224,25 @@ struct EmergencyCallButton: View {
             onCall()
             if let url = EmergencyHelpers.phoneURL(for: number) { openURL(url) }
         } label: {
-            Label("Call \(number)", systemImage: "phone.fill")
-                .textStyle(.headline)
-                .foregroundStyle(Color.rm.textPrimary)
-                .fixedSize()
+            label
                 .padding(.horizontal, Spacing.l)
-                .frame(minHeight: Metrics.minHitTarget)
+                .frame(maxWidth: fillsWidth ? .infinity : nil, minHeight: Metrics.minHitTarget)
                 .glassCapsule(interactive: true)
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityHint("Calls emergency services")
+    }
+
+    @ViewBuilder private var label: some View {
+        let text = Label("Call \(number)", systemImage: "phone.fill")
+            .textStyle(.headline)
+            .foregroundStyle(Color.rm.textPrimary)
+        if fillsWidth {
+            text.multilineTextAlignment(.center)
+        } else {
+            text.fixedSize()
+        }
     }
 }
 
@@ -682,7 +692,7 @@ struct MessageComposerSheet: UIViewControllerRepresentable {
 extension View {
     /// Content that scrolls up fades out just below the alerting rim instead of crossing it. Nothing is
     /// drawn over the rim itself, so it stays white-hot (a scrim there dims it to grey).
-    func fadesBelowAlertingRim(contentTop: CGFloat) -> some View {
+    func fadesBelowAlertingRim(contentTop: CGFloat, topSafe: CGFloat) -> some View {
         mask {
             VStack(spacing: 0) {
                 LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
@@ -692,11 +702,12 @@ extension View {
             }
             .ignoresSafeArea(edges: .bottom)
         }
-        // Only the status bar gets a scrim: the clock and battery sit where the rim leaves the screen, so it
-        // reaches well past their glyphs and fades out above the content.
+        // Only the status bar gets a scrim: the clock and battery sit where the rim leaves the screen. It spans
+        // the whole top safe area plus a fade, measured from the screen's top edge (a frame shorter than the
+        // inset, as before, ended above the glyphs).
         .background(alignment: .top) {
             EclipseScrim(placement: .top)
-                .frame(height: Spacing.section)
+                .frame(height: topSafe + Spacing.section)
                 .ignoresSafeArea(edges: .top)
         }
     }

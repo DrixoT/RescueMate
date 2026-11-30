@@ -69,7 +69,7 @@ struct IncomingAlertView: View {
             }
             .scrollContentBackground(.hidden)
             .scrollBounceBehavior(.basedOnSize)
-            .fadesBelowAlertingRim(contentTop: EmergencyHelpers.alertingContentTop(in: proxy, compact: dynamicTypeSize.isAccessibilitySize))
+            .fadesBelowAlertingRim(contentTop: EmergencyHelpers.alertingContentTop(in: proxy, compact: dynamicTypeSize.isAccessibilitySize), topSafe: proxy.safeAreaInsets.top)
             .pinnedBottomBar {
                 bottomBar
             }
@@ -133,6 +133,9 @@ struct IncomingAlertView: View {
         // If they don't pick up, the next step is the emergency number: it is one tap away here too.
         let call = alert.isResolved ? nil : EmergencyCallButton(number: model.emergencyNumber)
 
+        // The last branch always fits (ViewThatFits falls back to it whatever its width): the call on its own
+        // full-width line, then the pill with Close as an icon button. Nothing in it has a fixed width, so the
+        // top bar can never widen the column past the screen.
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: Spacing.m) {
                 pill.fixedSize()
@@ -148,7 +151,34 @@ struct IncomingAlertView: View {
                 }
                 pill.fixedSize()
             }
+            VStack(alignment: .leading, spacing: Spacing.s) {
+                if !alert.isResolved {
+                    EmergencyCallButton(number: model.emergencyNumber, fillsWidth: true)
+                }
+                HStack(spacing: Spacing.m) {
+                    pill
+                    Spacer(minLength: 0)
+                    closeIcon
+                }
+            }
         }
+    }
+
+    /// Close as a 44 pt icon, for the top bar's narrowest form.
+    private var closeIcon: some View {
+        Button {
+            Haptics.shared.selection()
+            model.incomingAlert = nil
+        } label: {
+            Image(systemName: "xmark")
+                .font(.body.weight(.semibold))
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .foregroundStyle(Color.rm.textSecondary)
+                .frame(width: Metrics.minHitTarget, height: Metrics.minHitTarget)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Close")
     }
 
     // MARK: - Header
@@ -438,8 +468,7 @@ struct IncomingAlertView: View {
             }
         }
         .padding(.horizontal, Spacing.gutter)
-        // Clears the fade's feather, so the last line above the bar is never half-covered.
-        .padding(.top, Spacing.xxl)
+        .padding(.top, Spacing.m)
         .padding(.bottom, Spacing.l)
     }
 
@@ -459,31 +488,52 @@ struct IncomingAlertView: View {
             placeLine = nil
             return
         }
+        let viewer = await viewerCountry()
         if let cached = PlaceNameCache.shared.cachedPlace(for: coordinate) {
-            placeLine = Self.addressLine(cached.fullLine, city: cached.shortName)
+            placeLine = Self.addressLine(cached.fullLine, city: cached.shortName, viewerCountry: viewer)
             return
         }
         if let resolved = await PlaceNameCache.shared.resolve(for: coordinate) {
-            placeLine = Self.addressLine(resolved.fullLine, city: resolved.shortName)
+            placeLine = Self.addressLine(resolved.fullLine, city: resolved.shortName, viewerCountry: viewer)
         }
+    }
+
+    /// The country the viewer is actually in, from their own location's place name (the same cache), so a
+    /// domestic address drops its country even when the phone's locale is set to another region.
+    private func viewerCountry() async -> String? {
+        guard let own = model.location, own.isValidLocation else { return nil }
+        var place = PlaceNameCache.shared.cachedPlace(for: own)
+        if place == nil { place = await PlaceNameCache.shared.resolve(for: own) }
+        return place.flatMap { Self.country(in: $0.fullLine) }
+    }
+
+    /// The trailing country of a geocoder line, when it is one.
+    static func country(in line: String) -> String? {
+        let parts = line.components(separatedBy: ", ")
+        guard parts.count > 1, let last = parts.last,
+              Locale.Region.isoRegions.contains(where: { Locale.current.localizedString(forRegionCode: $0.identifier) == last })
+        else { return nil }
+        return last
     }
 
     /// "Coit Tower, 1 Telegraph Hill Blvd, San Francisco": the geocoder's line ends at the city (no state or
     /// postal code), and keeps the country only when it is known not to be the viewer's own: with no region
     /// on this iPhone's locale it is left out rather than shown for a likely-domestic address.
-    static func addressLine(_ line: String, city: String, viewerRegion: Locale.Region? = Locale.current.region)
-        -> String {
+    static func addressLine(_ line: String, city: String, viewerRegion: Locale.Region? = Locale.current.region,
+                            viewerCountry: String? = nil) -> String {
         func name(_ region: Locale.Region) -> String? {
             Locale.current.localizedString(forRegionCode: region.identifier)
         }
         var parts = line.components(separatedBy: ", ")
-        let country = parts.count > 1 && Locale.Region.isoRegions.contains { name($0) == parts.last }
-            ? parts.removeLast() : nil
+        let country = country(in: line)
+        if country != nil { parts.removeLast() }
         if let index = parts.lastIndex(where: { $0.localizedStandardContains(city) }) {
             parts = Array(parts[...index])
             parts[index] = city
         }
-        if let country, let viewerRegion, country != name(viewerRegion) {
+        // Where the viewer is wins over the locale's region; with neither, leave the country out.
+        let viewers = viewerCountry ?? viewerRegion.flatMap(name)
+        if let country, let viewers, country != viewers {
             parts.append(country)
         }
         return parts.joined(separator: ", ")

@@ -472,7 +472,18 @@ struct SetupView: View {
 
     /// The honest skip: it names what is still off.
     private func skipLabel(for item: ReadinessItem) -> String {
-        switch item.id {
+        // At accessibility sizes a short form that stays on one line, so the skip is never read as "Continue".
+        if dynamicTypeSize.isAccessibilitySize {
+            switch item.id {
+            case .location: return "Skip location"
+            case .notifications: return "Skip notifications"
+            case .motion: return "Skip fall detection"
+            case .sensor: return "Skip the sensor"
+            case .noContacts: return model.data.contacts.isEmpty ? "Skip the circle" : "Skip for now"
+            case .offline: return "Go on offline"
+            }
+        }
+        return switch item.id {
         case .location: "Continue without location"
         case .notifications: "Continue without notifications"
         case .motion: "Continue without fall detection"
