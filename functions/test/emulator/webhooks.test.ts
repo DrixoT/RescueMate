@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as callables from "../../src/callables";
 import { advance } from "../../src/dispatch";
-import { MINUTE } from "../../src/state";
+import { HOUR, MINUTE } from "../../src/state";
+import { sha256, ts } from "../../src/store";
 import { callStatusWebhook, messageStatusWebhook, smsReplyWebhook, voiceWebhook } from "../../src/webhooks";
 import {
-  BASE_URL, PHONES, armRequest, attempts, db, emergency, forgetReplyRoutes, twilioRequest, uid, withQuery, world,
+  BASE_URL, PHONES, armRequest, attempts, db, emergency, emergencyId, forgetReplyRoutes, twilioRequest, uid, withQuery, world,
 } from "./helpers";
 
 async function started() {
@@ -198,11 +199,30 @@ test("sharedContactReplyCannotAcknowledgeTheWrongConcurrentEmergency", async () 
   assert.equal(await responded(carol), false);
   assert.equal(await responded(dave), false, "an ambiguous reply never stops a call chain");
 
-  // Once one of them is over, the other is the only one the reply can answer.
+  // The others ending proves nothing about which text the person answered: still nobody is acknowledged.
   await callables.resolveEmergency(w.deps, carol.owner, { id: carol.id, outcome: "safe" });
   await callables.resolveEmergency(w.deps, alice.owner, { id: alice.id, outcome: "safe" });
-  assert.match(await reply(), /Dave has been told/);
-  assert.equal(await responded(dave), true);
+  assert.match(await reply(), /call the person directly/);
+  assert.equal(await responded(dave), false, "Dave's call chain keeps going");
+  await advance(w.deps, { uid: dave.owner, id: dave.id });
+  assert.equal((await attempts(dave.owner, dave.id))["call-0"]?.status, "calling");
+
+  // Routes that have expired do not count; a route list too long to read in full is ambiguous.
+  await forgetReplyRoutes();
+  const erin = await alerting("Erin");
+  const junk = (expiresAt: number) => db.collection("smsRoutes").doc().set({
+    phoneHash: sha256(PHONES[0]!), uid: uid(), emergencyId: emergencyId(), contactIndex: 0, expiresAt: ts(expiresAt),
+  });
+  await Promise.all(Array.from({ length: 50 }, () => junk(w.clock.now + HOUR)));
+  assert.match(await reply(), /call the person directly/, "51 routes: the reply cannot be placed");
+  assert.equal(await responded(erin), false);
+  await forgetReplyRoutes();
+  await alerting("Erin's twin"); // a fresh route, then make it stale
+  await Promise.all((await db.collection("smsRoutes").get()).docs.map((doc) => doc.ref.update({ expiresAt: ts(w.clock.now - 1) })));
+  const fay = await alerting("Fay");
+  await Promise.all(Array.from({ length: 60 }, () => junk(w.clock.now - MINUTE)));
+  assert.match(await reply(), /Fay has been told/, "only Fay's route is unexpired");
+  assert.equal(await responded(fay), true);
 });
 
 test("voiceProvidesLocationAndDoesNotClaimTextDeliveryWhenSMSFailed", async () => {

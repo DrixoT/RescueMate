@@ -185,7 +185,6 @@ const KEYWORDS = new Set([
 
 /** The emergency a route points at, if it is still alerting and that contact really has this phone. */
 async function liveRoute(d: WebhookDeps, route: SmsRoute, from: string) {
-  if (route.expiresAt.toMillis() < d.now()) return undefined;
   const ref = emergencyRef(d.db, route.uid, route.emergencyId);
   const attemptId = `sms-${route.contactIndex}`;
   const [emergencySnap, dispatchSnap, attemptSnap] = await d.db.getAll(ref, privateRef(ref), attemptRef(ref, attemptId));
@@ -200,8 +199,10 @@ async function liveRoute(d: WebhookDeps, route: SmsRoute, from: string) {
 /**
  * An inbound text to our number. It cannot carry a per-attempt token, so it
  * is bound by the Twilio-signed From number to the emergencies whose alert
- * text Twilio accepted for that phone. It is applied only when exactly one
- * of them is still alerting; otherwise nobody is told and the contact is
+ * text Twilio accepted for that phone in the last day. It is applied only
+ * when exactly one such route exists and its emergency is alerting: which
+ * others have ended says nothing about which text the person answered.
+ * Otherwise nobody is told, every call chain keeps going, and the contact is
  * asked to call directly. Its only effect is marking that contact reached.
  */
 export const smsReplyWebhook: Handler = async (d, req, res) => {
@@ -209,10 +210,9 @@ export const smsReplyWebhook: Handler = async (d, req, res) => {
   const from = param(req.body, "From") ?? "";
   const body = (param(req.body, "Body") ?? "").trim().toUpperCase();
   if (!/^\+[1-9]\d{6,14}$/.test(from) || KEYWORDS.has(body)) return twiml(res, messageTwiml());
-  const routes = (await smsRoutesFrom(d.db, from).get()).docs.map((doc) => doc.data() as SmsRoute);
-  const live = (await Promise.all(routes.map((route) => liveRoute(d, route, from)))).filter((hit) => hit !== undefined);
-  if (live.length > 1) return twiml(res, messageTwiml(replyAmbiguousText()));
-  const [only] = live;
+  const routes = (await smsRoutesFrom(d.db, from, d.now()).get()).docs.map((doc) => doc.data() as SmsRoute);
+  if (routes.length > 1) return twiml(res, messageTwiml(replyAmbiguousText()));
+  const only = routes[0] && await liveRoute(d, routes[0], from);
   if (!only) return twiml(res, messageTwiml());
   const { changed } = await evidence(d, only.bound, "reached");
   if (changed) logger.info("contact responding", { id: only.bound.id, attemptId: only.bound.attemptId, via: "sms" });

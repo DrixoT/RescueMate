@@ -30,7 +30,7 @@ export interface StoredAttempt extends EmergencyAttempt<Timestamp> {
 /**
  * `smsRoutes/{id}`: one emergency whose alert text Twilio accepted for this
  * phone. A phone can have several; a reply is applied only when exactly one
- * of them is still alerting.
+ * of them has not expired, whatever the others' status.
  */
 export interface SmsRoute {
   /** sha256 of the contact's E.164 phone. */
@@ -77,11 +77,13 @@ export const deletedUserRef = (db: Firestore, uid: string) => db.doc(`deletedUse
 export const endedEarlyRef = (db: Firestore, uid: string, id: string) => db.doc(`users/${uid}/private/ended-${id}`);
 export const smsRouteRef = (db: Firestore, phone: string, uid: string, id: string) =>
   db.collection("smsRoutes").doc(sha256(`${phone}|${uid}/${id}`));
-/** Every route recorded for replies from this phone. */
-export const smsRoutesFrom = (db: Firestore, phone: string) =>
-  // ponytail: a phone with more than 50 routes in a day misses the rest (the reply is then not applied, which
-  // never stops a call chain); index (phoneHash, expiresAt) and filter live ones if a contact ever has that many.
-  db.collection("smsRoutes").where("phoneHash", "==", sha256(phone)).limit(50);
+/**
+ * The unexpired routes for replies from this phone, read only far enough to
+ * tell whether there is exactly one (TTL deletion lags, so expiry is in the
+ * query). Index: smsRoutes (phoneHash, expiresAt).
+ */
+export const smsRoutesFrom = (db: Firestore, phone: string, now: number) =>
+  db.collection("smsRoutes").where("phoneHash", "==", sha256(phone)).where("expiresAt", ">", ts(now)).limit(2);
 
 /** Cloud Tasks ids are global per queue, so they are derived from owner and id together. */
 export function taskId(task: Task, name: string): string {
