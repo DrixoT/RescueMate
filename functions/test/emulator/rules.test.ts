@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { RulesTestEnvironment, assertFails, assertSucceeds, initializeTestEnvironment } from "@firebase/rules-unit-testing";
-import { collection, deleteDoc, doc, getDoc, getDocs, setDoc, updateDoc } from "firebase/firestore";
+import {
+  Timestamp, collection, deleteDoc, doc, getDoc, getDocs, serverTimestamp, setDoc, updateDoc,
+} from "firebase/firestore";
 
 let env: RulesTestEnvironment;
 const [host, port] = process.env.FIRESTORE_EMULATOR_HOST!.split(":");
@@ -130,4 +132,23 @@ test("no client creates, changes or deletes anything under emergencies/**", asyn
     await assertFails(setDoc(doc(db, "users/owner/emergencies/e1/private/dispatch"), { contacts: [] }));
     await assertFails(setDoc(doc(db, "users/owner/emergencies/e1/anything/x"), { a: 1 }));
   }
+});
+
+test("the owner may only record a signed-out session, exactly as the app writes it", async () => {
+  const db = env.authenticatedContext("owner").firestore();
+  const at = serverTimestamp();
+  const expiresAt = Timestamp.fromMillis(Date.now() + 86_400_000);
+  const path = (session: string) => doc(db, `users/owner/signedOutSessions/${session}`);
+  await assertSucceeds(setDoc(path("session_0000000001"), { at, expiresAt }));
+  await assertFails(setDoc(path("session_0000000001"), { at, expiresAt })); // no overwrite
+  await assertFails(updateDoc(path("session_0000000001"), { expiresAt }));
+  await assertFails(getDoc(path("session_0000000001")));
+  await assertFails(deleteDoc(path("session_0000000001")));
+  await assertFails(setDoc(path("session_0000000002"), { at, expiresAt, extra: 1 }));
+  await assertFails(setDoc(path("session_0000000003"), { at }));
+  await assertFails(setDoc(path("session_0000000004"), { at: Timestamp.fromMillis(1), expiresAt })); // at is the server time
+  await assertFails(setDoc(path("session_0000000005"), { at, expiresAt: "later" }));
+  await assertFails(setDoc(path("bad id"), { at, expiresAt }));
+  const stranger = env.authenticatedContext("stranger").firestore();
+  await assertFails(setDoc(doc(stranger, "users/owner/signedOutSessions/session_0000000006"), { at, expiresAt }));
 });

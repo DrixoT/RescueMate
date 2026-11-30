@@ -73,6 +73,13 @@ export const limitsRef = (db: Firestore, uid: string) => db.doc(`limits/${uid}`)
 /** Written before an account's data is erased; arming checks it in the same transaction. */
 export const deletedUserRef = (db: Firestore, uid: string) => db.doc(`deletedUsers/${uid}`);
 
+/**
+ * Created by the app at sign-out (rules allow only that), before it deletes
+ * its device: a registration for that sign-in that lands later is refused.
+ */
+export const signedOutSessionRef = (db: Firestore, uid: string, session: string) =>
+  db.doc(`users/${uid}/signedOutSessions/${session}`);
+
 /** Left when a cancel or an all-clear arrives before its own arm, so that arm alerts nobody when it lands. */
 export const endedEarlyRef = (db: Firestore, uid: string, id: string) => db.doc(`users/${uid}/private/ended-${id}`);
 export const smsRouteRef = (db: Firestore, phone: string, uid: string, id: string) =>

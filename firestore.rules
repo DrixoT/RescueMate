@@ -30,6 +30,16 @@ service cloud.firestore {
         allow read, delete: if isOwner(uid);
       }
 
+      // Created by the app at sign-out, before it deletes its device, so a
+      // registration for that sign-in landing later is refused. Create only:
+      // nobody reads, changes or removes one (TTL does, on expiresAt).
+      match /signedOutSessions/{session} {
+        allow create: if isOwner(uid) && session.matches('^[A-Za-z0-9_-]{16,64}$') &&
+          request.resource.data.keys().hasOnly(['at', 'expiresAt']) &&
+          request.resource.data.at == request.time &&
+          request.resource.data.expiresAt is timestamp;
+      }
+
       match /emergencies/{emergencyId} {
         allow read: if isOwner(uid);
         // A linked contact may fetch this one document by path once it is

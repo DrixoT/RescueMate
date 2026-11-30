@@ -4,7 +4,7 @@ import * as callables from "../../src/callables";
 import { advance } from "../../src/dispatch";
 import { readFileSync } from "node:fs";
 import { assertFails, assertSucceeds, initializeTestEnvironment } from "@firebase/rules-unit-testing";
-import { doc, getDoc } from "firebase/firestore";
+import { Timestamp, deleteDoc, doc, getDoc, serverTimestamp, setDoc } from "firebase/firestore";
 import { HttpsError } from "firebase-functions/v2/https";
 import { HOUR, MINUTE } from "../../src/state";
 import { callStatusWebhook } from "../../src/webhooks";
@@ -631,4 +631,41 @@ test("anEmergencyRequestForAnotherAccountIsRefusedBeforeAnythingIsReadOrWritten"
   await callables.armEmergency(w.deps, a, other);
   assert.equal((await callables.cancelEmergency(w.deps, a, { id: other.id, ownerUid: a })).status, "cancelled");
   await assert.rejects(callables.cancelEmergency(w.deps, a, { id: other.id, ownerUid: 7 }), refused("invalid-argument", "invalid"));
+});
+
+test("lateRegisterCommitCannotResurrectSignedOutDevice: after an ordinary sign-out", async () => {
+  const w = world();
+  const owner = uid();
+  const token = `fcm-${"s".repeat(40)}`;
+  const session = "sess_0123456789abcdef";
+  const { deviceId } = await callables.registerDevice(w.deps, owner, { platform: "ios", token, session });
+  assert.equal((await db.doc(`users/${owner}/devices/${deviceId}`).get()).get("session"), session);
+
+  // The app signs out through the real rules: the session tombstone first, then its device.
+  const [host, port] = process.env.FIRESTORE_EMULATOR_HOST!.split(":");
+  const env = await initializeTestEnvironment({
+    projectId: "demo-rescuemate",
+    firestore: { rules: readFileSync(`${__dirname}/../../../../firestore.rules`, "utf8"), host, port: Number(port) },
+  });
+  try {
+    const phone = env.authenticatedContext(owner).firestore();
+    await assertSucceeds(setDoc(doc(phone, `users/${owner}/signedOutSessions/${session}`),
+      { at: serverTimestamp(), expiresAt: Timestamp.fromMillis(Date.now() + 30 * 24 * HOUR) }));
+    await assertSucceeds(deleteDoc(doc(phone, `users/${owner}/devices/${deviceId}`)));
+  } finally {
+    await env.cleanup();
+  }
+
+  // A registration the phone gave up on (timed out) lands on the server afterwards.
+  await assert.rejects(callables.registerDevice(w.deps, owner, { platform: "ios", token, session }),
+    refused("failed-precondition", "already-ended", "This sign-in has ended."));
+  assert.equal((await db.collection(`users/${owner}/devices`).get()).size, 0, "the signed-out device stays gone");
+
+  // The next sign-in has its own session, and older apps send none.
+  await callables.registerDevice(w.deps, owner, { platform: "ios", token, session: "sess_fedcba9876543210" });
+  await callables.registerDevice(w.deps, uid(), { platform: "ios", token: `${token}2` });
+  for (const bad of ["short", "has space in it 1234", 42, "x".repeat(65)]) {
+    await assert.rejects(callables.registerDevice(w.deps, owner, { platform: "ios", token, session: bad }),
+      refused("invalid-argument", "invalid"));
+  }
 });

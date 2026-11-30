@@ -33,7 +33,8 @@
  * |                  |                     |           | For a cancel or an all-clear the server remembers the id: a later arm for it alerts nobody. |
  * | already-alerting | failed-precondition | yes       | cancelEmergency after contacts were alerted: send resolveEmergency instead. |
  * | already-ended    | failed-precondition | yes       | The emergency is resolved or cancelled (or failed, for anything but |
- * |                  |                     |           | resolveEmergency); nothing more to do. |
+ * |                  |                     |           | resolveEmergency); nothing more to do. For registerDevice: that |
+ * |                  |                     |           | session was signed out; register again only with a new session. |
  * | not-alerted      | failed-precondition | yes       | resolveEmergency while still armed: send cancelEmergency instead. |
  * | too-old          | failed-precondition | yes       | armEmergency with a deadline over 6 hours old. Start a new one. |
  * | rate-limited     | resource-exhausted  | yes       | A limit was hit. Tell the user to call their contacts or emergency services directly. |
@@ -218,6 +219,16 @@ export interface RegisterDeviceRequest {
   platform: DevicePlatform;
   /** The FCM registration token (not the raw APNs token). */
   token: string;
+  /**
+   * Optional id of this sign-in, `/^[A-Za-z0-9_-]{16,64}$/`, new for every
+   * sign-in. At sign-out the app first creates
+   * `users/{uid}/signedOutSessions/{session}` with exactly
+   * `{ at: serverTimestamp(), expiresAt: <Timestamp> }` (the only write the
+   * rules allow there), then deletes its device document. A registration for
+   * that session that reaches the server afterwards is refused as
+   * already-ended and does not recreate the device.
+   */
+  session?: string;
 }
 
 export interface RegisterDeviceResponse {

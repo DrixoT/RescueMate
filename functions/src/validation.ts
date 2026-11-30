@@ -167,10 +167,13 @@ export function resolveFrom(value: unknown): ResolveEmergencyRequest {
 }
 
 export function deviceFrom(value: unknown): RegisterDeviceRequest {
-  const { platform, token } = object(value, "request");
+  const { platform, token, session } = object(value, "request");
   if (platform !== "ios" && platform !== "android") invalid("platform");
   if (typeof token !== "string" || !/^[A-Za-z0-9_:-]{20,4096}$/.test(token)) invalid("device token");
-  return { platform, token };
+  if (session !== undefined && (typeof session !== "string" || !/^[A-Za-z0-9_-]{16,64}$/.test(session))) {
+    invalid("session");
+  }
+  return { platform, token, ...(session === undefined ? {} : { session }) };
 }
 
 export function requireEmpty(value: unknown): void {

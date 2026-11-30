@@ -9,7 +9,8 @@ import {
   ARM_LIMITS, DAY, EmergencyAction, LATE_ARM_LIMIT, Limit, MINUTE, RETENTION, TOKEN_LIMITS, admit, transition,
 } from "./state";
 import {
-  Deps, StoredEmergency, deletedUserRef, emergencyRef, endedEarlyRef, limitsRef, privateRef, sha256, sharedMedicalRef, ts,
+  Deps, StoredEmergency, deletedUserRef, emergencyRef, endedEarlyRef, limitsRef, privateRef, sha256, sharedMedicalRef,
+  signedOutSessionRef, ts,
 } from "./store";
 import {
   armFrom, deviceFrom, idFrom, locationFrom, refuse, requireEmpty, requireOwner, resolveFrom,
@@ -262,16 +263,20 @@ export async function resolveEmergency(d: Deps, uid: string, data: unknown): Pro
 }
 
 export async function registerDevice(d: Deps, uid: string, data: unknown): Promise<RegisterDeviceResponse> {
-  const { platform, token } = deviceFrom(data);
+  const { platform, token, session } = deviceFrom(data);
   const deviceId = sha256(token).slice(0, 40);
   const mine = d.db.doc(`users/${uid}/devices/${deviceId}`);
   // A token belongs to one install; drop it from any account it was on before.
   const elsewhere = await d.db.collectionGroup("devices").where("token", "==", token).get();
   await d.db.runTransaction(async (tx) => {
-    // Read in this transaction, so a registration racing deleteMyData is either erased by it or refused here.
-    refuseIfErasing(await tx.get(deletedUserRef(d.db, uid)), d.now());
+    // Read in this transaction, so a registration racing deleteMyData or its own sign-out is either
+    // removed by it or refused here.
+    const [barrier, signedOut] = await tx.getAll(deletedUserRef(d.db, uid),
+      ...(session ? [signedOutSessionRef(d.db, uid, session)] : []));
+    refuseIfErasing(barrier!, d.now());
+    if (signedOut?.exists) refuse("failed-precondition", "already-ended", "This sign-in has ended.");
     for (const doc of elsewhere.docs) if (doc.ref.path !== mine.path) tx.delete(doc.ref);
-    tx.set(mine, { platform, token, updatedAt: ts(d.now()) });
+    tx.set(mine, { platform, token, updatedAt: ts(d.now()), ...(session ? { session } : {}) });
   });
   return { deviceId };
 }
