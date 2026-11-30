@@ -641,7 +641,7 @@ test("lateRegisterCommitCannotResurrectSignedOutDevice: after an ordinary sign-o
   const owner = uid();
   const token = `fcm-${"s".repeat(40)}`;
   const session = "sess_0123456789abcdef";
-  const { deviceId } = await callables.registerDevice(w.deps, owner, { platform: "ios", token, session });
+  const { deviceId } = await callables.registerDevice(w.deps, owner, { platform: "ios", token, session, ownerUid: owner });
   assert.equal((await db.doc(`users/${owner}/devices/${deviceId}`).get()).get("session"), session);
 
   // The app signs out through the real rules: the session tombstone first, then its device.
@@ -660,17 +660,50 @@ test("lateRegisterCommitCannotResurrectSignedOutDevice: after an ordinary sign-o
   }
 
   // A registration the phone gave up on (timed out) lands on the server afterwards.
-  await assert.rejects(callables.registerDevice(w.deps, owner, { platform: "ios", token, session }),
+  await assert.rejects(callables.registerDevice(w.deps, owner, { platform: "ios", token, session, ownerUid: owner }),
     refused("failed-precondition", "already-ended", "This sign-in has ended."));
   assert.equal((await db.collection(`users/${owner}/devices`).get()).size, 0, "the signed-out device stays gone");
 
   // The next sign-in has its own session, and older apps send none.
-  await callables.registerDevice(w.deps, owner, { platform: "ios", token, session: "sess_fedcba9876543210" });
+  await callables.registerDevice(w.deps, owner, { platform: "ios", token, session: "sess_fedcba9876543210", ownerUid: owner });
   await callables.registerDevice(w.deps, uid(), { platform: "ios", token: `${token}2` });
   for (const bad of ["short", "has space in it 1234", 42, "x".repeat(65)]) {
-    await assert.rejects(callables.registerDevice(w.deps, owner, { platform: "ios", token, session: bad }),
+    await assert.rejects(callables.registerDevice(w.deps, owner, { platform: "ios", token, session: bad, ownerUid: owner }),
       refused("invalid-argument", "invalid"));
   }
+});
+
+test("registerDeviceRefusesARegistrationMeantForAnotherAccount", async () => {
+  const w = world();
+  const [a, b] = [uid(), uid()];
+  const token = `fcm-${"o".repeat(40)}`;
+  const { deviceId } = await callables.registerDevice(w.deps, a,
+    { platform: "ios", token, session: "sess_aaaaaaaaaaaaaaaa", ownerUid: a });
+
+  // The phone meant this for A, but the SDK attached B's credential: refused before any read or write.
+  const sealed = dbWith(Object.fromEntries(["collection", "collectionGroup", "doc", "getAll", "runTransaction", "batch"]
+    .map((key) => [key, () => { throw new Error(`touched the database via ${key}`); }])));
+  await assert.rejects(callables.registerDevice({ ...w.deps, db: sealed }, b,
+    { platform: "ios", token, session: "sess_bbbbbbbbbbbbbbbb", ownerUid: a }), refused("failed-precondition", "wrong-account"));
+  await assert.rejects(callables.registerDevice(w.deps, b,
+    { platform: "ios", token, session: "sess_bbbbbbbbbbbbbbbb", ownerUid: a }), refused("failed-precondition", "wrong-account"));
+  assert.equal((await db.doc(`users/${a}/devices/${deviceId}`).get()).exists, true, "A's device is not deleted");
+  assert.equal((await db.collection(`users/${b}/devices`).get()).size, 0, "nothing is written for B");
+
+  // The modern contract (a session) must say whose sign-in it is.
+  await assert.rejects(callables.registerDevice(w.deps, b, { platform: "ios", token, session: "sess_bbbbbbbbbbbbbbbb" }),
+    refused("invalid-argument", "invalid"));
+  await assert.rejects(callables.registerDevice(w.deps, b,
+    { platform: "ios", token, session: "sess_bbbbbbbbbbbbbbbb", ownerUid: 7 }), refused("invalid-argument", "invalid"));
+  assert.equal((await db.doc(`users/${a}/devices/${deviceId}`).get()).exists, true);
+  assert.equal((await db.collection(`users/${b}/devices`).get()).size, 0);
+
+  // Older apps send neither, and behave as before: the token moves to the caller.
+  await callables.registerDevice(w.deps, b, { platform: "ios", token });
+  assert.equal((await db.doc(`users/${a}/devices/${deviceId}`).get()).exists, false);
+  assert.equal((await db.doc(`users/${b}/devices/${deviceId}`).get()).exists, true);
+  await callables.registerDevice(w.deps, a, { platform: "ios", token, ownerUid: a });
+  assert.equal((await db.doc(`users/${a}/devices/${deviceId}`).get()).exists, true);
 });
 
 test("everyStoredLocationCarriesWhenTheServerAcceptedThatFix", async () => {

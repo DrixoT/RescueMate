@@ -44,19 +44,17 @@ export function idFrom(value: unknown): string {
 }
 
 /**
- * Refuses an emergency request the phone meant for another account: the
- * Firebase SDK fetches its credential after the app checked who is signed
- * in, so a switch in between would otherwise act as the wrong person.
- * Absent (older apps): nothing to check.
+ * Refuses a request the phone meant for another account: the Firebase SDK
+ * fetches its credential after the app checked who is signed in, so a switch
+ * in between would otherwise act as the wrong person. Absent (older apps):
+ * nothing to check.
  */
-export function requireOwner(value: unknown, uid: string): void {
+export function requireOwner(value: unknown, uid: string,
+  message = "This emergency belongs to another account. Sign in with that account to send it."): void {
   const { ownerUid } = object(value, "request");
   if (ownerUid === undefined) return;
   if (typeof ownerUid !== "string") invalid("ownerUid");
-  if (ownerUid !== uid) {
-    refuse("failed-precondition", "wrong-account",
-      "This emergency belongs to another account. Sign in with that account to send it.");
-  }
+  if (ownerUid !== uid) refuse("failed-precondition", "wrong-account", message);
 }
 
 export function isUid(value: unknown): value is string {
@@ -167,12 +165,14 @@ export function resolveFrom(value: unknown): ResolveEmergencyRequest {
 }
 
 export function deviceFrom(value: unknown): RegisterDeviceRequest {
-  const { platform, token, session } = object(value, "request");
+  const { platform, token, session, ownerUid } = object(value, "request");
   if (platform !== "ios" && platform !== "android") invalid("platform");
   if (typeof token !== "string" || !/^[A-Za-z0-9_:-]{20,4096}$/.test(token)) invalid("device token");
   if (session !== undefined && (typeof session !== "string" || !/^[A-Za-z0-9_-]{16,64}$/.test(session))) {
     invalid("session");
   }
+  // Apps that send a session are new enough to say whose sign-in it is.
+  if (session !== undefined && typeof ownerUid !== "string") invalid("ownerUid");
   return { platform, token, ...(session === undefined ? {} : { session }) };
 }
 

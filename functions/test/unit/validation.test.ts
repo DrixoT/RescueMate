@@ -82,6 +82,9 @@ test("arm drops unusable sensor locations instead of failing the alarm", () => {
 test("device tokens are bounded and platform is closed", () => {
   assert.deepEqual(deviceFrom({ platform: "ios", token: "a".repeat(40) }), { platform: "ios", token: "a".repeat(40) });
   assert.throws(() => deviceFrom({ platform: "web", token: "a".repeat(40) }));
+  assert.throws(() => deviceFrom({ platform: "ios", token: "a".repeat(40), session: "s".repeat(16) }), "a session needs its owner");
+  assert.deepEqual(deviceFrom({ platform: "ios", token: "a".repeat(40), session: "s".repeat(16), ownerUid: "u" }),
+    { platform: "ios", token: "a".repeat(40), session: "s".repeat(16) });
   assert.throws(() => deviceFrom({ platform: "ios", token: "short" }));
   assert.throws(() => deviceFrom({ platform: "ios", token: "a".repeat(30) + "<x>" }));
 });

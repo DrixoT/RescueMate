@@ -41,8 +41,10 @@
  * | unavailable      | unavailable         | no        | A provider is down (voice assistant), or the account could not be |
  * |                  |                     |           | checked (registerDevice, getConversationToken, deleteMyData; arm and |
  * |                  |                     |           | alertNow never wait on that check). Retry later. |
- * | wrong-account    | failed-precondition | no        | An emergency request whose ownerUid is not the signed-in account. |
- * |                  |                     |           | Nothing was read or written. Sign in as that account and retry. |
+ * | wrong-account    | failed-precondition | no        | An emergency request or registerDevice whose ownerUid is not the |
+ * |                  |                     |           | signed-in account. Nothing was read or written. Sign in as that |
+ * |                  |                     |           | account and retry; a registration for an account no longer signed |
+ * |                  |                     |           | in is dropped. |
  * | internal         | internal            | no        | A server fault. Retry with the same id. |
  */
 export type ErrorReason =
@@ -226,6 +228,13 @@ export type DevicePlatform = "ios" | "android";
  * account before is moved to the caller.
  */
 export interface RegisterDeviceRequest {
+  /**
+   * The uid of the account the phone is registering for, as it saw it when
+   * it made the request. Required with `session`. When present and not the
+   * uid of the credential the call actually carried, the call is refused as
+   * wrong-account before anything is read or written.
+   */
+  ownerUid?: string;
   platform: DevicePlatform;
   /** The FCM registration token (not the raw APNs token). */
   token: string;
