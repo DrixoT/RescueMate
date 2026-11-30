@@ -37,7 +37,7 @@ struct DesignSystemGallery: View {
 
     private static let alertingContacts: [(name: String, relationship: String, status: ContactAlertStatus)] = [
         ("Maya Patel", "Sister", .calling),
-        ("David Chen", "Partner", .reached),
+        ("David Chen", "Partner", .responded),
         ("Elena Morales", "Neighbor", .texted),
         ("Tomas Novak", "Friend", .queued),
         ("Nadia Okafor", "Colleague", .failed),

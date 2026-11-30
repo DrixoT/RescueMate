@@ -304,10 +304,12 @@ struct AlertingView: View {
             TelemetryLabel("Contacts", color: Color.rm.textSecondary)
 
             GlassCard(padding: Spacing.l) {
+                // Ticks so "responded · 2 min ago" stays true while the screen is open.
+                TimelineView(.periodic(from: .now, by: 30)) { context in
                 VStack(spacing: 0) {
                     ForEach(Array(model.data.contacts.enumerated()), id: \.element.id) { index, contact in
                         let attempt = attemptByContactID[contact.id]
-                        let mapped = mapStatus(attempt?.status)
+                        let mapped = mapStatus(attempt, now: context.date)
 
                         ContactRow(
                             name: contact.name,
@@ -323,16 +325,22 @@ struct AlertingView: View {
                         }
                     }
                 }
+                }
             }
         }
     }
 
-    private func mapStatus(_ status: ContactAttempt.Status?) -> (status: ContactAlertStatus, detail: String?) {
-        guard let status else { return (.queued, nil) }
-        switch status {
+    /// A response (they pressed 1 or replied) is its own fact and wins over where the call or text stands:
+    /// the row says they responded, and when.
+    private func mapStatus(_ attempt: ContactAttempt?, now: Date) -> (status: ContactAlertStatus, detail: String?) {
+        guard let attempt else { return (.queued, nil) }
+        if let respondedAt = attempt.respondedAt {
+            return (.responded, sentAgo(respondedAt, now: now).capitalizedFirst)
+        }
+        switch attempt.status {
         case .queued: return (.queued, nil)
         case .calling: return (.calling, nil)
-        case .reached: return (.reached, nil)
+        case .reached: return (.responded, nil)
         case .texted: return (.texted, nil)
         case .failed(let reason):
             let trimmed = reason.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -494,7 +502,10 @@ struct AlertingView: View {
         } failedActions: { contact, leads in
             VStack(spacing: Spacing.s) {
                 directCallButton(for: contact, isPrimary: leads)
-                directTextButton(to: contact) { safeMessageBody }
+                // No "Text" for a number that can't receive texts.
+                if allClearReceipts.first(where: { $0.contact?.id == contact.id })?.canText ?? true {
+                    directTextButton(to: contact) { safeMessageBody }
+                }
             }
         } actions: {
             if offersDirectText {
@@ -515,7 +526,7 @@ struct AlertingView: View {
     // MARK: - Helpers
 
     private func syncReachedHaptics(attempts: [ContactAttempt], announce: Bool) {
-        for attempt in attempts where attempt.status == .reached {
+        for attempt in attempts where attempt.hasResponded || attempt.status == .reached {
             guard !reachedContactIDs.contains(attempt.contactID) else { continue }
             reachedContactIDs.insert(attempt.contactID)
             if announce {
@@ -523,7 +534,7 @@ struct AlertingView: View {
                 if let contact = model.data.contacts.first(where: { $0.id == attempt.contactID }) {
                     UIAccessibility.post(
                         notification: .announcement,
-                        argument: "\(EmergencyHelpers.firstName(of: contact.name)) was reached."
+                        argument: "\(EmergencyHelpers.firstName(of: contact.name)) responded."
                     )
                 }
             }
@@ -620,4 +631,9 @@ struct AlertingView: View {
     AlertingView()
         .previewApp(.alerting)
         .environment(\.dynamicTypeSize, .accessibility3)
+}
+
+private extension String {
+    /// "just now" → "Just now", for a phrase that starts a line.
+    var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
 }

@@ -238,6 +238,26 @@ struct EmergencyCallButton: View {
 
 // MARK: - Resolved Emergency
 
+extension AllClearReceipt {
+    /// The reasons the server gives for a number it cannot use (`failureReason` in functions/src/state.ts).
+    private static let invalidNumber = "This phone number is not valid."
+    private static let cannotReceiveTexts = "This number cannot receive texts."
+
+    private var failureReason: String? {
+        if case .failed(let reason) = state { reason } else { nil }
+    }
+
+    /// A failed all-clear the person can follow up by calling: a number the phone can dial that the server
+    /// didn't reject as invalid.
+    var canCall: Bool {
+        guard let phone = contact?.phone, EmergencyHelpers.phoneURL(for: phone) != nil else { return false }
+        return failureReason != Self.invalidNumber
+    }
+
+    /// And by texting: not a number that can't receive texts.
+    var canText: Bool { canCall && failureReason != Self.cannotReceiveTexts }
+}
+
 extension ResolutionDelivery {
     /// The resolved screen's Eclipse: green only for a fully delivered outcome (a text that failed keeps it
     /// from green), amber while the person still has something to do (retrying, refused, a failed text),
@@ -381,7 +401,9 @@ struct ResolvedCopy: Equatable {
             if case .failed = $0.state { true } else { false }
         }
         if !failed.isEmpty {
-            return "\(allClearNames(failed)) didn't get the text. Call or text them so they don't worry."
+            // Only promise a follow-up the person's details allow.
+            let followUp = failed.contains(where: \.canCall) ? " Call or text them so they don't worry." : ""
+            return "\(allClearNames(failed)) didn't get the text.\(followUp)"
         }
         guard !awaitsRecipients, !receipts.isEmpty, receipts.allSatisfy({ $0.state == .sent }) else {
             return "Everyone who was alerted is being texted that you're OK."
@@ -566,9 +588,11 @@ struct ResolvedEmergencyView<Actions: View, FailedActions: View>: View {
         reduceMotion ? .opacity : .opacity.combined(with: .offset(y: Motion.staggerRise))
     }
 
+    /// The people whose all-clear failed and who can still be called: the ones the screen offers a follow-up
+    /// for. Someone with no usable number is named in the copy and offered nothing it can't do.
     private var failedContacts: [EmergencyContact] {
         receipts.compactMap { receipt in
-            if case .failed = receipt.state { receipt.contact } else { nil }
+            if case .failed = receipt.state, receipt.canCall { receipt.contact } else { nil }
         }
     }
 }
