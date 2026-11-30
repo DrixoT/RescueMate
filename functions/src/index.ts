@@ -11,9 +11,9 @@ import { onSchedule } from "firebase-functions/v2/scheduler";
 import { onTaskDispatched } from "firebase-functions/v2/tasks";
 import type { Response } from "express";
 import * as callables from "./callables";
-import { DispatchDeps, TICK, advance } from "./dispatch";
+import { DispatchDeps, TASK_TIMEOUT, TICK, advance } from "./dispatch";
 import { elevenLabsToken, fcmPush, twilioTelephony } from "./providers";
-import { accountIsLive } from "./state";
+import { SECOND, accountIsLive } from "./state";
 import { Deps, Schedule, Task, taskId } from "./store";
 import { isEmergencyId, isUid } from "./validation";
 import {
@@ -72,20 +72,23 @@ const live: callables.AccountCheck = async (uid, authTime) => {
 
 /**
  * Auth, App Check and error hygiene shared by every callable. `spends`
- * callables (provider cost, devices, deletion) also need a live account.
- * Cancel, resolve and location only stop, calm or update the caller's own
- * emergency, so they never wait on that check.
+ * callables (provider cost, devices, deletion) also need a live account;
+ * only an `alarm` goes through while Auth cannot answer. Cancel, resolve and
+ * location only stop, calm or update the caller's own emergency, so they
+ * never wait on that check.
  */
 function callable<T>(handler: (uid: string, data: unknown) => Promise<T>,
-  { secrets = [], spends = false }: { secrets?: ReturnType<typeof defineSecret>[]; spends?: boolean } = {}) {
+  { secrets = [], spends = false, alarm = false }:
+    { secrets?: ReturnType<typeof defineSecret>[]; spends?: boolean; alarm?: boolean } = {}) {
   // App Check is checked in the handler rather than the options so the parameter can turn it off at runtime.
   return onCall({ secrets, enforceAppCheck: false },
-    (request) => callables.guarded(request, ENFORCE_APP_CHECK.value(), handler, spends ? live : undefined));
+    (request) => callables.guarded(request, ENFORCE_APP_CHECK.value(), handler, spends ? live : undefined, alarm));
 }
 
-export const armEmergency = callable((uid, data) => callables.armEmergency(deps(), uid, data), { spends: true });
+const alarm = { spends: true, alarm: true };
+export const armEmergency = callable((uid, data) => callables.armEmergency(deps(), uid, data), alarm);
 export const cancelEmergency = callable((uid, data) => callables.cancelEmergency(deps(), uid, data));
-export const alertNow = callable((uid, data) => callables.alertNow(deps(), uid, data), { spends: true });
+export const alertNow = callable((uid, data) => callables.alertNow(deps(), uid, data), alarm);
 export const updateEmergencyLocation = callable((uid, data) => callables.updateEmergencyLocation(deps(), uid, data));
 export const resolveEmergency = callable((uid, data) => callables.resolveEmergency(deps(), uid, data));
 export const registerDevice = callable((uid, data) => callables.registerDevice(deps(), uid, data), { spends: true });
@@ -108,7 +111,7 @@ export const deleteMyData = callable(async (uid, data) => {
 export const dispatchEmergency = onTaskDispatched<Task>({
   retryConfig: { maxAttempts: 20, minBackoffSeconds: 5, maxBackoffSeconds: 60 },
   rateLimits: { maxConcurrentDispatches: 100 },
-  timeoutSeconds: 300,
+  timeoutSeconds: TASK_TIMEOUT / SECOND,
   secrets: [TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM_NUMBER],
 }, async (request) => {
   const { uid, id } = request.data ?? {};

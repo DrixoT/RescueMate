@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { getApps, initializeApp } from "firebase-admin/app";
-import { getFirestore } from "firebase-admin/firestore";
+import { Firestore, getFirestore } from "firebase-admin/firestore";
 import twilio from "twilio";
 import type { Request } from "firebase-functions/v2/https";
 import type { Response } from "express";
@@ -15,6 +15,17 @@ if (!process.env.FIRESTORE_EMULATOR_HOST) {
 }
 if (!getApps().length) initializeApp({ projectId: "demo-rescuemate" });
 export const db = getFirestore();
+
+/** The test database with some of its methods replaced, to stall or kill a worker at an exact point. */
+export function dbWith(overrides: Partial<Record<keyof Firestore, unknown>>): Firestore {
+  return new Proxy(db, {
+    get(target, key) {
+      if (key in overrides) return overrides[key as keyof Firestore];
+      const value = Reflect.get(target, key, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
 
 export const AUTH_TOKEN = "test-auth-token";
 export const BASE_URL = "https://webhooks.test";
@@ -146,6 +157,19 @@ export async function forgetReplyRoutes() {
 export async function attempts(owner: string, id: string) {
   const snap = await db.collection(`users/${owner}/emergencies/${id}/attempts`).get();
   return Object.fromEntries(snap.docs.map((doc) => [doc.id, doc.data()]));
+}
+
+/** What AllClearProgress on the phone reads: nothing still owed, and whether anyone was told. */
+export function phoneProgress(stored: Record<string, Record<string, unknown>>) {
+  const values = Object.values(stored);
+  const cleared = new Set(values.filter((a) => a.purpose === "allClear").map((a) => a.contactIndex));
+  return {
+    awaitsRecipients: values.some((a) => a.purpose === "alert" && a.status !== "failed" && !cleared.has(a.contactIndex)),
+    hadNobodyToTell: cleared.size === 0,
+    allTerminal: values.every((a) => a.status !== "queued" || (a.channel === "push" && a.submitted === true)),
+    /** Claims nobody has answered for: the phone would show these as still sending. */
+    unanswered: Object.keys(stored).filter((id) => stored[id]!.status === "queued" && !stored[id]!.submitted),
+  };
 }
 
 export async function emergency(owner: string, id: string) {

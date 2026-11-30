@@ -59,8 +59,16 @@ export interface DispatchDeps extends Deps {
   sleep: (ms: number) => Promise<void>;
 }
 
-/** Longer than one provider request with all its in-task retries. */
+/** Longer than one provider request with all its in-task retries: after it, a send is tried again. */
 export const GRACE = 90 * SECOND;
+/** How long Cloud Tasks lets one dispatch run (timeoutSeconds in index.ts). */
+export const TASK_TIMEOUT = 5 * MINUTE;
+/**
+ * The all-clear waits this long for an alert claim, longer than the claiming
+ * task can live, so a slow worker (FCM's own retries honour Retry-After for
+ * up to a minute each) can never send its alert after the all-clear.
+ */
+const LEASE = TASK_TIMEOUT + MINUTE;
 export const TICK = MINUTE;
 /** A send still unsettled after this (its callbacks lost) is looked up at the provider by SID. */
 const STALE = { call: 6 * MINUTE, sms: 2 * MINUTE };
@@ -227,15 +235,40 @@ function ackOwner(run: Run): Promise<boolean> {
  */
 function allClear(run: Run): Promise<boolean>[] {
   const now = run.d.now();
-  return run.dispatch.contacts.flatMap((contact, contactIndex) => {
-    const alerts = ["sms", "call", "push"].flatMap((channel) => run.attempts.get(`${channel}-${contactIndex}`) ?? []);
-    if (alerts.some((attempt) => inFlight(attempt, now))) return [Promise.resolve(true)];
+  return run.dispatch.contacts.map(async (contact, contactIndex) => {
+    const ids = ["sms", "call", "push"].map((channel) => `${channel}-${contactIndex}`);
+    if (ids.some((id) => inFlight(run.attempts.get(id), now))) return true;
+    // No alert can start any more: a claim nobody answered for is finished now, so nothing waits on it.
+    const alerts = await Promise.all(ids.flatMap((id) => {
+      const attempt = run.attempts.get(id);
+      return !attempt ? [] : [unconfirmed(attempt) ? abandon(run, id, attempt) : attempt];
+    }));
     const alerted = alerts.some((attempt) => (attempt.submitted && attempt.status !== "failed") || mayHaveSent(attempt));
-    if (!alerted || !isDialable(contact.phone)) return [];
+    if (!alerted || !isDialable(contact.phone)) return false;
     const id = `clear-${contactIndex}`;
-    return [ensureSent(run, id, { contactIndex, channel: "sms", purpose: "allClear" }, "resolved",
+    return ensureSent(run, id, { contactIndex, channel: "sms", purpose: "allClear" }, "resolved",
       (token) => run.d.telephony.sms(contact.phone, allClearText(run.emergency.person.name),
-        webhookUrl(run, "twilioMessageStatus", id, token)))];
+        webhookUrl(run, "twilioMessageStatus", id, token)));
+  });
+}
+
+/** The update that finishes a claim that sent nothing more; `prior` is whether an earlier send of it may have gone. */
+function notSent(prior: boolean, now: number) {
+  return {
+    status: "failed" as const, failureReason: prior ? UNCONFIRMED : NOT_SENT, submitted: true, uncertain: prior,
+    claimedAt: 0, updatedAt: ts(now),
+  };
+}
+
+/** Finishes an unanswered alert claim whose worker can no longer send, unless something answered it meanwhile. */
+async function abandon(run: Run, attemptId: string, seen: StoredAttempt): Promise<StoredAttempt> {
+  const ref = attemptRef(run.ref, attemptId);
+  return run.d.db.runTransaction(async (tx) => {
+    const current = (await tx.get(ref)).data() as StoredAttempt | undefined;
+    if (!current || !unconfirmed(current) || current.claimedAt !== seen.claimedAt) return current ?? seen;
+    const patch = notSent(mayHaveSent(current), run.d.now());
+    tx.update(ref, patch);
+    return { ...current, ...patch };
   });
 }
 
@@ -249,8 +282,8 @@ function mayHaveSent(attempt: StoredAttempt): boolean {
 }
 
 /** A claimed send whose worker may still be talking to the provider. */
-function inFlight(attempt: StoredAttempt, now: number): boolean {
-  return unconfirmed(attempt) && attempt.claimedAt > 0 && now - attempt.claimedAt < GRACE;
+function inFlight(attempt: StoredAttempt | undefined, now: number): boolean {
+  return !!attempt && unconfirmed(attempt) && attempt.claimedAt > 0 && now - attempt.claimedAt < LEASE;
 }
 
 interface Claim {
@@ -290,22 +323,19 @@ async function claim(
 }
 
 /**
- * Before a retry: marks the attempt uncertain again if it is still this
- * claim's and still wanted. Otherwise nothing more is sent, and a claim the
- * emergency has moved past is recorded as not sent so nothing waits on it.
+ * Right before a request goes out (a retry, or a push): marks the attempt
+ * uncertain if it is still this claim's and still wanted. Otherwise nothing
+ * more is sent, and a claim the emergency has moved past is recorded as not
+ * sent so nothing waits on it.
  */
-async function resume(run: Run, attemptId: string, required: EmergencyStatus, token: string): Promise<boolean> {
+async function resume(run: Run, attemptId: string, required: EmergencyStatus, claimed: Claim): Promise<boolean> {
   const ref = attemptRef(run.ref, attemptId);
   return run.d.db.runTransaction(async (tx) => {
     const [emergencySnap, attemptSnap] = await tx.getAll(run.ref, ref);
     const attempt = attemptSnap!.data() as StoredAttempt | undefined;
-    if (!attempt || attempt.tokenHash !== sha256(token) || !unconfirmed(attempt)) return false;
+    if (!attempt || attempt.tokenHash !== sha256(claimed.token) || !unconfirmed(attempt)) return false;
     const wanted = (emergencySnap!.data() as StoredEmergency | undefined)?.status === required;
-    // `uncertain` here is what it was before this claim: an earlier send of this attempt may have gone.
-    tx.update(ref, wanted ? { uncertain: true } : {
-      status: "failed", failureReason: attempt.uncertain ? UNCONFIRMED : NOT_SENT, submitted: true, claimedAt: 0,
-      updatedAt: ts(run.d.now()),
-    });
+    tx.update(ref, wanted ? { uncertain: true } : notSent(claimed.prior, run.d.now()));
     return wanted;
   });
 }
@@ -327,6 +357,8 @@ async function record(run: Run, attemptId: string, patch: Evidence,
 interface Evidence {
   status?: AttemptStatus; providerSid?: string; failureReason?: string; submitted?: boolean; claimedAt?: number;
   uncertain?: boolean;
+  /** This claim certainly sent nothing, so it does not count toward MAX_SENDS. */
+  unsent?: boolean;
 }
 
 /** The update that applies `patch` to `current`; shared with the webhooks. */
@@ -336,6 +368,7 @@ export function applyEvidence(current: StoredAttempt, patch: Evidence, now: numb
   if (patch.submitted !== undefined) next.submitted = patch.submitted;
   if (patch.claimedAt !== undefined) next.claimedAt = patch.claimedAt;
   if (patch.uncertain !== undefined) next.uncertain = patch.uncertain;
+  if (patch.unsent) next.sends = Math.max(0, current.sends - 1);
   if (patch.providerSid && !current.providerSid) next.providerSid = patch.providerSid;
   if (status === "failed" && current.status !== "failed") {
     next.failureReason = patch.failureReason ?? failureReason(current.channel);
@@ -358,7 +391,7 @@ async function withRetry(run: Run, attemptId: string, required: EmergencyStatus,
     // Certainly not accepted: that request sent nothing.
     await record(run, attemptId, { uncertain: claimed.prior });
     await run.d.sleep(delay);
-    if (!(await resume(run, attemptId, required, claimed.token))) return undefined;
+    if (!(await resume(run, attemptId, required, claimed))) return undefined;
     result = await send(claimed.token);
   }
   return result;
@@ -414,8 +447,9 @@ async function ensureSent(
     return false;
   }
   logger.warn("send unconfirmed", { id: run.task.id, attemptId, kind: result.kind, code: result.code });
-  // Certainly-not-sent can go again on the next run; maybe-sent waits out GRACE.
-  if (result.kind === "retryable") await record(run, attemptId, { claimedAt: 0 });
+  // Certainly-not-sent goes again on the next run, as often as the window allows: it cannot duplicate.
+  // Maybe-sent waits out GRACE and counts toward MAX_SENDS.
+  if (result.kind === "retryable") await record(run, attemptId, { claimedAt: 0, uncertain: claimed.prior, unsent: true });
   return true;
 }
 
@@ -438,10 +472,13 @@ async function ensurePushed(
     });
     return false;
   }
+  // A resolve may have landed since the claim: nothing may be pushed after it.
+  if (!(await resume(run, attemptId, "alerting", claimed))) return false;
   let outcome;
   try {
     outcome = await run.d.push.send(devices.map((doc) => doc.get("token") as string), message);
   } catch (error) {
+    // FCM may have taken it: this claim stays maybe-sent and counts toward MAX_SENDS.
     logger.warn("push unconfirmed", { id: run.task.id, attemptId });
     await record(run, attemptId, { claimedAt: 0 });
     return true;

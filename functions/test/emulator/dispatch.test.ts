@@ -4,7 +4,7 @@ import * as callables from "../../src/callables";
 import { DISPATCH_WINDOW, GRACE, advance } from "../../src/dispatch";
 import { MINUTE } from "../../src/state";
 import { callStatusWebhook, messageStatusWebhook, voiceWebhook } from "../../src/webhooks";
-import { PHONES, armRequest, attempts, db, emergency, twilioRequest, uid, world } from "./helpers";
+import { PHONES, armRequest, attempts, db, dbWith, emergency, phoneProgress, twilioRequest, uid, world } from "./helpers";
 
 async function alerting(w: ReturnType<typeof world>, overrides: Record<string, unknown> = {}) {
   const owner = uid();
@@ -336,14 +336,135 @@ test("resolveDuringProviderBackoffCannotSendAnAlertAfterAllClear: worker death",
   await assert.rejects(advance(w.deps, task));
   w.deps.sleep = async () => undefined;
   await advance(w.deps, task);
+  w.clock.tick(GRACE);
+  await advance(w.deps, task);
+  assert.deepEqual(alertsPrecedeAllClears(w, PHONES[1]!), ["alert"], "the dead worker's claim is waited out past GRACE");
+  // Its claim is given up once the task that made it can no longer be running.
   for (let i = 0; i < 3; i++) {
-    w.clock.tick(GRACE);
+    w.clock.tick(2 * MINUTE);
     await advance(w.deps, task);
   }
   assert.deepEqual(w.telephony.to(PHONES[0]!, "sms").map((s) => s.body), [],
     "no alert reached contact 0, so neither the alert nor an all-clear goes to them");
   assert.deepEqual(alertsPrecedeAllClears(w, PHONES[1]!), ["alert", "clear"], "a send that may have landed is followed by the all-clear");
   assert.deepEqual(alertsPrecedeAllClears(w, PHONES[2]!), ["alert", "clear"]);
+
+  // The dead worker's claims are finished, so the phone stops showing them as still being sent.
+  for (const sent of w.telephony.accepted) w.telephony.statuses.set(sent.sid, "delivered");
+  for (let i = 0; i < 3; i++) {
+    w.clock.tick(3 * MINUTE);
+    await advance(w.deps, task);
+  }
+  const a = await attempts(owner, request.id);
+  assert.equal(a["sms-0"]?.status, "failed");
+  assert.equal(a["sms-0"]?.failureReason, "Not sent, because you marked yourself safe first.");
+  assert.equal(a["sms-1"]?.status, "failed", "a claim that may have gone is finished as unconfirmed");
+  assert.equal(a["sms-1"]?.failureReason, "We could not confirm this went through.");
+  const progress = phoneProgress(a);
+  assert.equal(progress.awaitsRecipients, false);
+  assert.deepEqual(progress.unanswered, []);
+  assert.equal((await emergency(owner, request.id))?.nextCheckAt, undefined, "nothing waits");
+});
+
+test("aPushWorkerOutlivingGraceCannotLandAfterTheAllClear", async () => {
+  const w = world();
+  const linked = uid();
+  await db.doc(`users/${linked}/devices/d1`).set({ platform: "ios", token: "tok-live-0000000000000000" });
+  w.telephony.script = (channel) => (channel === "call" ? { ok: false, kind: "rejected", code: 21215 } : undefined);
+  const events: string[] = [];
+  const realSms = w.telephony.sms.bind(w.telephony);
+  w.telephony.sms = async (to, body, url) => {
+    if (to === PHONES[0]) events.push(/safe/.test(body) ? "clear sms" : "alert sms");
+    return realSms(to, body, url);
+  };
+  let release!: () => void;
+  let entered!: () => void;
+  const inSend = new Promise<void>((resolve) => (entered = resolve));
+  w.push.send = async (tokens, message) => {
+    entered();
+    // FCM's own retries honour Retry-After for up to a minute each.
+    await new Promise<void>((resolve) => (release = resolve));
+    events.push("alert push");
+    w.push.sent.push({ tokens, message });
+    return { sent: tokens.length, invalid: [] };
+  };
+  const owner = uid();
+  const request = armRequest(w.clock);
+  request.contacts[0] = { ...request.contacts[0]!, uid: linked } as typeof request.contacts[number];
+  await callables.armEmergency(w.deps, owner, request);
+  w.clock.tick(2 * MINUTE);
+  const task = { uid: owner, id: request.id };
+  const slow = advance(w.deps, task);
+  await inSend;
+  await callables.resolveEmergency(w.deps, owner, { id: request.id, outcome: "safe" });
+  w.clock.tick(4 * MINUTE); // well past GRACE, still inside the task's own lifetime
+  await advance(w.deps, task);
+  assert.deepEqual(events, ["alert sms"], "no all-clear while that worker may still push");
+  release();
+  await slow;
+  await advance(w.deps, task);
+  assert.deepEqual(events, ["alert sms", "alert push", "clear sms"]);
+
+  // A resolve that lands after the push was claimed but before it went: the push is not sent.
+  const v = world();
+  const owner2 = uid();
+  const late = armRequest(v.clock);
+  late.contacts[0] = { ...late.contacts[0]!, uid: linked } as typeof late.contacts[number];
+  await callables.armEmergency(v.deps, owner2, late);
+  v.clock.tick(2 * MINUTE);
+  const devices = `users/${linked}/devices`;
+  v.deps.db = dbWith({ collection: (path: string) => path !== devices ? db.collection(path) : {
+    get: async () => {
+      await callables.resolveEmergency(v.deps, owner2, { id: late.id, outcome: "safe" });
+      return db.collection(path).get();
+    },
+  } });
+  await advance(v.deps, { uid: owner2, id: late.id });
+  assert.equal(v.push.sent.length, 0, "the status is checked again right before the push");
+  const b = await attempts(owner2, late.id);
+  assert.equal(b["push-0"]?.status, "failed");
+  assert.equal(b["push-0"]?.failureReason, "Not sent, because you marked yourself safe first.");
+});
+
+test("aProviderOutageNeverUsesUpTheResendsOfAnAlertThatNeverLeft", async () => {
+  const w = world();
+  // Four ticks of 503 (three tries each), then Twilio is back.
+  let refusals = 0;
+  w.telephony.script = (channel, to) => {
+    if (channel === "call") return { ok: false, kind: "rejected", code: 21215 };
+    if (to === PHONES[0] && refusals < 12) return refusals++, { ok: false, kind: "retryable", code: 20503 };
+    return undefined;
+  };
+  const { owner, request, task } = await alerting(w);
+  for (let i = 0; i < 4; i++) {
+    w.clock.tick(MINUTE);
+    await advance(w.deps, task);
+  }
+  assert.equal(refusals, 12);
+  assert.equal(w.telephony.to(PHONES[0]!, "sms").length, 1, "exactly one text once the provider is back");
+  const a = await attempts(owner, request.id);
+  assert.equal(a["sms-0"]?.status, "queued");
+  assert.equal(a["sms-0"]?.submitted, true);
+});
+
+test("noAllClearToAContactWhoseOnlyAlertWasCertainlyRefused", async () => {
+  const w = world();
+  w.telephony.script = (channel, to) => {
+    if (channel === "call") return { ok: false, kind: "rejected", code: 21215 };
+    return to === PHONES[0] ? { ok: false, kind: "retryable", code: 20429 } : undefined;
+  };
+  const { owner, request, task } = await alerting(w);
+  const a = await attempts(owner, request.id);
+  assert.equal(a["sms-0"]?.uncertain, false, "every request was refused outright");
+  assert.equal(a["sms-0"]?.claimedAt, 0);
+  await callables.resolveEmergency(w.deps, owner, { id: request.id, outcome: "safe" });
+  for (let i = 0; i < 3; i++) {
+    await advance(w.deps, task);
+    w.clock.tick(GRACE);
+  }
+  assert.equal(w.telephony.to(PHONES[0]!, "sms").length, 0, "no all-clear to someone no alert reached");
+  assert.equal(w.telephony.to(PHONES[1]!, "sms").filter((s) => /safe/.test(s.body ?? "")).length, 1);
+  assert.equal((await attempts(owner, request.id))["sms-0"]?.failureReason, "Not sent, because you marked yourself safe first.");
 });
 
 test("earlyDispatchDoesNotFireBeforeDeadline", async () => {

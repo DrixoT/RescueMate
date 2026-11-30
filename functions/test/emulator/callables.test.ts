@@ -4,11 +4,14 @@ import * as callables from "../../src/callables";
 import { advance } from "../../src/dispatch";
 import { readFileSync } from "node:fs";
 import { assertFails, assertSucceeds, initializeTestEnvironment } from "@firebase/rules-unit-testing";
-import { doc, getDoc } from "firebase/firestore";
+import { Timestamp, deleteDoc, doc, getDoc, serverTimestamp, setDoc } from "firebase/firestore";
 import { HttpsError } from "firebase-functions/v2/https";
 import { HOUR, MINUTE } from "../../src/state";
-import { callStatusWebhook } from "../../src/webhooks";
-import { PHONES, armRequest, attempts, db, emergency, twilioRequest, uid, world } from "./helpers";
+import { ts } from "../../src/store";
+import { callStatusWebhook, voiceWebhook } from "../../src/webhooks";
+import {
+  PHONES, armRequest, attempts, db, dbWith, emergency, phoneProgress, twilioRequest, uid, withQuery, world,
+} from "./helpers";
 
 /** Checks a refusal's code, contract reason and, optionally, its message and status. */
 const refused = (code: string, reason: string, message?: RegExp | string, status?: string) =>
@@ -162,7 +165,7 @@ test("location updates while armed or alerting, not after", async () => {
   await callables.armEmergency(w.deps, owner, request);
   const location = { latitude: 40.7128, longitude: -74.006 };
   await callables.updateEmergencyLocation(w.deps, owner, { id: request.id, location });
-  assert.deepEqual((await emergency(owner, request.id))?.location, location);
+  assert.deepEqual((await emergency(owner, request.id))?.location, { ...location, at: ts(w.clock.now) });
   await assert.rejects(
     callables.updateEmergencyLocation(w.deps, owner, { id: request.id, location: { latitude: 0, longitude: 0 } }),
     refused("invalid-argument", "invalid"));
@@ -394,7 +397,10 @@ test("deletedOrDisabledUserCannotSpendWithAnUnexpiredJWT", async () => {
   assert.equal(ran, 0, "nothing runs for a deleted, disabled or revoked account");
   assert.equal(await callables.guarded({ auth, app: {}, data: {} }, true, spend, async () => true), "sent");
   const down = async () => { throw new Error("auth backend unavailable"); };
-  assert.equal(await callables.guarded({ auth, app: {}, data: {} }, true, spend, down), "sent",
+  await assert.rejects(callables.guarded({ auth, app: {}, data: {} }, true, spend, down),
+    refused("unavailable", "unavailable"));
+  assert.equal(ran, 1, "voice, devices and deletion need a confirmed live account");
+  assert.equal(await callables.guarded({ auth, app: {}, data: {} }, true, spend, down, true), "sent",
     "an Auth outage never blocks an alarm; the JWT itself was verified");
 
   // Deleting the data neither resets the budget nor lets a still-valid token arm again.
@@ -403,6 +409,8 @@ test("deletedOrDisabledUserCannotSpendWithAnUnexpiredJWT", async () => {
   for (let i = 0; i < 3; i++) await callables.armEmergency(w.deps, owner, armRequest(w.clock));
   await callables.deleteUserData(w.deps, owner, {});
   await assert.rejects(callables.armEmergency(w.deps, owner, armRequest(w.clock)), refused("unauthenticated", "unauthenticated"));
+  await assert.rejects(callables.takeConversationSlot(w.deps, owner, {}), refused("unauthenticated", "unauthenticated"),
+    "no voice spending while the account is being erased");
   assert.equal((await db.doc(`limits/${owner}`).get()).data()?.arms.length, 3, "the budget outlives the account data");
   assert.equal((await db.collection(`users/${owner}/emergencies`).get()).size, 0);
 
@@ -417,28 +425,65 @@ test("deletedOrDisabledUserCannotSpendWithAnUnexpiredJWT", async () => {
   }
 });
 
-test("cancelAfterDeadlineBeforeTaskRunsCannotSuppressAnArmedAlert", async () => {
+test("aCancelThatFindsTheEmergencyArmedCancelsItWhateverTheClockSays", async () => {
   const w = world();
   const owner = uid();
   const request = armRequest(w.clock);
   await callables.armEmergency(w.deps, owner, request);
-  // The deadline passes; its task is late. The cancel arrives first.
-  w.clock.now = request.deadline;
-  await assert.rejects(callables.cancelEmergency(w.deps, owner, { id: request.id }),
-    refused("failed-precondition", "already-alerting", /already being alerted/, "alerting"));
+  // The deadline passes; its task is late. The person's own "I'm OK" arrives first and wins.
+  w.clock.now = request.deadline + 30_000;
+  assert.equal((await callables.cancelEmergency(w.deps, owner, { id: request.id })).status, "cancelled");
   const stored = await emergency(owner, request.id);
-  assert.equal(stored?.status, "alerting", "the cancel that lost the deadline starts the alert");
-  assert.equal(stored?.nextCheckAt, w.clock.now);
-  assert.ok(w.scheduled.some((s) => s.name === "now"), "and dispatches it at once");
+  assert.equal(stored?.status, "cancelled");
+  assert.equal(stored?.nextCheckAt, undefined);
+  assert.ok(!w.scheduled.some((s) => s.name === "now"), "nothing is dispatched");
   await advance(w.deps, { uid: owner, id: request.id });
-  assert.equal(w.telephony.to(request.contacts[0]!.phone, "sms").length, 1);
-  // A cancel just before the deadline still wins, and repeating it is a no-op.
-  const early = armRequest(w.clock);
-  await callables.armEmergency(w.deps, owner, early);
-  w.clock.now = early.deadline - 1;
-  assert.equal((await callables.cancelEmergency(w.deps, owner, { id: early.id })).status, "cancelled");
-  w.clock.now = early.deadline + MINUTE;
-  assert.equal((await callables.cancelEmergency(w.deps, owner, { id: early.id })).status, "cancelled");
+  assert.equal(w.telephony.sent.length, 0, "nobody is alerted");
+  assert.equal(w.push.sent.length, 0);
+  assert.deepEqual(await attempts(owner, request.id), {});
+  assert.equal((await callables.cancelEmergency(w.deps, owner, { id: request.id })).status, "cancelled", "a repeat is a no-op");
+  // Once the deadline task has moved it to alerting, a cancel is refused and the phone marks safe.
+  const late = armRequest(w.clock);
+  await callables.armEmergency(w.deps, owner, late);
+  w.clock.now = late.deadline;
+  await advance(w.deps, { uid: owner, id: late.id });
+  await assert.rejects(callables.cancelEmergency(w.deps, owner, { id: late.id }),
+    refused("failed-precondition", "already-alerting", /already being alerted/, "alerting"));
+});
+
+test("deadlineThenResolveBeforeTheFirstDispatchSendsNothingAndFinishesTheProgress", async () => {
+  for (const start of ["deadline", "alertNow", "lateArm"] as const) {
+    const w = world();
+    const owner = uid();
+    const linked = uid();
+    await db.doc(`users/${linked}/devices/d1`).set({ platform: "ios", token: "tok-live-0000000000000000" });
+    const request = armRequest(w.clock, start === "lateArm" ? { deadline: w.clock.now - MINUTE } : {});
+    request.contacts[0] = { ...request.contacts[0]!, uid: linked } as typeof request.contacts[number];
+    await callables.armEmergency(w.deps, owner, request);
+    const task = { uid: owner, id: request.id };
+    if (start === "alertNow") await callables.alertNow(w.deps, owner, { id: request.id });
+    if (start === "deadline") {
+      // The deadline task moves it to alerting, then dies before claiming any contact.
+      w.clock.now = request.deadline;
+      let transactions = 0;
+      const dies = { ...w.deps, db: dbWith({ runTransaction: (...args: Parameters<typeof db.runTransaction>) => {
+        if (transactions++ > 0) throw new Error("worker died");
+        return db.runTransaction(...args);
+      } }) };
+      await assert.rejects(advance(dies, task));
+    }
+    assert.equal((await emergency(owner, request.id))?.status, "alerting", start);
+    assert.equal((await callables.resolveEmergency(w.deps, owner, { id: request.id, outcome: "safe" })).status, "resolved");
+    for (let i = 0; i < 3; i++) {
+      await advance(w.deps, task);
+      w.clock.tick(10 * MINUTE);
+    }
+    assert.equal(w.telephony.sent.length, 0, `${start}: no alert starts after the resolve, and nobody gets an all-clear`);
+    assert.equal(w.push.sent.length, 0, start);
+    const progress = phoneProgress(await attempts(owner, request.id));
+    assert.deepEqual(progress, { awaitsRecipients: false, hadNobodyToTell: true, allTerminal: true, unanswered: [] }, start);
+    assert.equal((await emergency(owner, request.id))?.nextCheckAt, undefined, `${start}: nothing waits`);
+  }
 });
 
 test("failedEmergencyCanBeResolvedAndSharedMedicalAccessEnds", async () => {
@@ -542,4 +587,120 @@ test("lateRegisterCommitCannotResurrectSignedOutDevice: not after the account is
     ]);
     assert.equal((await db.collection(`users/${racer}/devices`).get()).size, 0, "no device outlives the account");
   }
+});
+
+test("aHalfFailedDeletionBlocksTheStillLiveAccountOnlyWhileItCouldBeErasing", async () => {
+  const w = world();
+  const owner = uid();
+  const token = `fcm-${"z".repeat(40)}`;
+  // The barrier is written, then erasing fails: the Auth account is still there and the person is told so.
+  const broken = { ...w.deps, db: dbWith({ recursiveDelete: async () => { throw new Error("erase failed"); } }) };
+  await assert.rejects(callables.deleteUserData(broken, owner, {}));
+  await assert.rejects(callables.armEmergency(w.deps, owner, armRequest(w.clock)), refused("unauthenticated", "unauthenticated"));
+  w.clock.tick(11 * MINUTE);
+  assert.equal((await callables.armEmergency(w.deps, owner, armRequest(w.clock))).status, "armed",
+    "the live-account check, not the barrier, guards a deleted account from here on");
+  await callables.registerDevice(w.deps, owner, { platform: "ios", token });
+  await callables.takeConversationSlot(w.deps, owner, {});
+});
+
+test("anEmergencyRequestForAnotherAccountIsRefusedBeforeAnythingIsReadOrWritten", async () => {
+  const w = world();
+  const [a, b] = [uid(), uid()];
+  const wrong = refused("failed-precondition", "wrong-account",
+    "This emergency belongs to another account. Sign in with that account to send it.");
+  const request = armRequest(w.clock);
+  const location = { latitude: 40.7128, longitude: -74.006 };
+  // A's request, sent with B's credential after the phone switched accounts underneath it.
+  const calls = [
+    () => callables.armEmergency(w.deps, b, { ...request, ownerUid: a }),
+    () => callables.cancelEmergency(w.deps, b, { id: request.id, ownerUid: a }),
+    () => callables.alertNow(w.deps, b, { id: request.id, ownerUid: a }),
+    () => callables.updateEmergencyLocation(w.deps, b, { id: request.id, location, ownerUid: a }),
+    () => callables.resolveEmergency(w.deps, b, { id: request.id, outcome: "safe", ownerUid: a }),
+  ];
+  for (const call of calls) await assert.rejects(call(), wrong);
+  assert.equal(await emergency(b, request.id), undefined, "no emergency under B");
+  assert.equal((await db.doc(`users/${b}/private/ended-${request.id}`).get()).exists, false, "no ended-early tombstone");
+  assert.equal((await db.doc(`limits/${b}`).get()).exists, false, "no rate limit spent");
+  assert.equal(w.scheduled.length, 0);
+
+  // Naming the signed-in account works as before, and so does leaving it out (older apps).
+  assert.equal((await callables.armEmergency(w.deps, a, { ...request, ownerUid: a })).status, "armed");
+  assert.equal((await callables.updateEmergencyLocation(w.deps, a, { id: request.id, location, ownerUid: a })).status, "armed");
+  assert.equal((await callables.alertNow(w.deps, a, { id: request.id })).status, "alerting");
+  assert.equal((await callables.resolveEmergency(w.deps, a, { id: request.id, outcome: "safe", ownerUid: a })).status, "resolved");
+  const other = armRequest(w.clock);
+  await callables.armEmergency(w.deps, a, other);
+  assert.equal((await callables.cancelEmergency(w.deps, a, { id: other.id, ownerUid: a })).status, "cancelled");
+  await assert.rejects(callables.cancelEmergency(w.deps, a, { id: other.id, ownerUid: 7 }), refused("invalid-argument", "invalid"));
+});
+
+test("lateRegisterCommitCannotResurrectSignedOutDevice: after an ordinary sign-out", async () => {
+  const w = world();
+  const owner = uid();
+  const token = `fcm-${"s".repeat(40)}`;
+  const session = "sess_0123456789abcdef";
+  const { deviceId } = await callables.registerDevice(w.deps, owner, { platform: "ios", token, session });
+  assert.equal((await db.doc(`users/${owner}/devices/${deviceId}`).get()).get("session"), session);
+
+  // The app signs out through the real rules: the session tombstone first, then its device.
+  const [host, port] = process.env.FIRESTORE_EMULATOR_HOST!.split(":");
+  const env = await initializeTestEnvironment({
+    projectId: "demo-rescuemate",
+    firestore: { rules: readFileSync(`${__dirname}/../../../../firestore.rules`, "utf8"), host, port: Number(port) },
+  });
+  try {
+    const phone = env.authenticatedContext(owner).firestore();
+    await assertSucceeds(setDoc(doc(phone, `users/${owner}/signedOutSessions/${session}`),
+      { at: serverTimestamp(), expiresAt: Timestamp.fromMillis(Date.now() + 30 * 24 * HOUR) }));
+    await assertSucceeds(deleteDoc(doc(phone, `users/${owner}/devices/${deviceId}`)));
+  } finally {
+    await env.cleanup();
+  }
+
+  // A registration the phone gave up on (timed out) lands on the server afterwards.
+  await assert.rejects(callables.registerDevice(w.deps, owner, { platform: "ios", token, session }),
+    refused("failed-precondition", "already-ended", "This sign-in has ended."));
+  assert.equal((await db.collection(`users/${owner}/devices`).get()).size, 0, "the signed-out device stays gone");
+
+  // The next sign-in has its own session, and older apps send none.
+  await callables.registerDevice(w.deps, owner, { platform: "ios", token, session: "sess_fedcba9876543210" });
+  await callables.registerDevice(w.deps, uid(), { platform: "ios", token: `${token}2` });
+  for (const bad of ["short", "has space in it 1234", 42, "x".repeat(65)]) {
+    await assert.rejects(callables.registerDevice(w.deps, owner, { platform: "ios", token, session: bad }),
+      refused("invalid-argument", "invalid"));
+  }
+});
+
+test("everyStoredLocationCarriesWhenTheServerAcceptedThatFix", async () => {
+  const w = world();
+  const owner = uid();
+  const request = armRequest(w.clock);
+  const armedAt = w.clock.now;
+  await callables.armEmergency(w.deps, owner, request);
+  let stored = await emergency(owner, request.id);
+  assert.equal(stored?.location?.at?.toMillis(), armedAt, "set at arm");
+  assert.equal(stored?.location?.latitude, request.location.latitude);
+
+  w.clock.tick(20_000);
+  const movedAt = w.clock.now;
+  await callables.updateEmergencyLocation(w.deps, owner, { id: request.id, location: { latitude: 40.7128, longitude: -74.006 } });
+  await callables.alertNow(w.deps, owner, { id: request.id });
+  await advance(w.deps, { uid: owner, id: request.id });
+  assert.equal((await emergency(owner, request.id))?.location?.at?.toMillis(), movedAt);
+
+  // A contact responding later rewrites the emergency, not the fix: its age stays the fix's own.
+  w.clock.tick(5 * MINUTE);
+  const call = w.telephony.to(PHONES[0]!, "call")[0]!;
+  const { req, res } = twilioRequest(withQuery(call.urls[0]!, { s: "g", r: "1" }), { Digits: "1" });
+  await voiceWebhook(w.webhooks, req, res);
+  stored = await emergency(owner, request.id);
+  assert.ok(stored?.firstResponseAt, "the response was written");
+  assert.equal(stored?.updatedAt?.toMillis(), w.clock.now);
+  assert.equal(stored?.location?.at?.toMillis(), movedAt, "location.at is unchanged by the response write");
+
+  const blind = armRequest(w.clock, { location: undefined });
+  await callables.armEmergency(w.deps, owner, blind);
+  assert.equal((await emergency(owner, blind.id))?.location, undefined, "no fix, no location");
 });

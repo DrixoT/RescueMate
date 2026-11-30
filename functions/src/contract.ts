@@ -33,16 +33,21 @@
  * |                  |                     |           | For a cancel or an all-clear the server remembers the id: a later arm for it alerts nobody. |
  * | already-alerting | failed-precondition | yes       | cancelEmergency after contacts were alerted: send resolveEmergency instead. |
  * | already-ended    | failed-precondition | yes       | The emergency is resolved or cancelled (or failed, for anything but |
- * |                  |                     |           | resolveEmergency); nothing more to do. |
+ * |                  |                     |           | resolveEmergency); nothing more to do. For registerDevice: that |
+ * |                  |                     |           | session was signed out; register again only with a new session. |
  * | not-alerted      | failed-precondition | yes       | resolveEmergency while still armed: send cancelEmergency instead. |
  * | too-old          | failed-precondition | yes       | armEmergency with a deadline over 6 hours old. Start a new one. |
  * | rate-limited     | resource-exhausted  | yes       | A limit was hit. Tell the user to call their contacts or emergency services directly. |
- * | unavailable      | unavailable         | no        | A provider is down (voice assistant). Retry later. |
+ * | unavailable      | unavailable         | no        | A provider is down (voice assistant), or the account could not be |
+ * |                  |                     |           | checked (registerDevice, getConversationToken, deleteMyData; arm and |
+ * |                  |                     |           | alertNow never wait on that check). Retry later. |
+ * | wrong-account    | failed-precondition | no        | An emergency request whose ownerUid is not the signed-in account. |
+ * |                  |                     |           | Nothing was read or written. Sign in as that account and retry. |
  * | internal         | internal            | no        | A server fault. Retry with the same id. |
  */
 export type ErrorReason =
   | "unauthenticated" | "app-check" | "invalid" | "not-found" | "already-alerting" | "already-ended"
-  | "not-alerted" | "too-old" | "rate-limited" | "unavailable" | "internal";
+  | "not-alerted" | "too-old" | "rate-limited" | "unavailable" | "wrong-account" | "internal";
 
 export interface ErrorDetails {
   reason: ErrorReason;
@@ -63,6 +68,16 @@ export interface EmergencyLocation {
   address?: string;
   /** Horizontal accuracy in meters, 0...100000. Omit when unknown. */
   accuracy?: number;
+}
+
+/** A stored location: what the phone sent, plus when the server accepted that fix. */
+export interface EmergencyStoredLocation<T> extends EmergencyLocation {
+  /**
+   * When the server accepted this fix (at arm, or the latest
+   * updateEmergencyLocation). Other writes to the emergency never change it,
+   * so it, not updatedAt, is the fix's age.
+   */
+  at: T;
 }
 
 export interface EmergencyContact {
@@ -113,6 +128,13 @@ export interface EmergencyIdRequest {
    * idempotency key and the one id used everywhere, including Firestore.
    */
   id: string;
+  /**
+   * The uid of the account this emergency belongs to, as the phone saw it
+   * when it queued the request. When present and not the uid of the
+   * credential the call actually carried, the call is refused as
+   * wrong-account before anything is read or written. Omit to skip the check.
+   */
+  ownerUid?: string;
 }
 
 /**
@@ -148,10 +170,10 @@ export interface ArmEmergencyRequest extends EmergencyIdRequest {
 }
 
 /**
- * `armed → cancelled`, only before the deadline by server time. Repeating it
- * is fine. Fails with already-alerting once alerting, and also at or after
- * the deadline even if contacts are not alerted yet: that call starts the
- * alert, so send resolveEmergency instead.
+ * `armed → cancelled`: while the emergency is still armed the cancel wins,
+ * even if the deadline has passed and its task has not run yet; nothing is
+ * sent. Repeating it is fine. Fails with already-alerting once alerting:
+ * send resolveEmergency instead.
  */
 export type CancelEmergencyRequest = EmergencyIdRequest;
 
@@ -207,6 +229,16 @@ export interface RegisterDeviceRequest {
   platform: DevicePlatform;
   /** The FCM registration token (not the raw APNs token). */
   token: string;
+  /**
+   * Optional id of this sign-in, `/^[A-Za-z0-9_-]{16,64}$/`, new for every
+   * sign-in. At sign-out the app first creates
+   * `users/{uid}/signedOutSessions/{session}` with exactly
+   * `{ at: serverTimestamp(), expiresAt: <Timestamp> }` (the only write the
+   * rules allow there), then deletes its device document. A registration for
+   * that session that reaches the server afterwards is refused as
+   * already-ended and does not recreate the device.
+   */
+  session?: string;
 }
 
 export interface RegisterDeviceResponse {
@@ -260,7 +292,7 @@ export interface EmergencyDocument<T> {
   updatedAt: T;
   /** Set when contacts started being alerted. */
   alertingAt?: T;
-  location?: EmergencyLocation;
+  location?: EmergencyStoredLocation<T>;
   outcome?: EmergencyOutcome;
   /** Set when the owner resolved it. */
   resolvedAt?: T;

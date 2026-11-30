@@ -43,6 +43,22 @@ export function idFrom(value: unknown): string {
   return id;
 }
 
+/**
+ * Refuses an emergency request the phone meant for another account: the
+ * Firebase SDK fetches its credential after the app checked who is signed
+ * in, so a switch in between would otherwise act as the wrong person.
+ * Absent (older apps): nothing to check.
+ */
+export function requireOwner(value: unknown, uid: string): void {
+  const { ownerUid } = object(value, "request");
+  if (ownerUid === undefined) return;
+  if (typeof ownerUid !== "string") invalid("ownerUid");
+  if (ownerUid !== uid) {
+    refuse("failed-precondition", "wrong-account",
+      "This emergency belongs to another account. Sign in with that account to send it.");
+  }
+}
+
 export function isUid(value: unknown): value is string {
   return typeof value === "string" && value.length > 0 && value.length <= 128 &&
     !/[/\p{Cc}]/u.test(value) && value !== "." && value !== ".." && !/^__.*__$/.test(value);
@@ -151,10 +167,13 @@ export function resolveFrom(value: unknown): ResolveEmergencyRequest {
 }
 
 export function deviceFrom(value: unknown): RegisterDeviceRequest {
-  const { platform, token } = object(value, "request");
+  const { platform, token, session } = object(value, "request");
   if (platform !== "ios" && platform !== "android") invalid("platform");
   if (typeof token !== "string" || !/^[A-Za-z0-9_:-]{20,4096}$/.test(token)) invalid("device token");
-  return { platform, token };
+  if (session !== undefined && (typeof session !== "string" || !/^[A-Za-z0-9_-]{16,64}$/.test(session))) {
+    invalid("session");
+  }
+  return { platform, token, ...(session === undefined ? {} : { session }) };
 }
 
 export function requireEmpty(value: unknown): void {
