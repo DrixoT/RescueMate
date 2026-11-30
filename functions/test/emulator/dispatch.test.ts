@@ -529,6 +529,23 @@ test("aLateRecordFromAnEarlierTextClaimCannotReleaseTheNewerOneBeforeTheAllClear
   assert.equal(a["sms-0"]?.providerSid, w.telephony.to(PHONES[0]!, "sms")[1]!.sid, "the newer claim keeps its own SID");
 });
 
+test("anAmbiguousTextWhoseWorkerReturnedDoesNotHoldTheAllClear", async () => {
+  const w = world();
+  w.telephony.script = (channel, to) => {
+    if (channel === "call") return { ok: false, kind: "rejected", code: 21215 };
+    return to === PHONES[0] && w.telephony.to(PHONES[0]!, "sms").length === 0 ? { ok: false, kind: "ambiguous" } : undefined;
+  };
+  const { owner, request, task } = await alerting(w);
+  assert.equal((await attempts(owner, request.id))["sms-0"]?.status, "queued", "Twilio timed out: maybe sent");
+  await callables.resolveEmergency(w.deps, owner, { id: request.id, outcome: "safe" });
+  await advance(w.deps, task);
+  const clears = w.telephony.to(PHONES[0]!, "sms").filter((s) => /safe/.test(s.body ?? ""));
+  assert.equal(clears.length, 1, "the all-clear goes on the next run, not once the claim's lease runs out");
+  const a = await attempts(owner, request.id);
+  assert.equal(a["sms-0"]?.status, "failed");
+  assert.equal(a["sms-0"]?.failureReason, "We could not confirm this went through.");
+});
+
 test("aProviderOutageNeverUsesUpTheResendsOfAnAlertThatNeverLeft", async () => {
   const w = world();
   // Four ticks of 503 (three tries each), then Twilio is back.

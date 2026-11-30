@@ -73,7 +73,7 @@ export const GRACE = 90 * SECOND;
 export const TASK_TIMEOUT = 5 * MINUTE;
 /**
  * Longer than the claiming task can live. The all-clear waits this long for
- * an alert claim, and a push claim is
+ * an alert claim whose worker has not said it finished, and a push claim is
  * not taken over before it, so a slow worker (FCM's own retries honour
  * Retry-After for up to a minute each) can never send after the all-clear.
  */
@@ -292,7 +292,8 @@ function mayHaveSent(attempt: StoredAttempt): boolean {
 
 /** A claimed send whose worker may still be talking to the provider. */
 function inFlight(attempt: StoredAttempt | undefined, now: number): boolean {
-  return !!attempt && unconfirmed(attempt) && attempt.claimedAt > 0 && now - attempt.claimedAt < LEASE;
+  return !!attempt && unconfirmed(attempt) && attempt.claimedAt > 0 && !attempt.workerDone &&
+    now - attempt.claimedAt < LEASE;
 }
 
 interface Claim {
@@ -317,7 +318,7 @@ async function claim(
     if (emergency?.status !== required || (guard && !(await guard(tx, emergency)))) return "skip";
     const now = run.d.now();
     const token = newToken();
-    const lease = { tokenHash: sha256(token), claimedAt: now, updatedAt: ts(now), uncertain: true };
+    const lease = { tokenHash: sha256(token), claimedAt: now, updatedAt: ts(now), uncertain: true, workerDone: false };
     const current = attemptSnap!.data() as StoredAttempt | undefined;
     if (current) {
       if (!unconfirmed(current) || current.claimedAt !== previousClaim) return "busy";
@@ -380,6 +381,8 @@ interface Evidence {
   uncertain?: boolean;
   /** This claim certainly sent nothing, so it does not count toward MAX_SENDS. */
   unsent?: boolean;
+  /** This claim's worker has returned: nothing of it can still send. */
+  workerDone?: boolean;
 }
 
 /** The update that applies `patch` to `current`; shared with the webhooks. */
@@ -389,6 +392,7 @@ export function applyEvidence(current: StoredAttempt, patch: Evidence, now: numb
   if (patch.submitted !== undefined) next.submitted = patch.submitted;
   if (patch.claimedAt !== undefined) next.claimedAt = patch.claimedAt;
   if (patch.uncertain !== undefined) next.uncertain = patch.uncertain;
+  if (patch.workerDone) next.workerDone = true;
   if (patch.unsent) next.sends = Math.max(0, current.sends - 1);
   if (patch.providerSid && !current.providerSid) next.providerSid = patch.providerSid;
   if (status === "failed" && current.status !== "failed") {
@@ -469,8 +473,11 @@ async function ensureSent(
   }
   logger.warn("send unconfirmed", { id: run.task.id, attemptId, kind: result.kind, code: result.code });
   // Certainly-not-sent goes again on the next run, as often as the window allows: it cannot duplicate.
-  // Maybe-sent waits out GRACE and counts toward MAX_SENDS.
-  if (result.kind === "retryable") await record(run, attemptId, claimed, { claimedAt: 0, uncertain: claimed.prior, unsent: true });
+  // Maybe-sent waits out GRACE and counts toward MAX_SENDS; the all-clear need not wait for it, as this
+  // worker has returned.
+  await record(run, attemptId, claimed, result.kind === "retryable"
+    ? { claimedAt: 0, uncertain: claimed.prior, unsent: true }
+    : { workerDone: true });
   return true;
 }
 
