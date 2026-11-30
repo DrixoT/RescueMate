@@ -813,3 +813,75 @@ for (const newer of ["rejected", "ambiguous"] as const) {
     assert.deepEqual(phoneProgress(a).unanswered, [], "no attempt is left waiting");
   });
 }
+
+test("anAlertingRunThatEndsAfterMarkSafeKeepsTheAllClearsRecoveryMarker", async () => {
+  const w = world();
+  const linked = uid();
+  await db.doc(`users/${linked}/devices/d1`).set({ platform: "ios", token: "tok-live-0000000000000000" });
+  const contacts = [{ name: "Ana", phone: PHONES[0], relationship: "Sister", uid: linked }];
+  w.telephony.script = (channel) => (channel === "call" ? { ok: false, kind: "rejected", code: 21215 } : undefined);
+  const realSms = w.telephony.sms.bind(w.telephony);
+  let release!: () => void;
+  let entered!: () => void;
+  const inAlert = new Promise<void>((resolve) => (entered = resolve));
+  w.telephony.sms = async (to, body, url) => {
+    if (/safe/.test(body)) return realSms(to, body, url);
+    // The alerting run's text is slow and then refused, so that run ends with nothing pending.
+    entered();
+    await new Promise<void>((resolve) => (release = resolve));
+    return { ok: false, kind: "rejected", code: 21610 };
+  };
+  const owner = uid();
+  const request = armRequest(w.clock, { contacts });
+  await callables.armEmergency(w.deps, owner, request);
+  w.clock.tick(2 * MINUTE);
+  const task = { uid: owner, id: request.id };
+  const alerting = advance(w.deps, task);
+  await inAlert;
+  // The push to Ana's app went out first, so she was alerted and is owed the all-clear.
+  while (!(await attempts(owner, request.id))["push-0"]?.submitted) await new Promise((resolve) => setTimeout(resolve, 10));
+  // Mark Safe lands while that run is still out; its own task fails to enqueue.
+  const schedule = w.deps.schedule;
+  w.deps.schedule = async () => { throw new Error("enqueue failed"); };
+  await callables.resolveEmergency(w.deps, owner, { id: request.id, outcome: "safe" });
+  w.deps.schedule = schedule;
+  release();
+  await alerting;
+  const stored = await emergency(owner, request.id);
+  assert.equal(stored?.status, "resolved");
+  assert.equal(typeof stored?.nextCheckAt, "number", "the resolved phase's marker is left for the sweeper");
+  // The sweeper's query (index.ts) finds it a minute later and the all-clear goes.
+  w.clock.tick(2 * MINUTE);
+  const overdue = await db.collectionGroup("emergencies").where("nextCheckAt", "<=", w.clock.now - MINUTE).get();
+  assert.ok(overdue.docs.some((doc) => doc.id === request.id), "the sweeper picks it up");
+  await advance(w.deps, task);
+  assert.equal(w.telephony.to(PHONES[0]!, "sms").filter((s) => /safe/.test(s.body ?? "")).length, 1, "the all-clear is sent");
+});
+
+test("aLinkedContactWhosePhoneCannotBeTextedGetsATerminalAllClearReceipt", async () => {
+  const w = world();
+  const linked = uid();
+  await db.doc(`users/${linked}/devices/d1`).set({ platform: "ios", token: "tok-live-0000000000000000" });
+  const undialable = "+15005550123"; // a personal-communication number: valid shape, never dialable
+  const contacts = [
+    { name: "Ana", phone: PHONES[0], relationship: "Sister" },
+    { name: "Ben", phone: undialable, relationship: "Brother", uid: linked },
+  ];
+  const owner = uid();
+  const request = armRequest(w.clock, { contacts });
+  await callables.armEmergency(w.deps, owner, request);
+  w.clock.tick(2 * MINUTE);
+  const task = { uid: owner, id: request.id };
+  await advance(w.deps, task);
+  assert.equal(w.push.sent.length, 1, "Ben is alerted in the app");
+  await callables.resolveEmergency(w.deps, owner, { id: request.id, outcome: "safe" });
+  await advance(w.deps, task);
+  await advance(w.deps, task);
+  const a = await attempts(owner, request.id);
+  assert.equal(a["clear-1"]?.status, "failed", "Ben's all-clear is recorded as not texted");
+  assert.equal(a["clear-1"]?.purpose, "allClear");
+  assert.equal(a["clear-1"]?.channel, "sms");
+  assert.match(String(a["clear-1"]?.failureReason), /not valid/);
+  assert.equal(phoneProgress(a).awaitsRecipients, false, "the phone stops saying it is still texting");
+  assert.equal(w.telephony.to(undialable, "sms").length, 0, "nothing is sent to that number");
+});
