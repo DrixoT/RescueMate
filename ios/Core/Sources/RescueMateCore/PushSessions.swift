@@ -60,3 +60,31 @@ public struct PushSessions: Codable, Equatable, Sendable {
         return fresh
     }
 }
+
+/// Whether a push registration may start now. While an account is signing out, nothing may register it: a
+/// registration started then (the network came back, the app came to the front) would carry a session that
+/// sign-out has already passed over, so nothing would fence it and it could recreate the device record after
+/// sign-out removed it. Not stored: a sign-out the app did not finish leaves the person signed in, and after a
+/// relaunch they register as usual.
+public struct RegistrationGate: Equatable, Sendable {
+    /// The account being signed out, until sign-out fails or Firebase reports someone else or nobody.
+    public private(set) var signingOut: String?
+
+    public init() {}
+
+    public mutating func beginSignOut(of uid: String) { signingOut = uid }
+
+    /// Sign-out failed and they stay signed in: registering is allowed again (with a new session).
+    public mutating func signOutFailed() { signingOut = nil }
+
+    /// Firebase's signed-in account changed. After a successful sign-out the gate stays closed for that account
+    /// until it really is signed out (or another one is signed in), so a retry in between registers nothing.
+    public mutating func authChanged(to uid: String?) {
+        if uid != signingOut { signingOut = nil }
+    }
+
+    public func allowsRegistration(of uid: String?) -> Bool {
+        guard let uid else { return false }
+        return uid != signingOut
+    }
+}
