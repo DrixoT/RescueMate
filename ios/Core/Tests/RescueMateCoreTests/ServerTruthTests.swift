@@ -305,6 +305,26 @@ private let alreadyAlerting = Refusal(code: Refusal.alreadyAlerting, message: "A
         #expect(late.current.canFallBackToDirectCall)
     }
 
+    @Test func staleProgressAfterAFailedReplyKeepsTheFallback() {
+        // The failed reply lands first; a progress update read from an older snapshot (someone still queued or
+        // being called) arrives after it, then a late "armed" and another failure.
+        let alerting = EmergencySnapshot(current: .alerting(event, attempts: [], since: deadline, remote: .pending))
+        let stale = [ContactAttempt(contactID: "c1", status: .queued, updatedAt: after(10)),
+                     ContactAttempt(contactID: "c2", status: .calling, updatedAt: after(10))]
+        let (snapshot, effects) = run(alerting, failed(.alertNow, at: after(20)),
+                                      .attemptsUpdated(eventID: "e1", stale, at: after(21)),
+                                      .armed(eventID: "e1", deadline: deadline),
+                                      .armFailed(eventID: "e1", reason: "offline"))
+        #expect(snapshot.current.canFallBackToDirectCall, "the server's failure stands")
+        guard case .alerting(_, let attempts, _, .refused(let refusal)) = snapshot.current else {
+            Issue.record("the final failure was reset: \(snapshot.current)")
+            return
+        }
+        #expect(refusal.code == Refusal.alertsFailed)
+        #expect(attempts == stale, "the details still show")
+        #expect(!sendsAnything(effects))
+    }
+
     @Test func aFailedReplyDuringTheCountdownGoesStraightToTheFallback() {
         let counting = EmergencySnapshot(current: .countdown(event, deadline: deadline, remote: .failing(attempts: 1, reason: "x")))
         let (snapshot, effects) = run(counting, failed(.arm, at: after(30)), .deadlineReached(at: deadline))

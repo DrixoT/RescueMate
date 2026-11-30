@@ -417,7 +417,10 @@ public struct EmergencyMachine: Sendable {
             return resolve(event, .markedSafe, at: at, attempts: attempts, remote: remote, outbox: &outbox)
         case (.alerting(let event, _, let since, let remote), .attemptsUpdated(_, let attempts, _))
             where remote != .noCircle:
-            return (.alerting(event, attempts: attempts, since: since, remote: .confirmed), [])
+            // Progress can come from a snapshot older than the server's "failed" answer: it adds the details but
+            // never takes back that final word, so the direct call and message stay offered.
+            let kept: RemoteStatus = remote == .refused(.failedRemotely) ? remote : .confirmed
+            return (.alerting(event, attempts: attempts, since: since, remote: kept), [])
         case (.alerting(let event, let attempts, let since, let remote), .armed(_, let armedFor))
             where remote != .noCircle && remote != .refused(.failedRemotely):
             // The answer to an arm sent during the countdown says the backend holds the old, later deadline.
