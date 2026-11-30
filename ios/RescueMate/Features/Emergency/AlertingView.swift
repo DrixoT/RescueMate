@@ -101,7 +101,8 @@ struct AlertingView: View {
                         since: since,
                         remote: remote,
                         hasNobodyToAlert: hasNobodyToAlert,
-                        needsDirectFallback: needsDirectFallback
+                        needsDirectFallback: needsDirectFallback,
+                        responder: firstResponder(attempts)
                     )
 
                     if needsDirectFallback {
@@ -126,7 +127,7 @@ struct AlertingView: View {
             }
             .scrollContentBackground(.hidden)
             .scrollBounceBehavior(.basedOnSize)
-            .fadesBelowAlertingRim(contentTop: EmergencyHelpers.alertingContentTop(in: proxy, compact: dynamicTypeSize.isAccessibilitySize))
+            .fadesBelowAlertingRim(contentTop: EmergencyHelpers.alertingContentTop(in: proxy, compact: dynamicTypeSize.isAccessibilitySize), topSafe: proxy.safeAreaInsets.top)
             .pinnedBottomBar {
                 activeBottomBar(hasNobodyToAlert: hasNobodyToAlert)
             }
@@ -162,9 +163,12 @@ struct AlertingView: View {
         since: Date,
         remote: RemoteStatus,
         hasNobodyToAlert: Bool,
-        needsDirectFallback: Bool
+        needsDirectFallback: Bool,
+        responder: Responder?
     ) -> some View {
         let automatedAlertsFailed = model.emergency.state.automatedAlertsFailed
+        // Once someone has answered, that is what the person most needs to see; the pill stays ALERTING.
+        let responded = automatedAlertsFailed ? nil : responder
         return VStack(alignment: .leading, spacing: Spacing.m) {
             HStack(spacing: Spacing.m) {
                 if hasNobodyToAlert {
@@ -182,14 +186,22 @@ struct AlertingView: View {
                 }
             }
 
-            Text(headerTitle(hasNobodyToAlert: hasNobodyToAlert, needsDirectFallback: needsDirectFallback,
-                             automatedAlertsFailed: automatedAlertsFailed))
+            Text(responded.map { "\($0.name) responded" }
+                 ?? headerTitle(hasNobodyToAlert: hasNobodyToAlert, needsDirectFallback: needsDirectFallback,
+                                automatedAlertsFailed: automatedAlertsFailed))
                 .textStyle(.screenTitle)
                 .foregroundStyle(Color.rm.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
 
-            if !isLargeText || hasNobodyToAlert {
+            if let responded {
+                TimelineView(.periodic(from: responded.at, by: 30)) { context in
+                    Text("\(responded.name) answered the alert \(sentAgo(responded.at, now: context.date)). Everyone's status is below.")
+                        .textStyle(.callout)
+                        .foregroundStyle(Color.rm.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } else if !isLargeText || hasNobodyToAlert {
                 headerDetailText(event: event, remote: remote, hasNobodyToAlert: hasNobodyToAlert)
             }
         }
@@ -198,6 +210,24 @@ struct AlertingView: View {
     }
 
     private var isLargeText: Bool { dynamicTypeSize.isAccessibilitySize }
+
+    struct Responder { let name: String; let at: Date }
+
+    /// When a contact responded: the server's time, or for a response recorded without one, the attempt's own.
+    private func responseTime(_ attempt: ContactAttempt) -> Date? {
+        attempt.respondedAt ?? (attempt.status == .reached ? attempt.updatedAt : nil)
+    }
+
+    /// The first person to respond (pressed 1 on the call or replied to the text), and when.
+    private func firstResponder(_ attempts: [ContactAttempt]) -> Responder? {
+        attempts
+            .compactMap { attempt -> Responder? in
+                guard let at = responseTime(attempt),
+                      let contact = model.data.contacts.first(where: { $0.id == attempt.contactID }) else { return nil }
+                return Responder(name: EmergencyHelpers.firstName(of: contact.name), at: at)
+            }
+            .min { $0.at < $1.at }
+    }
 
     private func headerDetailText(event: EmergencyEvent, remote: RemoteStatus, hasNobodyToAlert: Bool) -> some View {
         Text(headerDetail(event: event, remote: remote, hasNobodyToAlert: hasNobodyToAlert,
@@ -350,7 +380,7 @@ struct AlertingView: View {
     /// the row says they responded, and when.
     private func mapStatus(_ attempt: ContactAttempt?, now: Date) -> (status: ContactAlertStatus, detail: String?) {
         guard let attempt else { return (.queued, nil) }
-        if let respondedAt = attempt.respondedAt {
+        if let respondedAt = responseTime(attempt) {
             return (.responded, sentAgo(respondedAt, now: now).capitalizedFirst)
         }
         switch attempt.status {
@@ -384,7 +414,8 @@ struct AlertingView: View {
         let local = activeLocation
         let isRefused: Bool = if case .refused = remote { true } else { false }
         let hasUnsentNewerFix = if let shared, let local { local.timestamp > shared.coordinate.timestamp } else { false }
-        let tone: StatusTone = shared != nil ? .signal : (local == nil || isRefused ? .amber : .neutral)
+        // Delivery is neutral (green means safe only); amber when it isn't going out.
+        let tone: StatusTone = shared != nil ? .neutral : (local == nil || isRefused ? .amber : .neutral)
 
         return GlassCard(padding: Spacing.l) {
             HStack(spacing: Spacing.m) {
@@ -474,7 +505,7 @@ struct AlertingView: View {
             }
         }
         .padding(.horizontal, Spacing.gutter)
-        .padding(.top, Spacing.xl)
+        .padding(.top, Spacing.m)
         .padding(.bottom, Spacing.l)
     }
 

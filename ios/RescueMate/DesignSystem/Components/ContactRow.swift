@@ -220,9 +220,13 @@ struct ContactRow: View {
                     .contentTransition(.symbolEffect(.replace))
                     .accessibilityHidden(true)
             }
+            // One word at a time: the old one leaves at once and the new one fades in, so a change from
+            // QUEUED to TEXTED never shows both superimposed while the capsule springs to its new width.
             Text(status.label)
                 .textStyle(.telemetry)
                 .foregroundStyle(status == .queued ? Color.rm.textSecondary : status.color)
+                .id(status)
+                .transition(.asymmetric(insertion: .opacity, removal: .identity))
         }
         .padding(.horizontal, Spacing.m)
         .padding(.vertical, Spacing.xs)

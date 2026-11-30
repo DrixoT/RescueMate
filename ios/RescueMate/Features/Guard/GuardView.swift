@@ -384,7 +384,8 @@ struct GuardView: View {
     private var readinessSection: some View {
         if let first = model.readiness.first {
             let count = model.readiness.count
-            readinessRow(for: first, counter: count > 1 ? "1 of \(count)" : nil)
+            // "+1 more" says another thing needs the person (not a step counter); fixing this one brings it up.
+            readinessRow(for: first, counter: count > 1 ? "+\(count - 1) more" : nil)
                 .id(first.id)
                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: Motion.staggerRise)))
                 .staggerReveal(index: 0)

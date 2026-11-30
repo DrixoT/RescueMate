@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 struct CircleView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     @State private var editing: ContactDraft?
     @State private var isShowingCode = false
@@ -87,57 +88,51 @@ struct CircleView: View {
 
     private var intro: some View {
         VStack(alignment: .leading, spacing: Spacing.l) {
-            VStack(alignment: .leading, spacing: Spacing.s) {
-                myCodeButton
-                // What the code is for, in the direction it works: scanning it adds you to their circle.
-                Text("Others scan it in RescueMate to add you to their circle.")
-                    .textStyle(.footnote)
-                    .foregroundStyle(Color.rm.textTertiary)
-                    .fixedSize(horizontal: false, vertical: true)
+            // Two equal ways to link: scan theirs (they're alerted in the app), share yours (you join theirs).
+            let layout = dynamicTypeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(spacing: Spacing.s))
+                : AnyLayout(HStackLayout(spacing: Spacing.s))
+            layout {
+                codeCapsule("Scan a code", systemImage: "qrcode.viewfinder",
+                            hint: "Scan someone's RescueMate code to add them, or to alert them in the app too.") {
+                    isScanning = true
+                }
+                codeCapsule("Share my code", systemImage: "qrcode",
+                            hint: "Shows your code so someone can add you to their circle.") {
+                    isShowingCode = true
+                }
             }
             Text(contacts.count > 1
-                 ? "We call in this order, then text everyone your location. Hold and drag to change it."
+                 ? "We call in this order, then text everyone your location. Hold and drag to reorder."
                  : "If you need help, we call your circle in order and text everyone your location.")
                 .textStyle(.callout)
                 .foregroundStyle(Color.rm.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
-            if hasUnlinked {
-                Text("To alert someone in the app too, scan their RescueMate code.")
-                    .textStyle(.footnote)
-                    .foregroundStyle(Color.rm.textTertiary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var hasUnlinked: Bool {
-        contacts.contains { contact in
-            guard let uid = contact.linkedUID else { return true }
-            return !ArmPayload.Contact.acceptsUID(uid)
-        }
-    }
-
-    /// Shows the person's own QR code, for someone else to scan into their circle.
-    private var myCodeButton: some View {
-        Button { isShowingCode = true } label: {
+    private func codeCapsule(_ title: String, systemImage: String, hint: String,
+                             action: @escaping () -> Void) -> some View {
+        Button(action: action) {
             HStack(spacing: Spacing.s) {
-                Image(systemName: "qrcode")
+                Image(systemName: systemImage)
                     .font(.callout.weight(.semibold))
                     .accessibilityHidden(true)
-                Text("Share my code")
+                Text(title)
                     .textStyle(.headline)
+                    .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .foregroundStyle(Color.rm.textPrimary)
             .padding(.horizontal, Spacing.l)
             .padding(.vertical, Spacing.s)
-            .frame(minHeight: Metrics.minHitTarget)
+            .frame(maxWidth: .infinity, minHeight: Metrics.minHitTarget)
             .glassCapsule(interactive: true)
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .accessibilityHint("Shows your code so someone can add you to their circle.")
+        .accessibilityHint(hint)
     }
 
     /// Everyone in the call order on one glass surface, divided by hairlines. Hold a row to lift it; the
@@ -170,10 +165,12 @@ struct CircleView: View {
             onEdit: { editing = .editing(contact) },
             onMove: { moveBy(contact, $0) },
             onRemove: { remove(contact) },
-            isEmbedded: true
+            isEmbedded: true,
+            onScan: { isScanning = true }
         )
         .contextMenu {
             Button("Edit", systemImage: "pencil") { editing = .editing(contact) }
+            Button("Scan their code", systemImage: "qrcode.viewfinder") { isScanning = true }
             if index > 0 {
                 Button("Move up", systemImage: "arrow.up") { moveBy(contact, -1) }
             }
@@ -373,6 +370,8 @@ private struct ReorderDrop: DropDelegate {
 /// One person in the call order, drawn the same on the Circle tab and in setup: position, who they are,
 /// and the drag handle. Tap edits; VoiceOver can move them up or down, or remove them.
 struct CircleContactRow: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     let contact: EmergencyContact
     let index: Int
     let onEdit: () -> Void
@@ -381,35 +380,71 @@ struct CircleContactRow: View {
     let onRemove: () -> Void
     /// Drawn flat, for a row inside a glass group; otherwise the row is its own glass card.
     var isEmbedded = false
+    /// Scanning this person's code links them, so they are alerted in the app too. Offered on rows that
+    /// aren't linked yet.
+    var onScan: (() -> Void)? = nil
 
-    /// Every row says how this person is reached: in the app as well (linked by their code), or not.
-    private var linkDetail: String? {
-        guard let uid = contact.linkedUID, ArmPayload.Contact.acceptsUID(uid) else { return "Texts and calls only." }
-        return "Also alerted in the app."
+    private var isLinked: Bool {
+        guard let uid = contact.linkedUID else { return false }
+        return ArmPayload.Contact.acceptsUID(uid)
     }
 
+    /// Every row says how this person is reached: in the app as well (linked by their code), or not.
+    private var linkDetail: String { isLinked ? "Also alerted in the app." : "Texts and calls only." }
+
+    private var scanLabel: String { "Scan \(EmergencyHelpers.firstName(of: contact.name))'s code" }
+
     var body: some View {
-        Button(action: onEdit) {
-            Group {
-                if isEmbedded {
-                    content
-                } else {
-                    GlassCard(padding: 0) { content }
-                }
+        Group {
+            if isEmbedded {
+                row
+            } else {
+                GlassCard(padding: 0) { row }
             }
-            .contentShape(Rectangle())
-            .contentShape(.dragPreview, previewShape)
-            .contentShape(.contextMenuPreview, previewShape)
         }
-        .buttonStyle(PressableCardStyle())
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel([contact.name, contact.relationship, linkDetail].compactMap { $0 }
-            .filter { !$0.isEmpty }.joined(separator: ", "))
-        .accessibilityValue(index == 0 ? "Called first" : "Called number \(index + 1)")
-        .accessibilityHint("Double-tap to edit.")
-        .accessibilityAction(named: "Move up") { onMove(-1) }
-        .accessibilityAction(named: "Move down") { onMove(1) }
-        .accessibilityAction(named: "Remove") { onRemove() }
+        .contentShape(.dragPreview, previewShape)
+        .contentShape(.contextMenuPreview, previewShape)
+    }
+
+    private var row: some View {
+        HStack(spacing: Spacing.m) {
+            Button(action: onEdit) {
+                content.contentShape(Rectangle())
+            }
+            .buttonStyle(PressableCardStyle())
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel([contact.name, contact.relationship, linkDetail]
+                .filter { !$0.isEmpty }.joined(separator: ", "))
+            .accessibilityValue(index == 0 ? "Called first" : "Called number \(index + 1)")
+            .accessibilityHint("Double-tap to edit.")
+            .accessibilityAction(named: "Move up") { onMove(-1) }
+            .accessibilityAction(named: "Move down") { onMove(1) }
+            .accessibilityAction(named: "Remove") { onRemove() }
+            .accessibilityActions {
+                if let onScan, !isLinked { Button(scanLabel, action: onScan) }
+            }
+
+            // At accessibility sizes the row has no width to spare; the action stays in the menu and VoiceOver.
+            if let onScan, !isLinked, !dynamicTypeSize.isAccessibilitySize {
+                Button(action: onScan) {
+                    Label("Scan", systemImage: "qrcode.viewfinder")
+                        .textStyle(.footnote)
+                        .foregroundStyle(Color.rm.textPrimary)
+                        .padding(.horizontal, Spacing.m)
+                        .frame(minHeight: Metrics.minHitTarget)
+                        .background(Capsule(style: .continuous).fill(Color.rm.neutralSoft))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(scanLabel)
+            }
+
+            Image(systemName: "line.3.horizontal")
+                .font(.body.weight(.medium))
+                .foregroundStyle(Color.rm.textTertiary)
+                .accessibilityHidden(true)
+        }
+        .padding(.horizontal, Spacing.l)
     }
 
     private var previewShape: RoundedRectangle {
@@ -424,15 +459,10 @@ struct CircleContactRow: View {
                 .foregroundStyle(index == 0 ? Color.rm.textPrimary : Color.rm.textTertiary)
                 .contentTransition(.numericText(value: Double(index)))
                 .frame(minWidth: Spacing.l)
-            // The whole width, so the linked line stays on one line beside the handle.
             ContactRow(name: contact.name, relationship: contact.relationship, statusDetail: linkDetail,
                        isEmbedded: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Image(systemName: "line.3.horizontal")
-                .font(.body.weight(.medium))
-                .foregroundStyle(Color.rm.textTertiary)
         }
-        .padding(.horizontal, Spacing.l)
     }
 }
 

@@ -23,4 +23,10 @@ struct IncomingAddressTests {
         #expect(IncomingAlertView.addressLine(line, city: "San Francisco", viewerRegion: .germany)
             == "Coit Tower, 1 Telegraph Hill Blvd, San Francisco, \(us)")
     }
+
+    @Test func theViewersOwnCountryWinsOverTheLocale() {
+        let line = "Coit Tower, 1 Telegraph Hill Blvd, San Francisco, CA, \(us)"
+        #expect(IncomingAlertView.addressLine(line, city: "San Francisco", viewerRegion: .germany, viewerCountry: us)
+            == "Coit Tower, 1 Telegraph Hill Blvd, San Francisco")
+    }
 }
