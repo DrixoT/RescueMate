@@ -158,6 +158,20 @@ private func detections(_ samples: [AccelerationSample]) -> [TimeInterval] {
         #expect(detections(samples).isEmpty)
     }
 
+    @Test func impactBeforeSuspensionCannotTriggerAfterLongGapOfStillSamples() {
+        // The phone was suspended between the impact and the end of its stillness; hours later it rests on a desk.
+        let samples = [AccelerationSample(x: 0, y: 0, z: 30, time: 0)]
+            + trace(from: 0.02, seconds: 1) { _ in g }
+            + trace(from: 3600, seconds: 10) { _ in g }
+        #expect(detections(samples).isEmpty)
+    }
+
+    @Test func aClockThatRunsBackwardsEndsTheCandidate() {
+        let samples = [AccelerationSample(x: 0, y: 0, z: 30, time: 100)]
+            + trace(from: 0, seconds: 10) { _ in g }
+        #expect(detections(samples).isEmpty)
+    }
+
     @Test func aPhoneAtRestIsStillNotFalling() {
         // Android V2: a resting phone reads ~9.81 and its raw check never saw stillness.
         #expect(abs(AccelerationSample(x: 0, y: 0, z: g, time: 0).magnitude - g) < FallDetector.stillness)

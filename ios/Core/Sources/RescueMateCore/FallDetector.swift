@@ -38,7 +38,8 @@ public struct FallDetector: Sendable {
     /// length of the stillness.
     public static let duration: TimeInterval = 3
     /// A gap longer than this between samples breaks a still run. New: continuity needs some sampling floor;
-    /// CoreMotion delivers at 50 Hz or more.
+    /// CoreMotion delivers at 50 Hz or more. A gap longer than `duration`, or a clock running backwards, ends
+    /// the candidate: an impact from before the app was suspended never triggers on the stillness after it.
     public static let maximumGap: TimeInterval = 0.5
     public static let gravity = 9.80665
 
@@ -58,6 +59,12 @@ public struct FallDetector: Sendable {
             return false
         }
         guard let impactAt else { return false }
+        // Samples stopped for longer than the whole window (the app was suspended) or the clock ran backwards:
+        // nothing is known about what followed the impact, so it can no longer start a fall.
+        if let lastTime, sample.time < lastTime || sample.time - lastTime > Self.duration {
+            reset()
+            return false
+        }
 
         let isStill = abs(magnitude - Self.gravity) < Self.stillness
         let isContinuous = lastTime.map { sample.time - $0 <= Self.maximumGap } ?? false

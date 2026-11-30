@@ -37,6 +37,33 @@ import Testing
     }
 }
 
+extension Phone {
+    /// The numbers `functions/test/fixtures/phones.json` lists, which the backend's libphonenumber check is
+    /// tested against too: both sides accept `dialable` and refuse `notDialable`. `serverOnly` are refused by
+    /// the backend and accepted here (no metadata outside North America); the backend records them as failed
+    /// per contact instead of refusing the whole alert.
+    @Test func northAmericanNumbersMatchTheBackendsDialableRule() throws {
+        let url = URL(filePath: #filePath).deletingLastPathComponent()
+            .appending(path: "../../../../functions/test/fixtures/phones.json").standardized
+        let fixture = try JSONDecoder().decode([String: [String]].self, from: Data(contentsOf: url).filteredComment())
+        for phone in fixture["dialable"] ?? [] { #expect(throws: Never.self, "\(phone)") { try Validation.phone(phone) } }
+        for phone in fixture["notDialable"] ?? [] {
+            #expect(throws: ValidationError.self, "\(phone)") { try Validation.phone(phone) }
+        }
+        for phone in fixture["serverOnly"] ?? [] { #expect((try? Validation.phone(phone)) != nil, "known difference") }
+        #expect((fixture["dialable"]?.count ?? 0) > 10 && (fixture["notDialable"]?.count ?? 0) > 20)
+    }
+}
+
+private extension Data {
+    /// The fixture's "comment" is a string, not a list: drop it before decoding the lists.
+    func filteredComment() throws -> Data {
+        var object = try JSONSerialization.jsonObject(with: self) as? [String: Any] ?? [:]
+        object["comment"] = nil
+        return try JSONSerialization.data(withJSONObject: object)
+    }
+}
+
 @Suite struct Fields {
     @Test func namesAcceptEveryScript() throws {
         #expect(try Validation.name("  José Álvarez ") == "José Álvarez")
@@ -93,6 +120,50 @@ private func object(_ value: some Encodable) throws -> NSDictionary {
 }
 
 @Suite struct Firestore {
+    /// The upload writes the medical document with exactly these fields, so a field cleared here is deleted
+    /// there; an empty profile is uploaded as a blank one rather than skipped.
+    @Test func clearedMedicalProfileAndOptionalFieldsStayClearedAcrossSyncAndRelaunch() throws {
+        var full = MedicalProfile(userID: "u", dateOfBirth: BirthDate(day: 2, month: 1, year: 1990), bloodType: .oNegative,
+                                  conditions: ["Asthma"], medications: [Medication(name: "Inhaler")], allergies: ["Nuts"],
+                                  baselineBloodPressure: "120/80", emergencyNotes: "Notes", preferredHospital: "H",
+                                  doctorName: "D", doctorPhone: "+14155550101", insuranceInfo: "I", isDNR: true,
+                                  isOrganDonor: true)
+        let written = try JSONSerialization.jsonObject(with: JSONEncoder().encode(full)) as! [String: Any]
+        #expect(Set(written.keys) == Set(MedicalProfile.syncedFields), "every field the app writes is replaced or deleted")
+
+        // The write itself: for a blank and a partly cleared profile every synced field is in the data (a field
+        // missing from it is what Firestore's mask refuses), and the cleared ones are delete markers.
+        let marker = "<delete>"
+        var partial = full
+        partial.doctorPhone = nil
+        partial.emergencyNotes = nil
+        for profile in [MedicalProfile(userID: "u"), partial] {
+            let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(profile)) as! [String: Any]
+            let fields = MedicalProfile.uploadFields(encoded: encoded, deleting: marker)
+            #expect(Set(fields.keys) == Set(MedicalProfile.syncedFields))
+            for field in MedicalProfile.syncedFields where encoded[field] == nil { #expect(fields[field] as? String == marker) }
+        }
+        let partialFields = MedicalProfile.uploadFields(
+            encoded: try JSONSerialization.jsonObject(with: JSONEncoder().encode(partial)) as! [String: Any], deleting: marker)
+        #expect(partialFields["doctorPhone"] as? String == marker && partialFields["emergencyNotes"] as? String == marker)
+        #expect(partialFields["doctorName"] as? String == "D", "a kept field is written as is")
+
+        // Clearing every detail on this phone is a local change the server must take, not "nothing to send".
+        let remote = CloudRecord(medical: full)
+        full = MedicalProfile(userID: "u")
+        let local = CloudRecord(medical: full.isEmpty ? nil : full)
+        let (record, upload) = CloudMerge.reconcile(local: local, remote: remote, isFirstSync: false, hasLocalChanges: true)
+        #expect(record.medical == nil && upload)
+
+        // Another phone that still holds the details takes the server's cleared (blank, present) document.
+        let other = CloudMerge.reconcile(local: remote, remote: CloudRecord(medical: MedicalProfile(userID: "u")),
+                                         isFirstSync: false, hasLocalChanges: false)
+        #expect(other.record.medical?.isEmpty == true && !other.upload)
+        var phone = AppSnapshot()
+        phone.cloudRecord = other.record
+        #expect(phone.medical.isEmpty && phone.cloudRecord.medical == nil)
+    }
+
     @Test func contact() throws {
         let json = """
         {"id":"c1","name":"Maya Rivera","phoneNumber":"+14155550101","relationship":"Sister","priority":2,
@@ -220,6 +291,30 @@ private func object(_ value: some Encodable) throws -> NSDictionary {
         #expect(try await store.load() == nil)
     }
 
+    @Test func accountDeletionErasesQuarantinedSnapshotsAndPersistentAccountCache() async throws {
+        let folder = directory()
+        let store = LocalStore(directory: folder)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("{ not json".utf8).write(to: store.fileURL)
+        _ = try? await store.load()
+        let other = folder.appending(path: "unrelated.json")
+        try Data("{}".utf8).write(to: other)
+        try await store.save(AppSnapshot(hasSeenOnboarding: true))
+
+        try await store.erase()
+
+        let left = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        #expect(left == ["unrelated.json"], "the snapshot and every set-aside copy are gone")
+        #expect(try await store.load() == nil)
+    }
+
+    @Test func erasingANeverCreatedStoreSucceedsButAnUnreadableFolderIsReported() async throws {
+        try await LocalStore(directory: directory()).erase()
+        let file = directory()
+        try Data("x".utf8).write(to: file) // a file where the folder should be: it cannot be listed
+        await #expect(throws: LocalStoreError.self) { try await LocalStore(directory: file).erase() }
+    }
+
     @Test func unreadableEmergencyIsNotSilentlyDropped() async throws {
         let folder = directory()
         let store = LocalStore(directory: folder)
@@ -260,5 +355,23 @@ private func object(_ value: some Encodable) throws -> NSDictionary {
         let snapshot = try await store.load()
         #expect(snapshot?.isSetupComplete == true)
         #expect(snapshot?.settings == AppSettings(countdownSeconds: 30))
+    }
+}
+
+@Suite struct Setup {
+    @Test func firstSignInLateCloudRestoreIsNotOverwrittenByUntouchedSetupDraft() {
+        // Setup appeared before the restore: it was filled from an empty phone.
+        let empty = SetupDraft(name: "Alex")
+        var draft = empty
+        draft.allergies = ["Peanuts"] // the one thing the person touched
+        let restored = SetupDraft(name: "Alex Rivera", birthDate: BirthDate(day: 2, month: 9, year: 1991),
+                                  bloodType: .aPositive, conditions: ["Asthma"], medications: ["Inhaler"])
+        let next = draft.adopting(restored, since: empty)
+        #expect(next == SetupDraft(name: "Alex Rivera", birthDate: restored.birthDate, bloodType: .aPositive,
+                                   conditions: ["Asthma"], allergies: ["Peanuts"], medications: ["Inhaler"]))
+        // Leaving the wizard writes only what was edited, never the untouched first values.
+        #expect(!empty.changesYou(since: empty) && !empty.changesMedical(since: empty))
+        #expect(!next.changesYou(since: restored) && next.changesMedical(since: restored))
+        #expect(SetupDraft().adopting(restored, since: nil) == restored)
     }
 }

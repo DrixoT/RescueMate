@@ -467,12 +467,17 @@ public struct EmergencyEvent: Codable, Sendable, Equatable, Identifiable {
     public var kind: TriggerKind
     public var triggeredAt: Date
     public var location: Coordinate?
+    /// The account whose circle and medical details this emergency carries, from the moment it was triggered.
+    /// Its calls go out only as that account (`EmergencyAccount`). `nil` in files from before it was kept, and
+    /// when no account held this phone's details at the trigger.
+    public var ownerUID: String?
 
-    public init(id: String, kind: TriggerKind, triggeredAt: Date, location: Coordinate?) {
+    public init(id: String, kind: TriggerKind, triggeredAt: Date, location: Coordinate?, ownerUID: String? = nil) {
         self.id = id
         self.kind = kind
         self.triggeredAt = triggeredAt
         self.location = location
+        self.ownerUID = ownerUID
     }
 }
 
@@ -512,6 +517,9 @@ public struct AppSnapshot: Codable, Sendable, Equatable {
     public var emergency: EmergencyState
     /// Cancels and all-clears not yet acknowledged by the backend.
     public var outbox: [PendingResolution]
+    /// The account whose profile, medical details and circle this phone holds, bound at sign-in whether or
+    /// not a sync has succeeded since.
+    public var account: String?
     /// The account whose profile, medical details and circle this phone holds and has synced at least once.
     public var syncedAccount: String?
     /// The profile, medical details or circle changed here since the server last acknowledged them.
@@ -520,8 +528,8 @@ public struct AppSnapshot: Codable, Sendable, Equatable {
     public init(hasSeenOnboarding: Bool = false, isSetupComplete: Bool = false, user: UserProfile? = nil,
                 medical: MedicalProfile = MedicalProfile(), contacts: [EmergencyContact] = [],
                 settings: AppSettings = AppSettings(), history: [EmergencyRecord] = [],
-                emergency: EmergencyState = .idle, outbox: [PendingResolution] = [], syncedAccount: String? = nil,
-                hasUnsyncedChanges: Bool = false) {
+                emergency: EmergencyState = .idle, outbox: [PendingResolution] = [], account: String? = nil,
+                syncedAccount: String? = nil, hasUnsyncedChanges: Bool = false) {
         self.hasSeenOnboarding = hasSeenOnboarding
         self.isSetupComplete = isSetupComplete
         self.user = user
@@ -531,6 +539,7 @@ public struct AppSnapshot: Codable, Sendable, Equatable {
         self.history = history
         self.emergency = emergency
         self.outbox = outbox
+        self.account = account ?? syncedAccount
         self.syncedAccount = syncedAccount
         self.hasUnsyncedChanges = hasUnsyncedChanges
     }
@@ -558,7 +567,38 @@ public struct AppSnapshot: Codable, Sendable, Equatable {
         emergency = try c.decodeIfPresent(EmergencyState.self, forKey: .emergency) ?? .idle
         outbox = try c.decodeIfPresent([PendingResolution].self, forKey: .outbox) ?? []
         syncedAccount = try c.decodeIfPresent(String.self, forKey: .syncedAccount)
+        // Older files bound no account; setup stamps the signed-in uid on the medical profile, so details that
+        // never synced still name their account.
+        account = try c.decodeIfPresent(String.self, forKey: .account) ?? syncedAccount
+            ?? (medical.userID.isEmpty ? nil : medical.userID)
         hasUnsyncedChanges = try c.decodeIfPresent(Bool.self, forKey: .hasUnsyncedChanges) ?? false
+    }
+
+    public enum SignIn: Equatable, Sendable {
+        /// These details are this account's, or nobody's yet: bind them to it and sync.
+        case adopt
+        /// Another account's details with nothing of theirs left to send: clear them first.
+        case replace
+        /// Another account's emergency or undelivered cancel or all-clear is still on this phone. It goes out
+        /// only as that account, so their details stay, nothing syncs, and this account is not signed in over them.
+        case hold
+    }
+
+    /// What signing in as `uid` does to the details on this phone. `unfinished` are the emergencies that still
+    /// have something to send (`EmergencySnapshot.unfinished`).
+    public func signIn(as uid: String, unfinished: [EmergencyEvent]) -> SignIn {
+        let holders = Set([account].compactMap { $0 } + unfinished.compactMap(\.ownerUID))
+        if holders.isEmpty || holders == [uid] { return .adopt }
+        return unfinished.isEmpty ? .replace : .hold
+    }
+
+    /// Signed out. Details still here stay bound to their account (a lost session gets them back on signing in
+    /// again), but a phone that holds nothing of it is nobody's: no profile, medical details, circle or
+    /// unfinished emergency. That covers a sign-in event queued before a sign-out and handled after it.
+    public mutating func signedOut(unfinished: [EmergencyEvent]) {
+        guard user == nil, medical.isEmpty, contacts.isEmpty, unfinished.isEmpty else { return }
+        account = nil
+        syncedAccount = nil
     }
 }
 

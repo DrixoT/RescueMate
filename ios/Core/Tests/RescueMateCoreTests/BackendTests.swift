@@ -201,7 +201,7 @@ import Testing
     var fields: [String: Any] {
         ["id": id, "ownerUid": "owner", "linkedUids": ["me"], "status": "alerting", "trigger": "sos",
          "person": ["name": "Maya"], "location": ["latitude": 37.8, "longitude": -122.4, "accuracy": 9.0],
-         "alertingAt": at, "updatedAt": at]
+         "createdAt": at, "alertingAt": at.addingTimeInterval(60), "updatedAt": at.addingTimeInterval(90)]
     }
 
     @Test func readsAValidDocument() throws {
@@ -405,5 +405,49 @@ import Testing
         let snapshot = try JSONDecoder().decode(AppSnapshot.self, from: Data("{}".utf8))
         #expect(snapshot.syncedAccount == nil)
         #expect(!snapshot.hasUnsyncedChanges)
+    }
+}
+
+/// The server checks `ownerUid` against the token the request actually went out with, so an account switch
+/// between the app's own check and the SDK's token fetch is refused instead of acting as the wrong person.
+@Suite struct OwnerInRequests {
+    let event = EmergencyEvent(id: "3F2504E0-4F89-41D3-9A0C-0305E82C3301", kind: .manualSOS,
+                               triggeredAt: Date(timeIntervalSince1970: 1_000), location: nil, ownerUID: "uid-a")
+
+    func json(_ value: some Encodable) throws -> [String: Any] {
+        try JSONSerialization.jsonObject(with: JSONEncoder().encode(value)) as? [String: Any] ?? [:]
+    }
+
+    @Test func theArmNamesItsOwner() throws {
+        let circle = [EmergencyContact(id: "c1", name: "Sam", phone: "+442079570011", relationship: "Friend")]
+        let payload = try #require(ArmPayload(ArmRequest(event: event, deadline: Date(timeIntervalSince1970: 1_010)),
+                                              senderName: "Alex", circle: circle, medical: nil, locale: "en-GB"))
+        #expect(try json(payload)["ownerUid"] as? String == "uid-a")
+    }
+
+    @Test func everyLaterCallNamesItsOwner() throws {
+        let id = event.id
+        let fix = ArmPayload.Location(latitude: 51.5, longitude: -0.12, accuracy: 8)
+        let cancel = try json(EmergencyCall(id: id, owner: "uid-a"))
+        #expect(cancel as NSDictionary == ["id": id.lowercased(), "ownerUid": "uid-a"] as NSDictionary)
+        let location = try json(EmergencyCall(id: id, owner: "uid-a", location: fix))
+        #expect(location["ownerUid"] as? String == "uid-a")
+        #expect(location["location"] as? NSDictionary == ["latitude": 51.5, "longitude": -0.12, "accuracy": 8] as NSDictionary)
+        let resolve = try json(EmergencyCall.resolve(id: id, owner: "uid-a"))
+        #expect(resolve as NSDictionary == ["id": id.lowercased(), "ownerUid": "uid-a", "outcome": "safe"] as NSDictionary)
+    }
+
+    @Test func anUnknownOwnerIsLeftOut() throws {
+        var unowned = event
+        unowned.ownerUID = nil
+        let payload = try #require(ArmPayload(ArmRequest(event: unowned, deadline: Date(timeIntervalSince1970: 1_010)),
+                                              senderName: "Alex", circle: [], medical: nil, locale: "en-GB"))
+        #expect(try json(payload)["ownerUid"] == nil)
+        #expect(try json(EmergencyCall(id: event.id, owner: nil)).keys.sorted() == ["id"])
+    }
+
+    @Test func aWrongAccountRefusalIsTransient() {
+        #expect(!Refusal.permanentReasons.contains("wrong-account"))
+        #expect(Refusal(reason: "wrong-account", message: "Signed in as someone else.") == nil)
     }
 }
