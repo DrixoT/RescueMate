@@ -145,7 +145,7 @@ export async function armEmergency(d: Deps, uid: string, data: unknown): Promise
       person: { name: request.person.name }, linkedUids,
       deadline: ts(request.deadline), createdAt: ts(now), updatedAt: ts(now),
       ...(late ? { alertingAt: ts(now) } : {}),
-      ...(request.location ? { location: request.location } : {}),
+      ...(request.location ? { location: { ...request.location, at: ts(now) } } : {}),
       nextCheckAt: late ? now : request.deadline,
     };
     const dispatch: EmergencyPrivateDocument = {
@@ -246,7 +246,7 @@ export async function updateEmergencyLocation(d: Deps, uid: string, data: unknow
   requireOwner(data, uid);
   const id = idFrom(data);
   const location = locationFrom((data as { location?: unknown }).location);
-  return response((await step(d, uid, id, "locate", () => ({ location }))).emergency);
+  return response((await step(d, uid, id, "locate", (now) => ({ location: { ...location, at: ts(now) } }))).emergency);
 }
 
 export async function resolveEmergency(d: Deps, uid: string, data: unknown): Promise<EmergencyResponse> {

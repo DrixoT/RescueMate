@@ -7,8 +7,11 @@ import { assertFails, assertSucceeds, initializeTestEnvironment } from "@firebas
 import { Timestamp, deleteDoc, doc, getDoc, serverTimestamp, setDoc } from "firebase/firestore";
 import { HttpsError } from "firebase-functions/v2/https";
 import { HOUR, MINUTE } from "../../src/state";
-import { callStatusWebhook } from "../../src/webhooks";
-import { PHONES, armRequest, attempts, db, dbWith, emergency, phoneProgress, twilioRequest, uid, world } from "./helpers";
+import { ts } from "../../src/store";
+import { callStatusWebhook, voiceWebhook } from "../../src/webhooks";
+import {
+  PHONES, armRequest, attempts, db, dbWith, emergency, phoneProgress, twilioRequest, uid, withQuery, world,
+} from "./helpers";
 
 /** Checks a refusal's code, contract reason and, optionally, its message and status. */
 const refused = (code: string, reason: string, message?: RegExp | string, status?: string) =>
@@ -162,7 +165,7 @@ test("location updates while armed or alerting, not after", async () => {
   await callables.armEmergency(w.deps, owner, request);
   const location = { latitude: 40.7128, longitude: -74.006 };
   await callables.updateEmergencyLocation(w.deps, owner, { id: request.id, location });
-  assert.deepEqual((await emergency(owner, request.id))?.location, location);
+  assert.deepEqual((await emergency(owner, request.id))?.location, { ...location, at: ts(w.clock.now) });
   await assert.rejects(
     callables.updateEmergencyLocation(w.deps, owner, { id: request.id, location: { latitude: 0, longitude: 0 } }),
     refused("invalid-argument", "invalid"));
@@ -668,4 +671,36 @@ test("lateRegisterCommitCannotResurrectSignedOutDevice: after an ordinary sign-o
     await assert.rejects(callables.registerDevice(w.deps, owner, { platform: "ios", token, session: bad }),
       refused("invalid-argument", "invalid"));
   }
+});
+
+test("everyStoredLocationCarriesWhenTheServerAcceptedThatFix", async () => {
+  const w = world();
+  const owner = uid();
+  const request = armRequest(w.clock);
+  const armedAt = w.clock.now;
+  await callables.armEmergency(w.deps, owner, request);
+  let stored = await emergency(owner, request.id);
+  assert.equal(stored?.location?.at?.toMillis(), armedAt, "set at arm");
+  assert.equal(stored?.location?.latitude, request.location.latitude);
+
+  w.clock.tick(20_000);
+  const movedAt = w.clock.now;
+  await callables.updateEmergencyLocation(w.deps, owner, { id: request.id, location: { latitude: 40.7128, longitude: -74.006 } });
+  await callables.alertNow(w.deps, owner, { id: request.id });
+  await advance(w.deps, { uid: owner, id: request.id });
+  assert.equal((await emergency(owner, request.id))?.location?.at?.toMillis(), movedAt);
+
+  // A contact responding later rewrites the emergency, not the fix: its age stays the fix's own.
+  w.clock.tick(5 * MINUTE);
+  const call = w.telephony.to(PHONES[0]!, "call")[0]!;
+  const { req, res } = twilioRequest(withQuery(call.urls[0]!, { s: "g", r: "1" }), { Digits: "1" });
+  await voiceWebhook(w.webhooks, req, res);
+  stored = await emergency(owner, request.id);
+  assert.ok(stored?.firstResponseAt, "the response was written");
+  assert.equal(stored?.updatedAt?.toMillis(), w.clock.now);
+  assert.equal(stored?.location?.at?.toMillis(), movedAt, "location.at is unchanged by the response write");
+
+  const blind = armRequest(w.clock, { location: undefined });
+  await callables.armEmergency(w.deps, owner, blind);
+  assert.equal((await emergency(owner, blind.id))?.location, undefined, "no fix, no location");
 });

@@ -70,6 +70,16 @@ export interface EmergencyLocation {
   accuracy?: number;
 }
 
+/** A stored location: what the phone sent, plus when the server accepted that fix. */
+export interface EmergencyStoredLocation<T> extends EmergencyLocation {
+  /**
+   * When the server accepted this fix (at arm, or the latest
+   * updateEmergencyLocation). Other writes to the emergency never change it,
+   * so it, not updatedAt, is the fix's age.
+   */
+  at: T;
+}
+
 export interface EmergencyContact {
   /** 1–100 characters. */
   name: string;
@@ -282,7 +292,7 @@ export interface EmergencyDocument<T> {
   updatedAt: T;
   /** Set when contacts started being alerted. */
   alertingAt?: T;
-  location?: EmergencyLocation;
+  location?: EmergencyStoredLocation<T>;
   outcome?: EmergencyOutcome;
   /** Set when the owner resolved it. */
   resolvedAt?: T;
