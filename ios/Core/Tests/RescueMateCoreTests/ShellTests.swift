@@ -137,3 +137,70 @@ import Testing
         #expect(!unfinished.triggersAutomatically(signedIn: "alex"))
     }
 }
+
+/// A phone that holds nothing of an account is nobody's: a sign-in event queued before a sign-out and handled
+/// after it must not leave the emptied phone bound to that account.
+@Suite struct SignedOutBinding {
+    @Test func aStaleSignInAfterSignOutLeavesTheEmptyPhoneNobodys() {
+        var data = AppSnapshot(hasSeenOnboarding: true) // What a sign-out leaves.
+        #expect(data.signIn(as: "uid-a", unfinished: []) == .adopt)
+        data.account = "uid-a" // The stale sign-in binds it.
+        data.signedOut(unfinished: [])
+        #expect(data.account == nil)
+        #expect(data.syncedAccount == nil)
+    }
+
+    @Test func aLostSessionKeepsTheDetailsWithTheirAccount() {
+        var data = AppSnapshot(hasSeenOnboarding: true, user: UserProfile(name: "Alex"), account: "uid-a",
+                               syncedAccount: "uid-a")
+        data.signedOut(unfinished: [])
+        #expect(data.account == "uid-a")
+        var circle = AppSnapshot(hasSeenOnboarding: true, account: "uid-a")
+        circle.contacts = [EmergencyContact(id: "c1", name: "Sam", phone: "+442079570011", relationship: "Friend")]
+        circle.signedOut(unfinished: [])
+        #expect(circle.account == "uid-a")
+    }
+
+    @Test func anUnfinishedEmergencyKeepsTheBinding() {
+        var data = AppSnapshot(hasSeenOnboarding: true, account: "uid-a")
+        let event = EmergencyEvent(id: "e1", kind: .manualSOS, triggeredAt: .now, location: nil)
+        data.signedOut(unfinished: [event])
+        #expect(data.account == "uid-a")
+    }
+}
+
+/// R4: the emergency screens ask for the owner's sign-in while the emergency on them cannot go out.
+@Suite struct WaitingForTheAccount {
+    let event = EmergencyEvent(id: "e1", kind: .manualSOS, triggeredAt: .now, location: nil, ownerUID: "uid-a")
+    let later = Date.now.addingTimeInterval(10)
+
+    @Test func anActiveEmergencyWaitsWhileItsOwnerIsNotSignedIn() {
+        let counting = EmergencySnapshot(current: .countdown(event, deadline: later, remote: .pending))
+        #expect(counting.waitsForAccount(holder: "uid-a", signedIn: nil))
+        #expect(counting.waitsForAccount(holder: "uid-a", signedIn: "uid-b"))
+        #expect(!counting.waitsForAccount(holder: "uid-a", signedIn: "uid-a"))
+        let alerting = EmergencySnapshot(current: .alerting(event, attempts: [], since: later, remote: .confirmed))
+        #expect(alerting.waitsForAccount(holder: nil, signedIn: nil))
+    }
+
+    @Test func aResolvedScreenWaitsOnlyWhileItsCancelOrAllClearIsUnsent() {
+        let record = EmergencyRecord(event: event, outcome: .cancelled, resolvedAt: later, attempts: [])
+        let sending = EmergencySnapshot(current: .resolved(event, outcome: .cancelled, at: later, remote: .pending),
+                                        outbox: [PendingResolution(record: record)])
+        #expect(sending.waitsForAccount(holder: "uid-a", signedIn: nil))
+        let delivered = EmergencySnapshot(current: .resolved(event, outcome: .cancelled, at: later, remote: .confirmed))
+        #expect(!delivered.waitsForAccount(holder: "uid-a", signedIn: nil))
+    }
+
+    @Test func nothingToSendWaitsForNobody() {
+        let noCircle = EmergencySnapshot(current: .countdown(event, deadline: later, remote: .noCircle))
+        #expect(!noCircle.waitsForAccount(holder: "uid-a", signedIn: nil))
+        #expect(!EmergencySnapshot().waitsForAccount(holder: "uid-a", signedIn: nil))
+        // An unowned emergency goes out as the account holding the details.
+        var unowned = event
+        unowned.ownerUID = nil
+        let held = EmergencySnapshot(current: .countdown(unowned, deadline: later, remote: .pending))
+        #expect(!held.waitsForAccount(holder: "uid-a", signedIn: "uid-a"))
+        #expect(held.waitsForAccount(holder: "uid-a", signedIn: "uid-b"))
+    }
+}

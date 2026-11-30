@@ -97,6 +97,19 @@ public struct IncomingAlert: Identifiable, Equatable, Sendable {
     }
 }
 
+// MARK: - Account
+
+extension EmergencySnapshot {
+    /// The emergency on screen still has something to send and nobody is signed in as the account it goes out
+    /// as (`EmergencyAccount`): the screen asks for that account's sign-in. Nothing to send (an empty circle, a
+    /// delivered resolution) waits for nobody.
+    public func waitsForAccount(holder: String?, signedIn uid: String?) -> Bool {
+        guard let event = current.event, !current.hasNobodyToAlert, unfinished.contains(where: { $0.id == event.id })
+        else { return false }
+        return !EmergencyAccount.maySend(as: EmergencyAccount.sender(owner: event.ownerUID, holder: holder), signedIn: uid)
+    }
+}
+
 // MARK: - Circle
 
 extension [EmergencyContact] {
