@@ -150,7 +150,7 @@ private struct PinnedBottomBar<Bar: View>: ViewModifier {
                     Color.clear.frame(height: barHeight)
                 }
             }
-            .pinnedBottomBar {
+            .safeAreaInset(edge: .bottom, spacing: 0) {
                 bar.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0 }
             }
     }
