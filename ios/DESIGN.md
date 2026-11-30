@@ -322,8 +322,10 @@ the person), because they scroll through a fade under the orb, where glass does 
 ## 9. Accessibility floor
 
 - Dynamic Type through AX3 on every screen without truncation or overlap; the core flow (Guard, Countdown,
-  Alerting) through AX5. Two things stop growing early because their box cannot: a status pill at AX1 (it
-  shows in the large content viewer instead) and the slide's label and chevrons at xxxLarge, on two lines.
+  Alerting) through AX5. Some things stop growing early because their box cannot: a status pill and every
+  telemetry label at AX1 (tracked uppercase words otherwise break mid-word; the pill shows in the large content
+  viewer instead), the slide's label and chevrons at xxxLarge, on two lines, and the word SOS and its prompt at
+  xxxLarge, inside the square inscribed in the disc, so no text reaches the rim.
   At accessibility sizes no text sits on a ring: the countdown claims the `ambient` sky and stacks its title,
   numerals, reason and reassurance on clean dark, and a `ContactRow` drops its avatar and status pill and
   writes the status into its second line with its symbol ("Sister · Reached"). The resolved screens

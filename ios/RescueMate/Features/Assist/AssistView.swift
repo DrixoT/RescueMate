@@ -27,7 +27,11 @@ struct AssistScreen: View {
     @State private var draft = ""
     @FocusState private var isComposing: Bool
     /// Bottom of the orb's caption, in this view's coordinates; the transcript starts below it.
-    @State private var orbClearance: CGFloat = 0
+    /// Where the orb's caption is centred, and how tall it is: the transcript starts below its foot, so at
+    /// large text the first reply never sits under the caption or in the orb's fade.
+    @State private var captionCenterY: CGFloat = 0
+    @State private var captionHeight: CGFloat = 0
+    private var orbClearance: CGFloat { captionCenterY + captionHeight / 2 + Spacing.s }
     @State private var topBarHeight: CGFloat = 0
     @State private var scroll = ScrollPosition(edge: .bottom)
     @State private var isPinnedToLatest = true
@@ -149,10 +153,11 @@ struct AssistScreen: View {
 
                 orbCaption
                     .fixedSize()
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { captionHeight = $0 }
                     .position(x: orb.center.x, y: orb.captionY)
             }
         }
-        .onGeometryChange(for: CGFloat.self) { OrbFrame($0).captionY + Spacing.l } action: { orbClearance = $0 }
+        .onGeometryChange(for: CGFloat.self) { OrbFrame($0).captionY } action: { captionCenterY = $0 }
         .ignoresSafeArea(.keyboard)
     }
 

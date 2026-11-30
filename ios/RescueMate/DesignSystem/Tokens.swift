@@ -151,6 +151,10 @@ nonisolated enum Metrics {
     static let buttonHeight: CGFloat = 56
     static let fieldHeight: CGFloat = 56
     static let sosMinDiameter: CGFloat = 200
+    /// The square inscribed in the SOS disc, as a share of its diameter: the words stay inside it.
+    static let sosInscribedRatio: CGFloat = 0.7
+    /// Lowers a bitmap brand mark set inline with text to sit on the words' optical centre.
+    static let inlineMarkBaselineOffset: CGFloat = -3
     static let sosDefaultDiameter: CGFloat = 224
     static let sosShieldSize: CGFloat = 52
     static let sosTickCount: Int = 60

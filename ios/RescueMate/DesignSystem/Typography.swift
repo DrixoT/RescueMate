@@ -115,8 +115,17 @@ struct RMTextStyleModifier: ViewModifier {
     }
 
     private var effectiveSize: CGFloat {
-        style.scalesWithDynamicType ? scaledSize : style.baseSize
+        guard style.scalesWithDynamicType else { return style.baseSize }
+        // Telemetry is tracked, uppercase and short: past AX1 a single word breaks mid-word, so like a status
+        // pill it stops growing there.
+        if style.isUppercased {
+            return min(scaledSize, UIFontMetrics(forTextStyle: style.relativeTextStyle.uiKit)
+                .scaledValue(for: style.baseSize, compatibleWith: Self.telemetryCap))
+        }
+        return scaledSize
     }
+
+    private static let telemetryCap = UITraitCollection(preferredContentSizeCategory: .accessibilityMedium)
 
     private var resolvedFont: Font {
         let isBoldText = legibilityWeight == .bold
@@ -186,5 +195,24 @@ extension View {
     /// Applies a single `DESIGN.md` §3 text style with Dynamic Type scaling, tracking, and casing.
     func textStyle(_ style: RMTextStyle) -> some View {
         modifier(RMTextStyleModifier(style: style))
+    }
+}
+
+private extension Font.TextStyle {
+    /// The UIKit style the same Dynamic Type curve belongs to.
+    var uiKit: UIFont.TextStyle {
+        switch self {
+        case .largeTitle: .largeTitle
+        case .title: .title1
+        case .title2: .title2
+        case .title3: .title3
+        case .headline: .headline
+        case .subheadline: .subheadline
+        case .callout: .callout
+        case .footnote: .footnote
+        case .caption: .caption1
+        case .caption2: .caption2
+        default: .body
+        }
     }
 }

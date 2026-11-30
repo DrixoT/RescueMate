@@ -70,7 +70,6 @@ struct SOSCore: View {
 
     var body: some View {
         centerContent
-            .padding(.horizontal, Spacing.xxl)
             .frame(width: diameter, height: diameter)
         .scaleEffect(isHolding && !reduceMotion ? Motion.pressScale : 1.0)
         .animation(Motion.resolved(Motion.press, reduceMotion: reduceMotion), value: isHolding)
@@ -137,6 +136,10 @@ struct SOSCore: View {
                 .minimumScaleFactor(0.7)
                 .animation(Motion.resolved(Motion.press, reduceMotion: reduceMotion), value: activePrompt)
         }
+        // The word and the prompt stop growing at xxxLarge and stay inside the square inscribed in the disc,
+        // so at accessibility sizes no text reaches the bright rim. The control's VoiceOver label carries them.
+        .frame(maxWidth: diameter * Metrics.sosInscribedRatio)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .accessibilityHidden(true)
     }
 

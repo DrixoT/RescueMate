@@ -81,18 +81,20 @@ struct SecondaryButton: View {
         } label: {
             HStack(spacing: Spacing.s) {
                 if let mark {
-                    mark
-                        .resizable()
-                        .renderingMode(.original)
-                        .scaledToFit()
-                        .frame(width: Metrics.iconMedium, height: Metrics.iconMedium)
-                        .accessibilityHidden(true)
-                } else if let systemImage {
-                    Image(systemName: systemImage)
-                        .font(.body.weight(.semibold))
-                        .accessibilityHidden(true)
+                    // The mark is set in the text itself, so when large type wraps the words it stays with them as
+                    // one centred unit instead of hanging beside the block.
+                    let markText = Text(mark.renderingMode(.original)).baselineOffset(Metrics.inlineMarkBaselineOffset)
+                    Text("\(markText)  \(title)")
+                        .multilineTextAlignment(.center)
+                } else {
+                    if let systemImage {
+                        Image(systemName: systemImage)
+                            .font(.body.weight(.semibold))
+                            .accessibilityHidden(true)
+                    }
+                    Text(title)
+                        .multilineTextAlignment(.center)
                 }
-                Text(title)
             }
         }
         .buttonStyle(.rmSecondary(isLoading: isLoading))
