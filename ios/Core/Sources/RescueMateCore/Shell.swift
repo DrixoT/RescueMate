@@ -120,3 +120,32 @@ extension AppSnapshot {
         return settings.isProtectionOn
     }
 }
+
+// MARK: - Leaving the phone
+
+/// Sign-out and account deletion, against the auth stream. The stream can still hold a `.signedIn` for the
+/// leaving account, queued before the sign-out; handled after the clear it would adopt the emptied phone and
+/// sync the account's backup straight back onto it. So once leaving has begun no sign-in is adopted until the
+/// stream reports signed-out (or the leave failed and the person is still signed in), and a sync that started
+/// before the clear (`generation`) is never applied.
+public struct SignOutGuard: Equatable, Sendable {
+    public private(set) var isLeaving = false
+    /// Moves at every clear of the account's details.
+    public private(set) var generation = 0
+
+    public init() {}
+
+    public var admitsSignIn: Bool { !isLeaving }
+
+    public mutating func begin() { isLeaving = true }
+
+    /// The details are cleared: anything a sync read before now belongs to the account that left.
+    public mutating func cleared() { generation += 1 }
+
+    /// Sign-out did not happen (unregistering or Firebase refused): they are still signed in.
+    public mutating func failed() { isLeaving = false }
+
+    public mutating func authReportedSignedOut() { isLeaving = false }
+
+    public func mayApplySync(startedAt syncGeneration: Int) -> Bool { !isLeaving && syncGeneration == generation }
+}
