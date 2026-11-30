@@ -90,9 +90,11 @@ function refuseIfErasing(barrier: DocumentSnapshot, now: number): void {
   if (at && now - at.toMillis() < ERASING) refuse("unauthenticated", "unauthenticated", SIGNED_OUT);
 }
 
-async function takeSlot(d: Deps, uid: string, field: "arms" | "tokens", limits: Limit[], message: string) {
+/** Takes one slot of `field`; returns the time it was taken at. */
+async function takeSlot(d: Deps, uid: string, field: "arms" | "tokens", limits: Limit[],
+  message: string): Promise<number> {
   const ref = limitsRef(d.db, uid);
-  await d.db.runTransaction(async (tx) => {
+  return d.db.runTransaction(async (tx) => {
     const [limitSnap, barrier] = await tx.getAll(ref, deletedUserRef(d.db, uid));
     // Read in this transaction, so a slot racing deleteMyData is either taken first or refused here.
     refuseIfErasing(barrier!, d.now());
@@ -100,6 +102,7 @@ async function takeSlot(d: Deps, uid: string, field: "arms" | "tokens", limits: 
     const next = admit(times, d.now(), limits);
     if (!next) refuse("resource-exhausted", "rate-limited", message);
     tx.set(ref, { [field]: next, expiresAt: ts(d.now() + DAY) }, { merge: true });
+    return next[next.length - 1]!;
   });
 }
 
@@ -119,7 +122,7 @@ export async function armEmergency(d: Deps, uid: string, data: unknown): Promise
       // A repeat whose deadline has passed is the phone saying "alert now" after the first arm's reply was
       // lost. Without this the phone shows alerting while the server waits for the original deadline.
       if (stored.status !== "armed" || request.deadline > now) return { emergency: stored, late: false };
-      tx.update(ref, { status: transition("armed", "alert"), alertingAt: ts(now), nextCheckAt: now, updatedAt: ts(now) });
+      tx.update(ref, { status: transition("armed", "alert"), ...alertPatch(now), updatedAt: ts(now) });
       logger.info("emergency alerting", { id: request.id, via: "repeatArm" });
       return { emergency: { ...stored, status: "alerting" as EmergencyStatus }, late: true };
     }
@@ -144,7 +147,7 @@ export async function armEmergency(d: Deps, uid: string, data: unknown): Promise
       status: late ? transition("armed", "alert") as EmergencyStatus : "armed",
       person: { name: request.person.name }, linkedUids,
       deadline: ts(request.deadline), createdAt: ts(now), updatedAt: ts(now),
-      ...(late ? { alertingAt: ts(now) } : {}),
+      ...(late ? { alertingAt: ts(now), expiresAt: ts(now + RETENTION) } : {}),
       ...(request.location ? { location: { ...request.location, at: ts(now) } } : {}),
       nextCheckAt: late ? now : request.deadline,
     };
@@ -215,7 +218,12 @@ async function step(d: Deps, uid: string, id: string, action: EmergencyAction,
   return found!;
 }
 
-const alertPatch = (now: number) => ({ alertingAt: ts(now), nextCheckAt: now });
+/**
+ * The fields every move to alerting writes. Its retention deadline starts with the alert, so an emergency
+ * nobody marks safe still goes with its private snapshot and shared details (TTL on expiresAt), and the
+ * shared read ends then (firestore.rules).
+ */
+const alertPatch = (now: number) => ({ alertingAt: ts(now), nextCheckAt: now, expiresAt: ts(now + RETENTION) });
 
 /**
  * The person's own "I'm OK" wins over an alert that has not started: a cancel
@@ -296,7 +304,19 @@ export async function deleteUserData(d: Deps, uid: string, data: unknown): Promi
   return { deleted: true };
 }
 
-export async function takeConversationSlot(d: Deps, uid: string, data: unknown): Promise<void> {
+/** Takes one voice-assistant slot; returns its time, for `giveBackConversationSlot`. */
+export async function takeConversationSlot(d: Deps, uid: string, data: unknown): Promise<number> {
   requireEmpty(data);
-  await takeSlot(d, uid, "tokens", TOKEN_LIMITS, "Voice assistant limit reached. Try again later.");
+  return takeSlot(d, uid, "tokens", TOKEN_LIMITS, "Voice assistant limit reached. Try again later.");
+}
+
+/** No token came of the slot taken at `at` (the provider failed): it is not counted against the person. */
+export async function giveBackConversationSlot(d: Deps, uid: string, at: number): Promise<void> {
+  const ref = limitsRef(d.db, uid);
+  await d.db.runTransaction(async (tx) => {
+    const times = ((await tx.get(ref)).get("tokens") as number[] | undefined) ?? [];
+    const index = times.indexOf(at);
+    if (index < 0) return;
+    tx.set(ref, { tokens: [...times.slice(0, index), ...times.slice(index + 1)] }, { merge: true });
+  });
 }

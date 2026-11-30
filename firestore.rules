@@ -58,7 +58,9 @@ service cloud.firestore {
         // details). A linked contact may fetch it by path only while the
         // owner still needs help: alerting, or failed (nobody was reached by
         // call or text, so the person with the app is the help). Once the
-        // owner is safe the read is refused again.
+        // owner is safe the read is refused again, and once the emergency is
+        // past its retention deadline (set when its alert started) even if
+        // nobody ever marked it safe.
         match /shared/{docId} {
           allow read: if isOwner(uid);
           allow get: if request.auth != null && needsHelpFrom(request.auth.uid);
@@ -66,7 +68,8 @@ service cloud.firestore {
 
         function needsHelpFrom(viewer) {
           let emergency = get(/databases/$(database)/documents/users/$(uid)/emergencies/$(emergencyId)).data;
-          return emergency.status in ['alerting', 'failed'] && viewer in emergency.linkedUids;
+          return emergency.status in ['alerting', 'failed'] && viewer in emergency.linkedUids &&
+            emergency.get('expiresAt', null) != null && request.time < emergency.expiresAt;
         }
       }
     }

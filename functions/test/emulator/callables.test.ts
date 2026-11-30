@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { assertFails, assertSucceeds, initializeTestEnvironment } from "@firebase/rules-unit-testing";
 import { Timestamp, deleteDoc, doc, getDoc, serverTimestamp, setDoc } from "firebase/firestore";
 import { HttpsError } from "firebase-functions/v2/https";
-import { HOUR, MINUTE } from "../../src/state";
+import { HOUR, MINUTE, RETENTION, SECOND } from "../../src/state";
 import { ts } from "../../src/store";
 import { callStatusWebhook, voiceWebhook } from "../../src/webhooks";
 import {
@@ -736,4 +736,48 @@ test("everyStoredLocationCarriesWhenTheServerAcceptedThatFix", async () => {
   const blind = armRequest(w.clock, { location: undefined });
   await callables.armEmergency(w.deps, owner, blind);
   assert.equal((await emergency(owner, blind.id))?.location, undefined, "no fix, no location");
+});
+
+test("everyAlertingEmergencyHasARetentionDeadlineFromWhenItsAlertStarted", async () => {
+  const w = world();
+  const routes: [string, (owner: string, request: ReturnType<typeof armRequest>) => Promise<void>][] = [
+    ["deadline", async (owner, request) => {
+      w.clock.tick(2 * MINUTE);
+      await advance(w.deps, { uid: owner, id: request.id });
+    }],
+    ["alertNow", async (owner, request) => { await callables.alertNow(w.deps, owner, { id: request.id }); }],
+    ["repeat arm", async (owner, request) => {
+      w.clock.tick(2 * MINUTE);
+      await callables.armEmergency(w.deps, owner, { ...request, deadline: w.clock.now - SECOND });
+    }],
+  ];
+  for (const [via, start] of routes) {
+    const owner = uid(); // each its own person: the arm budget is three an hour
+    const request = armRequest(w.clock);
+    await callables.armEmergency(w.deps, owner, request);
+    assert.equal((await emergency(owner, request.id))?.expiresAt, undefined, "armed: nothing to retain yet");
+    await start(owner, request);
+    const stored = await emergency(owner, request.id);
+    assert.equal(stored?.status, "alerting", via);
+    assert.equal(stored?.expiresAt?.toMillis(), stored?.alertingAt?.toMillis() + RETENTION, via);
+  }
+  // Created alerting (the phone was offline through its countdown).
+  const owner = uid();
+  const late = armRequest(w.clock, { deadline: w.clock.now - 3 * MINUTE });
+  await callables.armEmergency(w.deps, owner, late);
+  const stored = await emergency(owner, late.id);
+  assert.equal(stored?.expiresAt?.toMillis(), stored?.alertingAt?.toMillis() + RETENTION, "late arm");
+});
+
+test("aConversationSlotIsGivenBackWhenNoTokenCouldBeFetched", async () => {
+  const w = world();
+  const owner = uid();
+  // Ten failed fetches would use up the hour's ten slots if they were kept.
+  for (let i = 0; i < 10; i++) {
+    const slot = await callables.takeConversationSlot(w.deps, owner, {});
+    await callables.giveBackConversationSlot(w.deps, owner, slot);
+  }
+  await callables.takeConversationSlot(w.deps, owner, {});
+  const log = (await db.doc(`limits/${owner}`).get()).get("tokens") as number[];
+  assert.equal(log.length, 1, "only the slot that was used is counted");
 });
