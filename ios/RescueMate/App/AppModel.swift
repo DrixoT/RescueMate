@@ -439,7 +439,7 @@ final class AppModel {
         try requireNoActiveEmergency()
         try await env.push.unregister()
         try await env.auth.signOut()
-        await clearAccountData().value
+        await leave()
     }
 
     /// The server deletes the account and everything stored with it (and the device's registration), then
@@ -447,8 +447,26 @@ final class AppModel {
     func deleteAccount() async throws {
         try requireNoActiveEmergency()
         try await env.auth.deleteAccount()
-        await clearAccountData().value
+        await leave()
     }
+
+    /// The session has ended: the account's work here stops (sync, the incoming alert and its watch), then its
+    /// cloud cache and its saved details are erased. An erasure that fails is a storage problem on screen,
+    /// never a cleanup claimed.
+    private func leave() async {
+        let sync = syncing
+        let erased = clearAccountData()
+        // Bounded: a Firestore call it is waiting on does not stop when cancelled.
+        _ = try? await withTimeout(5) { await sync?.value }
+        do {
+            try await env.auth.clearCloudCache()
+        } catch {
+            storageProblem = Self.notErased
+        }
+        await erased.value
+    }
+
+    private static let notErased = "Some of your details couldn't be erased from this iPhone. Delete RescueMate to remove them."
 
     /// An active emergency or an undelivered "I'm OK" belongs to this account; ending the session would strand it.
     private func requireNoActiveEmergency() throws {
@@ -501,10 +519,7 @@ final class AppModel {
         let task = Task { [weak self, store = env.store] in
             await previous?.value
             if erasingFirst {
-                do { try await store.erase() } catch {
-                    self?.storageProblem = "Some of your details couldn't be erased from this iPhone. "
-                        + "Delete RescueMate to remove them."
-                }
+                do { try await store.erase() } catch { self?.storageProblem = Self.notErased }
             }
             do {
                 try await store.save(snapshot)

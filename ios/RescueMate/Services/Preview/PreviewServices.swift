@@ -60,6 +60,7 @@ final class PreviewAuth: AuthService {
     func sendPasswordReset(email: String) async throws {}
     func signOut() async throws { state.send(.signedOut) }
     func deleteAccount() async throws { state.send(.signedOut) }
+    func clearCloudCache() async throws {}
 }
 
 /// Registers nothing; incoming alerts in the demo come from `-screen incoming`.

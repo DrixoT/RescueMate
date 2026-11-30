@@ -105,18 +105,22 @@ final class FirebaseAuthService: AuthService {
     func signOut() async throws {
         GIDSignIn.sharedInstance.signOut()
         try mappedSync { try Auth.auth().signOut() }
-        await Self.clearCloudCache()
     }
 
     /// Firestore keeps a persistent copy of every document it read or wrote (profile, medical details, circle,
     /// alerts). The next person on this phone must not inherit it: the instance is stopped and its cache
     /// deleted; the next use starts a fresh one.
-    @concurrent nonisolated private static func clearCloudCache() async {
+    func clearCloudCache() async throws {
+        try await Self.terminateAndClearFirestore()
+    }
+
+    @concurrent nonisolated private static func terminateAndClearFirestore() async throws {
         do {
             try await Firestore.firestore().terminate()
             try await Firestore.firestore().clearPersistence()
         } catch {
             FirebaseCloud.log.error("Cloud cache not cleared: \((error as NSError).code, privacy: .public)")
+            throw error
         }
     }
 
@@ -138,7 +142,6 @@ final class FirebaseAuthService: AuthService {
             FirebaseCloud.log.notice("Google disconnect failed: \((error as NSError).code, privacy: .public)")
         }
         try? Auth.auth().signOut()
-        await Self.clearCloudCache()
     }
 
     /// Apple requires its grant to be revoked when the account is deleted, with the code from a fresh

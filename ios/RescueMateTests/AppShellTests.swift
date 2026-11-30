@@ -228,6 +228,7 @@ private final class ScriptedAuth: AuthService {
     func sendPasswordReset(email: String) async throws {}
     func signOut() async throws { state.send(.signedOut) }
     func deleteAccount() async throws { state.send(.signedOut) }
+    func clearCloudCache() async throws {}
 }
 
 @MainActor

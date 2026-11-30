@@ -28,6 +28,7 @@ struct UnavailableAuth: AuthService {
     func sendPasswordReset(email: String) async throws { throw error }
     func signOut() async throws {}
     func deleteAccount() async throws { throw error }
+    func clearCloudCache() async throws {}
 }
 
 struct UnavailableCloudSync: CloudSync {

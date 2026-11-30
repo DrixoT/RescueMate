@@ -39,6 +39,9 @@ protocol AuthService: Sendable {
     func signOut() async throws
     /// Deletes the account and everything stored with it on the server, then signs out.
     func deleteAccount() async throws
+    /// Erases what the cloud SDK keeps on this phone for the account that left. After sign-out or deletion,
+    /// once nothing of the account still reads or writes; throws when the copy could not be erased.
+    func clearCloudCache() async throws
 }
 
 /// One account's profile, medical details and circle (`CloudRecord`) in Firestore. Never on the emergency
