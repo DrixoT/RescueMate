@@ -302,6 +302,7 @@ private final class ControlledPush: CloudPush {
         registrations += 1
         state.send(.registering)
     }
+    func apnsRegistrationFailed() { state.send(.failed) }
     func registration() -> AsyncStream<PushRegistration> { state.stream() }
     func unregister() async throws { state.send(.idle) }
     func incomingAlert(ownerUID: String, emergencyID: String) async -> IncomingAlert? { nil }

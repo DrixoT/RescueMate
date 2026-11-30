@@ -9,16 +9,28 @@ import UIKit
 /// This device's FCM registration (`registerDevice`), and other people's emergencies read by path once a push
 /// names them. The push payload is trusted for its two ids and nothing else.
 final class FirebasePush: NSObject, CloudPush, @preconcurrency MessagingDelegate {
-    nonisolated private struct Device: Encodable, Sendable { var platform = "ios"; var token: String }
+    nonisolated private struct Device: Encodable, Sendable {
+        var platform = "ios"
+        var token: String
+        var session: String
+    }
     nonisolated private struct Registered: Decodable, Sendable { var deviceId: String }
 
     /// Attempts per token before giving up until the token rotates or the app next asks (bounded, unlike
     /// Android's endless loop).
     private static let attempts = 5
+    /// How long the server keeps a signed-out session, beyond any registration still running for it.
+    private static let signedOutLifetime: TimeInterval = 30 * 24 * 60 * 60
 
     private let backend = Backend()
     private var wantsRegistration = false
-    private var registering: Task<Void, Never>?
+    /// Every registration started since the last sign-out, finished or not: a replaced one may still be
+    /// running, so sign-out stops and waits for all of them.
+    private var registrations: [Task<Void, Never>] = []
+    /// Sent with every registration of this signed-in period. Signing out records it as ended on the server
+    /// before the device record goes, so a registration the server is still running for it (its client gave
+    /// up or was cancelled, the server did not) is refused instead of recreating the record.
+    private var session: (uid: String, id: String)?
     private let state = Broadcast<PushRegistration>(.idle)
 
     override init() {
@@ -39,6 +51,14 @@ final class FirebasePush: NSObject, CloudPush, @preconcurrency MessagingDelegate
         if let token = fcmRegistration().registrationToken { send(token) }
     }
 
+    /// Without an APNs token nothing can reach this phone, so the registration has failed: readiness says so
+    /// and the next `register()` starts over.
+    func apnsRegistrationFailed() {
+        guard wantsRegistration else { return }
+        for registration in registrations { registration.cancel() }
+        state.send(.failed)
+    }
+
     func registration() -> AsyncStream<PushRegistration> { state.stream() }
 
     func messaging(_ messaging: Messaging, didReceiveRegistrationToken fcmToken: String?) {
@@ -46,13 +66,17 @@ final class FirebasePush: NSObject, CloudPush, @preconcurrency MessagingDelegate
         send(fcmToken)
     }
 
+    /// Registers `token` for the account signed in now, and only as that account.
     private func send(_ token: String) {
-        registering?.cancel()
+        for registration in registrations { registration.cancel() }
+        guard let uid = try? FirebaseCloud.uid() else { return state.send(.failed) }
+        if session?.uid != uid { session = (uid, UUID().uuidString) }
+        let device = Device(token: token, session: session?.id ?? UUID().uuidString)
         state.send(.registering)
-        registering = Task { [backend, state] in
+        registrations.append(Task { [backend, state] in
             for attempt in 1...Self.attempts {
                 do {
-                    let _: Registered = try await backend.call("registerDevice", Device(token: token))
+                    let _: Registered = try await backend.call("registerDevice", device, sendsAs: { $0 == uid })
                     guard !Task.isCancelled else { return }
                     return state.send(.registered)
                 } catch AlertDispatchError.refused(let code, _) {
@@ -67,30 +91,48 @@ final class FirebasePush: NSObject, CloudPush, @preconcurrency MessagingDelegate
             }
             guard !Task.isCancelled else { return }
             state.send(.failed)
-        }
+        })
     }
 
-    /// Deletes `users/{uid}/devices/{id}` (the id is the server's: the token's SHA-256, first 40 hex digits),
-    /// then the FCM token itself, so nothing addressed to this account reaches the phone after sign-out.
+    /// Records this period's session as signed out (`users/{uid}/signedOutSessions/{session}`), then deletes
+    /// `users/{uid}/devices/{id}` (the id is the server's: the token's SHA-256, first 40 hex digits), then the
+    /// FCM token itself, so nothing addressed to this account reaches the phone after sign-out.
     func unregister() async throws {
         wantsRegistration = false
-        // A registration already on its way could land after the removal below and recreate the device
-        // record, so this account's alerts would keep coming: let it finish (or stop) first.
-        let inFlight = registering
-        registering = nil
-        inFlight?.cancel()
-        await inFlight?.value
-        guard let uid = try? FirebaseCloud.uid(), let token = fcmRegistration().registrationToken else {
-            return state.send(.idle)
+        // Stopped and waited for, but only so long: a registration's server half can outlive its client, and the
+        // signed-out session below is what refuses it.
+        let running = registrations
+        registrations = []
+        for registration in running { registration.cancel() }
+        _ = try? await withTimeout(10) { for registration in running { await registration.value } }
+        guard let uid = try? FirebaseCloud.uid() else { return state.send(.idle) }
+        let db = Firestore.firestore()
+        if let session, session.uid == uid {
+            let ended = db.document("users/\(uid)/signedOutSessions/\(session.id)")
+            let expires = Date.now.addingTimeInterval(Self.signedOutLifetime)
+            do {
+                try await withTimeout(10) {
+                    try await ended.setData(["at": FieldValue.serverTimestamp(), "expiresAt": Timestamp(date: expires)])
+                }
+            } catch let error as NSError where error.domain == FirestoreErrorDomain
+                && FirestoreErrorCode.Code(rawValue: error.code) == .permissionDenied {
+                // Already recorded by an earlier try whose answer was lost (it is created once, never changed),
+                // or a server without sessions, which refuses nothing for them: either way, on to the device.
+                FirebaseCloud.log.notice("Signed-out session not written: permission denied.")
+            } catch {
+                FirebaseCloud.log.error("Signed-out session not written: \((error as NSError).code, privacy: .public)")
+                throw Self.signOutNeedsNetwork
+            }
+            self.session = nil
         }
+        guard let token = fcmRegistration().registrationToken else { return state.send(.idle) }
         let id = String(SHA256.hash(data: Data(token.utf8)).map { String(format: "%02x", $0) }.joined().prefix(40))
-        let device = Firestore.firestore().document("users/\(uid)/devices/\(id)")
+        let device = db.document("users/\(uid)/devices/\(id)")
         do {
             try await withTimeout(10) { try await device.delete() }
         } catch {
             FirebaseCloud.log.error("Device removal failed: \((error as NSError).code, privacy: .public)")
-            throw ServiceUnavailable(message: "Connect to the internet to sign out, so this iPhone stops getting "
-                + "this account's alerts.")
+            throw Self.signOutNeedsNetwork
         }
         state.send(.idle)
         do {
@@ -101,6 +143,9 @@ final class FirebasePush: NSObject, CloudPush, @preconcurrency MessagingDelegate
             FirebaseCloud.log.notice("FCM token not deleted: \((error as NSError).code, privacy: .public)")
         }
     }
+
+    private static let signOutNeedsNetwork = ServiceUnavailable(
+        message: "Connect to the internet to sign out, so this iPhone stops getting this account's alerts.")
 
     func incomingAlert(ownerUID: String, emergencyID: String) async -> IncomingAlert? {
         guard IncomingEmergency.isUID(ownerUID), IncomingEmergency.isEmergencyID(emergencyID),

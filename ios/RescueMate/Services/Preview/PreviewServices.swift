@@ -65,6 +65,7 @@ final class PreviewAuth: AuthService {
 /// Registers nothing; incoming alerts in the demo come from `-screen incoming`.
 struct PreviewPush: CloudPush {
     func register() {}
+    func apnsRegistrationFailed() {}
     func registration() -> AsyncStream<PushRegistration> { AsyncStream { $0.yield(.registered) } }
     func unregister() async throws {}
     func incomingAlert(ownerUID: String, emergencyID: String) async -> IncomingAlert? { nil }

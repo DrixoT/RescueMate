@@ -69,6 +69,9 @@ protocol CloudPush: Sendable {
     /// Sends this device's push token for the signed-in account, now and whenever it rotates, with
     /// bounded retries. Calling it again after `failed` starts the retries over.
     func register()
+    /// APNs could not register this device: nothing can reach it, so the registration is `failed` until
+    /// `register()` is asked again.
+    func apnsRegistrationFailed()
     /// Where the registration stands, starting with now.
     func registration() -> AsyncStream<PushRegistration>
     /// Removes this device's registration, so the account's alerts stop reaching this phone. Before sign-out;

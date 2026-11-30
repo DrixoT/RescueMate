@@ -64,6 +64,7 @@ extension AlertDispatcher {
 
 struct UnavailablePush: CloudPush {
     func register() {}
+    func apnsRegistrationFailed() {}
     func registration() -> AsyncStream<PushRegistration> { just(.idle) }
     func unregister() async throws {}
     func incomingAlert(ownerUID: String, emergencyID: String) async -> IncomingAlert? { nil }
