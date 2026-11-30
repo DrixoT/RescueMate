@@ -83,6 +83,7 @@ private final class ProgressWatch {
 
     private var status: String?
     private var failureReason: String?
+    private var firstResponse: EmergencyProgress.FirstResponse?
     private var armedContacts: [EmergencyContact]?
     private var attempts: [RemoteAttempt] = []
     private var attemptsLoaded = false
@@ -131,6 +132,7 @@ private final class ProgressWatch {
                 let fields = snapshot?.data() ?? [:]
                 status = fields["status"] as? String
                 failureReason = fields["failureReason"] as? String
+                firstResponse = EmergencyProgress.FirstResponse(FirebaseCloud.plain(fields))
                 publish()
             },
             emergency.collection("attempts").addSnapshotListener { [weak self] snapshot, error in
@@ -195,7 +197,8 @@ private final class ProgressWatch {
     func alertProgress(circle: [EmergencyContact]) -> EmergencyProgress.Update? {
         guard let status else { return nil }
         return EmergencyProgress.update(status: status, armedPhones: armedContacts?.map(\.phone), circle: circle,
-                                        attempts: attempts, failureReason: failureReason, at: .now)
+                                        attempts: attempts, failureReason: failureReason,
+                                        firstResponse: firstResponse, at: .now)
     }
 
     func allClearProgress(circle: [EmergencyContact]) -> AllClearProgress? {

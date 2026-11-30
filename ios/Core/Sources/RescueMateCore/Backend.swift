@@ -226,15 +226,19 @@ public struct RemoteAttempt: Equatable, Sendable {
     public var status: String
     public var updatedAt: Date?
     public var failureReason: String?
+    /// When the contact responded on this attempt: its `reached` status (press 1, or a reply), or a response
+    /// the server held back as an earlier send's evidence while a newer send was in flight (`earlierEvidence`).
+    public var respondedAt: Date?
 
     public init(contactIndex: Int, channel: String, purpose: String, status: String, updatedAt: Date?,
-                failureReason: String?) {
+                failureReason: String?, respondedAt: Date? = nil) {
         self.contactIndex = contactIndex
         self.channel = channel
         self.purpose = purpose
         self.status = status
         self.updatedAt = updatedAt
         self.failureReason = failureReason
+        self.respondedAt = respondedAt ?? (status == "reached" ? updatedAt : nil)
     }
 
     /// Reads a document's fields; `nil` when a required one is missing or mistyped.
@@ -242,12 +246,34 @@ public struct RemoteAttempt: Equatable, Sendable {
         guard let index = fields["contactIndex"] as? Int, index >= 0,
               let channel = fields["channel"] as? String, let purpose = fields["purpose"] as? String,
               let status = fields["status"] as? String else { return nil }
+        let earlier = fields["earlierEvidence"] as? [String: Any]
+        let heldResponse = earlier?["status"] as? String == "reached" ? earlier?["at"] as? Date : nil
         self.init(contactIndex: index, channel: channel, purpose: purpose, status: status,
-                  updatedAt: fields["updatedAt"] as? Date, failureReason: fields["failureReason"] as? String)
+                  updatedAt: fields["updatedAt"] as? Date, failureReason: fields["failureReason"] as? String,
+                  respondedAt: heldResponse)
     }
 }
 
 public enum EmergencyProgress {
+    /// The emergency document's first response: who responded first (`respondingContactIndex`, in arm-time
+    /// order) and when (`firstResponseAt`).
+    public struct FirstResponse: Equatable, Sendable {
+        public var contactIndex: Int
+        public var at: Date
+
+        public init(contactIndex: Int, at: Date) {
+            self.contactIndex = contactIndex
+            self.at = at
+        }
+
+        /// From the emergency document's fields; `nil` until someone responded.
+        public init?(_ fields: [String: Any]) {
+            guard let index = fields["respondingContactIndex"] as? Int, index >= 0,
+                  let at = fields["firstResponseAt"] as? Date else { return nil }
+            self.init(contactIndex: index, at: at)
+        }
+    }
+
     /// What a watched emergency says.
     public enum Update: Equatable, Sendable {
         /// Each armed contact's state (`attempts(status:…)`).
@@ -260,13 +286,14 @@ public enum EmergencyProgress {
     /// report. `failed` stays attempts: the screen offers the direct call. `armedPhones` is `nil` until the
     /// arm-time snapshot has been read: only an ending can be reported before then.
     public static func update(status: String, armedPhones: [String]?, circle: [EmergencyContact],
-                              attempts: [RemoteAttempt], failureReason: String?, at now: Date) -> Update? {
+                              attempts: [RemoteAttempt], failureReason: String?, firstResponse: FirstResponse? = nil,
+                              at now: Date) -> Update? {
         switch status {
         case "cancelled": .ended(.cancelled)
         case "resolved": .ended(.markedSafe)
         default: armedPhones.flatMap {
             Self.attempts(status: status, armedPhones: $0, circle: circle, attempts: attempts,
-                          failureReason: failureReason, at: now)
+                          failureReason: failureReason, firstResponse: firstResponse, at: now)
         }.map(Update.attempts)
         }
     }
@@ -278,7 +305,8 @@ public enum EmergencyProgress {
     /// - `armedPhones`: the phones from the arm-time snapshot (`private/dispatch`), whose order the attempts'
     ///   `contactIndex` refers to. Each is matched to the circle by phone to name the right contact.
     public static func attempts(status: String, armedPhones: [String], circle: [EmergencyContact],
-                                attempts: [RemoteAttempt], failureReason: String?, at now: Date) -> [ContactAttempt]? {
+                                attempts: [RemoteAttempt], failureReason: String?,
+                                firstResponse: FirstResponse? = nil, at now: Date) -> [ContactAttempt]? {
         let alerts = attempts.filter { $0.purpose == "alert" && armedPhones.indices.contains($0.contactIndex) }
         switch status {
         case "alerting", "resolved", "failed": break
@@ -294,7 +322,9 @@ public enum EmergencyProgress {
             }
             let id = circle.first { $0.phone == phone }?.id ?? "armed-\(index)"
             let updated = mine.compactMap(\.updatedAt).max() ?? now
-            return ContactAttempt(contactID: id, status: state, updatedAt: updated)
+            let responses = mine.compactMap(\.respondedAt)
+                + (firstResponse?.contactIndex == index ? [firstResponse!.at] : [])
+            return ContactAttempt(contactID: id, status: state, updatedAt: updated, respondedAt: responses.min())
         }
     }
 

@@ -60,6 +60,9 @@ final class EmergencyCoordinator {
     /// One pending retry per event: the current emergency and each outbox entry retry independently.
     @ObservationIgnored private var retries: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var deadlineScheduled: Date?
+    /// The notice last shown on the emergency notification, and for which emergency.
+    @ObservationIgnored private var noticeEventID: String?
+    @ObservationIgnored private var shownNotice: EmergencyNotice?
     @ObservationIgnored private var statusEventID: String?
     @ObservationIgnored private var isProtected = false
     @ObservationIgnored private var fallDetector = FallDetector()
@@ -211,13 +214,11 @@ final class EmergencyCoordinator {
             guard let id = state.event?.id else { return }
             scheduleDeadlineNotification(at: date, eventID: id)
         case .cancelNotifications:
-            // At the deadline the notification changes to "being alerted"; on resolve it goes.
+            // On resolve the notification goes. Once alerting it stays as scheduled (the countdown ended) until
+            // there is something true to say (`syncJobs`).
             guard let event = state.event else { return }
-            if case .alerting = state {
-                Task { [env] in await env.notifications.showAlerting(eventID: event.id) }
-            } else {
-                Task { [env] in await env.notifications.cancelEmergencyNotifications(eventID: event.id) }
-            }
+            if case .alerting = state { return }
+            Task { [env] in await env.notifications.cancelEmergencyNotifications(eventID: event.id) }
         case .startLocationTracking:
             env.location.setEmergencyTracking(true)
             guard jobs[.location] == nil else { return }
@@ -307,6 +308,13 @@ final class EmergencyCoordinator {
     /// Timers and subscriptions that follow from the state rather than from an effect.
     private func syncJobs() {
         if lastSharedLocation?.eventID != activeEventID { lastSharedLocation = nil }
+        // The notification says what is now true, and changes only when that does (`EmergencyState.notice`).
+        if let event = state.event, let notice = state.notice,
+           noticeEventID != event.id || shownNotice != notice {
+            noticeEventID = event.id
+            shownNotice = notice
+            Task { [env] in await env.notifications.show(notice, eventID: event.id) }
+        }
         if case .countdown(_, let deadline, _) = state {
             if deadlineScheduled != deadline {
                 deadlineScheduled = deadline
