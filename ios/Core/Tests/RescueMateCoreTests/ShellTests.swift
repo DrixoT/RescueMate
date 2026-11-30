@@ -23,23 +23,41 @@ import Testing
 
     @Test func incomingAlertFollowsLocationAndPreservesOriginalIncidentAndFixAge() throws {
         // Opened hours later: the incident's time is the server's, not when the alert was opened.
-        var alert = try #require(IncomingAlert(read(["updatedAt": Date(timeIntervalSince1970: 9_000)]), isLive: true))
+        let armedFix = Date(timeIntervalSince1970: 1_001)
+        var alert = try #require(IncomingAlert(read(["updatedAt": Date(timeIntervalSince1970: 9_000),
+            "location": ["latitude": 37.8, "longitude": -122.4, "accuracy": 9.0, "at": armedFix]]), isLive: true))
         #expect(alert.alertedAt == alerting)
-        // The first read cannot say when its location was written, only that it was not before the arm.
-        #expect(alert.location?.timestamp == created)
+        // Each stored fix carries the server's time of accepting it.
+        #expect(alert.location?.timestamp == armedFix)
 
-        // A response bumps `updatedAt` without a new fix: the fix keeps its age.
-        alert.apply(.server(read(["updatedAt": Date(timeIntervalSince1970: 9_100)])))
-        #expect(alert.location?.timestamp == created)
-        #expect(alert.location?.latitude == 37.8)
-
-        // They moved: the screen follows, and the fix is as old as the write that carried it.
+        // They moved: the screen follows, with the fix's own time.
         let moved = Date(timeIntervalSince1970: 9_200)
-        alert.apply(.server(read(["location": ["latitude": 37.81, "longitude": -122.41, "accuracy": 5.0],
+        alert.apply(.server(read(["location": ["latitude": 37.81, "longitude": -122.41, "accuracy": 5.0, "at": moved],
                                   "updatedAt": moved])))
         #expect(alert.location == Coordinate(latitude: 37.81, longitude: -122.41, accuracy: 5, timestamp: moved))
         #expect(alert.alertedAt == alerting)
         #expect(alert.isLive)
+    }
+
+    /// sol 12: the rescuer saw L0, lost the connection; L1 was stored at t=100; a contact's response wrote the
+    /// document at t=500. The reconnect delivers one coalesced snapshot: L1 with `updatedAt` 500. The fix is as
+    /// old as L1, never as new as the unrelated write.
+    @Test func aCoalescedSnapshotAfterAReconnectKeepsTheFixsOwnTime() throws {
+        let l0 = ["latitude": 37.8, "longitude": -122.4, "accuracy": 9.0, "at": created] as [String: Any]
+        var alert = try #require(IncomingAlert(read(["location": l0]), isLive: true))
+        alert.apply(.unverified)
+        let l1At = Date(timeIntervalSince1970: 1_100)
+        alert.apply(.server(read(["location": ["latitude": 37.9, "longitude": -122.5, "accuracy": 6.0, "at": l1At],
+                                  "updatedAt": Date(timeIntervalSince1970: 1_500)])))
+        #expect(alert.location == Coordinate(latitude: 37.9, longitude: -122.5, accuracy: 6, timestamp: l1At))
+
+        // An older server stores no time with the fix: it is dated by the emergency's creation, the earliest it
+        // can have been stored, never by `updatedAt`.
+        var older = try #require(IncomingAlert(read(), isLive: true))
+        #expect(older.location?.timestamp == created)
+        older.apply(.server(read(["location": ["latitude": 37.9, "longitude": -122.5, "accuracy": 6.0],
+                                  "updatedAt": Date(timeIntervalSince1970: 1_500)])))
+        #expect(older.location == Coordinate(latitude: 37.9, longitude: -122.5, accuracy: 6, timestamp: created))
     }
 
     @Test func incomingWatchFailureCannotLeaveMedicalIDPresentedAsCurrentlyShared() throws {
@@ -135,5 +153,72 @@ import Testing
         var unfinished = owned
         unfinished.isSetupComplete = false
         #expect(!unfinished.triggersAutomatically(signedIn: "alex"))
+    }
+}
+
+/// A phone that holds nothing of an account is nobody's: a sign-in event queued before a sign-out and handled
+/// after it must not leave the emptied phone bound to that account.
+@Suite struct SignedOutBinding {
+    @Test func aStaleSignInAfterSignOutLeavesTheEmptyPhoneNobodys() {
+        var data = AppSnapshot(hasSeenOnboarding: true) // What a sign-out leaves.
+        #expect(data.signIn(as: "uid-a", unfinished: []) == .adopt)
+        data.account = "uid-a" // The stale sign-in binds it.
+        data.signedOut(unfinished: [])
+        #expect(data.account == nil)
+        #expect(data.syncedAccount == nil)
+    }
+
+    @Test func aLostSessionKeepsTheDetailsWithTheirAccount() {
+        var data = AppSnapshot(hasSeenOnboarding: true, user: UserProfile(name: "Alex"), account: "uid-a",
+                               syncedAccount: "uid-a")
+        data.signedOut(unfinished: [])
+        #expect(data.account == "uid-a")
+        var circle = AppSnapshot(hasSeenOnboarding: true, account: "uid-a")
+        circle.contacts = [EmergencyContact(id: "c1", name: "Sam", phone: "+442079570011", relationship: "Friend")]
+        circle.signedOut(unfinished: [])
+        #expect(circle.account == "uid-a")
+    }
+
+    @Test func anUnfinishedEmergencyKeepsTheBinding() {
+        var data = AppSnapshot(hasSeenOnboarding: true, account: "uid-a")
+        let event = EmergencyEvent(id: "e1", kind: .manualSOS, triggeredAt: .now, location: nil)
+        data.signedOut(unfinished: [event])
+        #expect(data.account == "uid-a")
+    }
+}
+
+/// R4: the emergency screens ask for the owner's sign-in while the emergency on them cannot go out.
+@Suite struct WaitingForTheAccount {
+    let event = EmergencyEvent(id: "e1", kind: .manualSOS, triggeredAt: .now, location: nil, ownerUID: "uid-a")
+    let later = Date.now.addingTimeInterval(10)
+
+    @Test func anActiveEmergencyWaitsWhileItsOwnerIsNotSignedIn() {
+        let counting = EmergencySnapshot(current: .countdown(event, deadline: later, remote: .pending))
+        #expect(counting.waitsForAccount(holder: "uid-a", signedIn: nil))
+        #expect(counting.waitsForAccount(holder: "uid-a", signedIn: "uid-b"))
+        #expect(!counting.waitsForAccount(holder: "uid-a", signedIn: "uid-a"))
+        let alerting = EmergencySnapshot(current: .alerting(event, attempts: [], since: later, remote: .confirmed))
+        #expect(alerting.waitsForAccount(holder: nil, signedIn: nil))
+    }
+
+    @Test func aResolvedScreenWaitsOnlyWhileItsCancelOrAllClearIsUnsent() {
+        let record = EmergencyRecord(event: event, outcome: .cancelled, resolvedAt: later, attempts: [])
+        let sending = EmergencySnapshot(current: .resolved(event, outcome: .cancelled, at: later, remote: .pending),
+                                        outbox: [PendingResolution(record: record)])
+        #expect(sending.waitsForAccount(holder: "uid-a", signedIn: nil))
+        let delivered = EmergencySnapshot(current: .resolved(event, outcome: .cancelled, at: later, remote: .confirmed))
+        #expect(!delivered.waitsForAccount(holder: "uid-a", signedIn: nil))
+    }
+
+    @Test func nothingToSendWaitsForNobody() {
+        let noCircle = EmergencySnapshot(current: .countdown(event, deadline: later, remote: .noCircle))
+        #expect(!noCircle.waitsForAccount(holder: "uid-a", signedIn: nil))
+        #expect(!EmergencySnapshot().waitsForAccount(holder: "uid-a", signedIn: nil))
+        // An unowned emergency goes out as the account holding the details.
+        var unowned = event
+        unowned.ownerUID = nil
+        let held = EmergencySnapshot(current: .countdown(unowned, deadline: later, remote: .pending))
+        #expect(!held.waitsForAccount(holder: "uid-a", signedIn: "uid-a"))
+        #expect(held.waitsForAccount(holder: "uid-a", signedIn: "uid-b"))
     }
 }

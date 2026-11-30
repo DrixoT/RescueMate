@@ -32,7 +32,9 @@ import Foundation
 //     now, and a deadline in the past means "alert now".
 //  8. The server's word ends an emergency: a reply or a watched status of `cancelled` or `resolved` (another
 //     device, or a lost reply) resolves it as delivered with that outcome and stops every retry; a reply a call
-//     cannot give is a transient failure, never success.
+//     cannot give is a transient failure, never success. A reply of `failed` (the server tried and got through
+//     to nobody) is final too: it moves to alerting with nothing more to send (`Refusal.alertsFailed`), so the
+//     screen offers the direct call and message at once.
 //  9. A result counts only for the call that is outstanding: an answer to a cancel that has since become an
 //     all-clear (or the reverse), or to the arm, never touches the outbox entry.
 // 10. Every call for an emergency goes out as the account it was triggered under (`EmergencyAccount`);
@@ -122,6 +124,10 @@ public struct Refusal: Codable, Sendable, Equatable {
     public static let alreadyEnded = "already-ended"
     /// The backend never had this emergency.
     public static let notFound = "not-found"
+    /// Not a server reason: the server answered that it tried and got the alert through to nobody.
+    public static let alertsFailed = "alerts-failed"
+    static let failedRemotely = Refusal(code: alertsFailed,
+        message: "RescueMate couldn't get your alert through. Call your circle or emergency services directly.")
 
     /// Stable reason: "rate-limited", "too-old", "invalid", "not-found", "already-ended", "not-alerted",
     /// "already-alerting".
@@ -266,6 +272,8 @@ public struct EmergencyMachine: Sendable {
         /// The server says this emergency has ended with `outcome`: cancelled before anyone was alerted, or
         /// resolved (`.markedSafe`), here or on another device.
         case endedRemotely(eventID: String, EmergencyOutcome, at: Date)
+        /// A reply says the server is alerting and has given up: nobody could be reached.
+        case failedRemotely(eventID: String, at: Date)
         /// A `retryDispatch` delay has passed.
         case retryDue(eventID: String, at: Date)
         case attemptsUpdated(eventID: String, [ContactAttempt], at: Date)
@@ -279,7 +287,7 @@ public struct EmergencyMachine: Sendable {
             switch self {
             case .armed(let id, _), .armFailed(let id, _), .dispatchFailed(let id, _, _), .refused(let id, _, _),
                  .resolutionDelivered(let id, _), .retryDue(let id, _), .attemptsUpdated(let id, _, _),
-                 .cancelCountdown(let id, _), .endedRemotely(let id, _, _): id
+                 .cancelCountdown(let id, _), .endedRemotely(let id, _, _), .failedRemotely(let id, _): id
             default: nil
             }
         }
@@ -398,6 +406,10 @@ public struct EmergencyMachine: Sendable {
             return (state, [.arm(ArmRequest(event: event, deadline: deadline))])
         case (.countdown(let event, _, let remote), .endedRemotely(_, let outcome, let at)) where remote != .noCircle:
             return endedRemotely(event, outcome, at: at, attempts: [])
+        case (.countdown(let event, let deadline, let remote), .failedRemotely(_, let at)) where remote != .noCircle:
+            // The server's clock reached the deadline first, alerted, and reached nobody.
+            return (.alerting(event, attempts: [], since: min(at, deadline), remote: .refused(.failedRemotely)),
+                    [.cancelNotifications, refusedLog(.failedRemotely)])
 
         // MARK: Alerting
         case (.alerting(let event, let attempts, _, let remote), .userIsOK(let at)),
@@ -407,9 +419,10 @@ public struct EmergencyMachine: Sendable {
             where remote != .noCircle:
             return (.alerting(event, attempts: attempts, since: since, remote: .confirmed), [])
         case (.alerting(let event, let attempts, let since, let remote), .armed(_, let armedFor))
-            where remote != .noCircle:
+            where remote != .noCircle && remote != .refused(.failedRemotely):
             // The answer to an arm sent during the countdown says the backend holds the old, later deadline.
-            // Only the arm sent for `since` (or an alert-now) confirms that it is alerting.
+            // Only the arm sent for `since` (or an alert-now) confirms that it is alerting. Once the server said
+            // it failed, an "armed" or "alerting" answer is an older one arriving late.
             if let armedFor, armedFor > since { return (state, []) }
             return (.alerting(event, attempts: attempts, since: since, remote: .confirmed), [])
         case (.alerting(let event, let attempts, let since, let remote), .armFailed(_, let reason)),
@@ -425,6 +438,10 @@ public struct EmergencyMachine: Sendable {
         case (.alerting(let event, let attempts, _, let remote), .endedRemotely(_, let outcome, let at))
             where remote != .noCircle:
             return endedRemotely(event, outcome, at: at, attempts: attempts)
+        case (.alerting(let event, let attempts, let since, let remote), .failedRemotely)
+            where remote != .noCircle:
+            return (.alerting(event, attempts: attempts, since: since, remote: .refused(.failedRemotely)),
+                    [refusedLog(.failedRemotely)])
 
         // MARK: Resolved (delivery is the outbox's job)
         case (.resolved, .dismiss):

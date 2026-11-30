@@ -4,10 +4,10 @@ import RescueMateCore
 
 /// The profile, medical details and circle at the paths and field names the Android app uses:
 /// `users/{uid}`, `users/{uid}/medical_info/default`, `users/{uid}/contacts/{id}`. Each document written
-/// carries `syncedAt`, the server's time of the write.
+/// carries `syncedAt`, the server's time of the write. Paths come from the account the sync is for, so a
+/// token that changed meanwhile is refused by the rules (`CloudSync`).
 struct FirebaseCloudSync: CloudSync {
-    func download() async throws -> CloudRecord {
-        let uid = try FirebaseCloud.uid()
+    func download(for uid: String) async throws -> CloudRecord {
         let db = Firestore.firestore()
         let user = try await db.document("users/\(uid)").getDocument(source: .server).data()
         let medical = try await db.document("users/\(uid)/medical_info/default").getDocument(source: .server).data()
@@ -23,8 +23,7 @@ struct FirebaseCloudSync: CloudSync {
         )
     }
 
-    func upload(_ record: CloudRecord) async throws {
-        let uid = try FirebaseCloud.uid()
+    func upload(_ record: CloudRecord, for uid: String) async throws {
         let db = Firestore.firestore()
         let contacts = db.collection("users/\(uid)/contacts")
         let existing = try await contacts.getDocuments(source: .server).documents.map(\.documentID)

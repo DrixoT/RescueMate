@@ -80,6 +80,9 @@ public struct ArmPayload: Encodable, Equatable, Sendable {
     public var contacts: [Contact]
     public var person: Person
     public var locale: String
+    /// The account it goes out as (`ArmRequest.ownerUID`), which the server checks against the caller's token.
+    /// Left out when nobody is known to own it.
+    public var ownerUid: String?
 
     /// `nil` for a trigger the backend does not take (an incoming alert is never armed).
     /// `medical` is `nil` when the person does not share their medical details.
@@ -102,6 +105,7 @@ public struct ArmPayload: Encodable, Equatable, Sendable {
         contacts = Array(contacts.prefix(Self.maxContacts))
         person = Person(name: Self.text(senderName, 100) ?? "A RescueMate user", medical: medical.flatMap(Self.medical))
         self.locale = locale
+        ownerUid = request.ownerUID
     }
 
     static func trigger(_ kind: TriggerKind) -> String? {
@@ -132,6 +136,32 @@ public struct ArmPayload: Encodable, Equatable, Sendable {
     }
 }
 
+// MARK: - Later calls
+
+/// The request of every call after the arm (`cancelEmergency`, `alertNow`, `updateEmergencyLocation`,
+/// `resolveEmergency`): the emergency and, once known, the account it belongs to. The server refuses an
+/// `ownerUid` that is not the caller's verified account as "wrong-account", which is transient: the call waits
+/// for that account, like the app's own check before it goes out.
+public struct EmergencyCall: Encodable, Equatable, Sendable {
+    public var id: String
+    public var ownerUid: String?
+    public var location: ArmPayload.Location?
+    public var outcome: String?
+
+    public init(id: String, owner: String?, location: ArmPayload.Location? = nil) {
+        self.id = id.lowercased()
+        ownerUid = owner
+        self.location = location
+    }
+
+    /// Marks the person safe (`resolveEmergency`).
+    public static func resolve(id: String, owner: String?) -> Self {
+        var call = Self(id: id, owner: owner)
+        call.outcome = "safe"
+        return call
+    }
+}
+
 // MARK: - Replies
 
 /// `EmergencyResponse`: the emergency's state on the server after an accepted call.
@@ -139,10 +169,13 @@ public struct EmergencyReply: Decodable, Equatable, Sendable {
     public var id: String
     /// "armed", "alerting", "resolved", "cancelled" or "failed".
     public var status: String
+    /// The deadline the server holds, Unix ms. Absent from an older server.
+    public var deadline: Double?
 
-    public init(id: String, status: String) {
+    public init(id: String, status: String, deadline: Double? = nil) {
         self.id = id
         self.status = status
+        self.deadline = deadline
     }
 }
 
@@ -150,7 +183,9 @@ extension EmergencyMachine.Input {
     /// What an accepted reply to `call` means for `eventID`, checked against what that callable can answer
     /// (`functions/src/callables.ts`). Each call is a step of the server's machine (armed → alerting →
     /// resolved or failed, armed → cancelled), and a repeat answers with the state it finds:
-    /// - `armEmergency`: any state. Cancelled or resolved means it already ended, never that it is armed.
+    /// - `armEmergency`: any state. Cancelled or resolved means it already ended, never that it is armed; failed
+    ///   means it alerted and reached nobody. Armed for a later deadline than this arm asked for (a repeat sent
+    ///   "now" while the server's clock is still behind) means it is still counting down: retried.
     /// - `alertNow`: alerting, failed, or resolved when it already ended.
     /// - `cancelEmergency`: cancelled. `resolveEmergency`: resolved.
     /// Anything else, or a reply about another emergency, is a transient failure: never success.
@@ -158,13 +193,22 @@ extension EmergencyMachine.Input {
                              at now: Date) -> Self {
         guard reply.id == eventID.lowercased() else { return failed(call, eventID, "The server answered about another emergency.") }
         switch (call, reply.status) {
-        case (.arm, "armed"), (.arm, "alerting"), (.arm, "failed"): return .armed(eventID: eventID, deadline: deadline)
-        case (.alertNow, "alerting"), (.alertNow, "failed"): return .armed(eventID: eventID)
+        case (.arm, "armed") where isLater(reply.deadline, than: deadline):
+            return failed(call, eventID, "The server is still counting down.")
+        case (.arm, "armed"), (.arm, "alerting"): return .armed(eventID: eventID, deadline: deadline)
+        case (.alertNow, "alerting"): return .armed(eventID: eventID)
+        case (.arm, "failed"), (.alertNow, "failed"): return .failedRemotely(eventID: eventID, at: now)
         case (.cancel, "cancelled"), (.resolve, "resolved"): return .resolutionDelivered(eventID: eventID, call: call)
         case (.arm, "cancelled"): return .endedRemotely(eventID: eventID, .cancelled, at: now)
         case (.arm, "resolved"), (.alertNow, "resolved"): return .endedRemotely(eventID: eventID, .markedSafe, at: now)
         default: return failed(call, eventID, "The server answered \(reply.status).")
         }
+    }
+
+    /// The server's deadline (Unix ms) is after the one the arm was sent with.
+    private static func isLater(_ server: Double?, than sent: Date?) -> Bool {
+        guard let server, let sent else { return false }
+        return server > (sent.timeIntervalSince1970 * 1000).rounded()
     }
 
     private static func failed(_ call: RemoteCall, _ eventID: String, _ reason: String) -> Self {
@@ -294,14 +338,12 @@ public struct IncomingEmergency: Equatable, Sendable {
     public var kind: TriggerKind
     /// "alerting", "resolved" or "failed": the only states a linked contact may read.
     public var status: String
-    /// Its timestamp is the earliest the server can have stored it: the document's `createdAt`. The server
-    /// keeps no time per fix and its `updatedAt` also moves for a contact's response, so a later fix's time is
-    /// known only from watching the location change (`IncomingAlert.apply`).
+    /// Its timestamp is the server's time of accepting the fix (`location.at`). From an older server, which
+    /// keeps no time per fix, it is the document's `createdAt`, the earliest the fix can have been stored; never
+    /// `updatedAt`, which also moves for a contact's response.
     public var location: Coordinate?
     /// When the circle started being alerted; set for every alerting or failed emergency.
     public var alertingAt: Date?
-    /// The document's last write of any kind.
-    public var updatedAt: Date?
 
     /// The people who still need to act: alerting, or failed (nobody was reached). Resolved means safe.
     public var needsHelp: Bool { status != "resolved" }
@@ -321,10 +363,9 @@ public struct IncomingEmergency: Equatable, Sendable {
         self.kind = kind
         self.status = status
         location = (fields["location"] as? [String: Any]).flatMap {
-            Self.coordinate($0, at: fields["createdAt"] as? Date)
+            Self.coordinate($0, at: $0["at"] as? Date ?? fields["createdAt"] as? Date)
         }
         alertingAt = fields["alertingAt"] as? Date
-        updatedAt = fields["updatedAt"] as? Date
     }
 
     public static func isEmergencyID(_ value: String) -> Bool {

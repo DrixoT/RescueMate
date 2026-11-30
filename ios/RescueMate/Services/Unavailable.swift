@@ -28,12 +28,13 @@ struct UnavailableAuth: AuthService {
     func sendPasswordReset(email: String) async throws { throw error }
     func signOut() async throws {}
     func deleteAccount() async throws { throw error }
+    func clearCloudCache() async throws {}
 }
 
 struct UnavailableCloudSync: CloudSync {
     private var error: ServiceUnavailable { unavailable("Backing up to your account isn't set up in this build.") }
-    func download() async throws -> CloudRecord { throw error }
-    func upload(_ record: CloudRecord) async throws { throw error }
+    func download(for uid: String) async throws -> CloudRecord { throw error }
+    func upload(_ record: CloudRecord, for uid: String) async throws { throw error }
 }
 
 struct UnavailableAlertDispatcher: AlertDispatcher {
@@ -64,6 +65,7 @@ extension AlertDispatcher {
 
 struct UnavailablePush: CloudPush {
     func register() {}
+    func apnsRegistrationFailed() {}
     func registration() -> AsyncStream<PushRegistration> { just(.idle) }
     func unregister() async throws {}
     func incomingAlert(ownerUID: String, emergencyID: String) async -> IncomingAlert? { nil }

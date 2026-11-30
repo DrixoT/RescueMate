@@ -60,11 +60,13 @@ final class PreviewAuth: AuthService {
     func sendPasswordReset(email: String) async throws {}
     func signOut() async throws { state.send(.signedOut) }
     func deleteAccount() async throws { state.send(.signedOut) }
+    func clearCloudCache() async throws {}
 }
 
 /// Registers nothing; incoming alerts in the demo come from `-screen incoming`.
 struct PreviewPush: CloudPush {
     func register() {}
+    func apnsRegistrationFailed() {}
     func registration() -> AsyncStream<PushRegistration> { AsyncStream { $0.yield(.registered) } }
     func unregister() async throws {}
     func incomingAlert(ownerUID: String, emergencyID: String) async -> IncomingAlert? { nil }
@@ -75,10 +77,10 @@ struct PreviewPush: CloudPush {
 }
 
 struct PreviewCloudSync: CloudSync {
-    func download() async throws -> CloudRecord {
+    func download(for uid: String) async throws -> CloudRecord {
         CloudRecord(user: PreviewPersona.user, medical: PreviewPersona.medical, contacts: PreviewPersona.contacts)
     }
-    func upload(_ record: CloudRecord) async throws {}
+    func upload(_ record: CloudRecord, for uid: String) async throws {}
 }
 
 /// Walks the circle the way the backend will: at the deadline everyone is queued, the first contact is

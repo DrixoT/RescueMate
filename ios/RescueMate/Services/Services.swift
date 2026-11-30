@@ -39,15 +39,20 @@ protocol AuthService: Sendable {
     func signOut() async throws
     /// Deletes the account and everything stored with it on the server, then signs out.
     func deleteAccount() async throws
+    /// Erases what the cloud SDK keeps on this phone for the account that left. After sign-out or deletion,
+    /// once nothing of the account still reads or writes; throws when the copy could not be erased.
+    func clearCloudCache() async throws
 }
 
-/// The signed-in account's profile, medical details and circle (`CloudRecord`) in Firestore. Never on the
-/// emergency path: the phone's own copy is what an alert uses.
+/// One account's profile, medical details and circle (`CloudRecord`) in Firestore. Never on the emergency
+/// path: the phone's own copy is what an alert uses. Every path is built from `uid`, the account the sync
+/// started for, never from whoever is signed in by the time a read or write goes out: after a switch the
+/// server's rules refuse it instead of mixing one person's details into another's.
 protocol CloudSync: Sendable {
     /// The server's copy, read from the server (not a cache), so an empty answer really is empty.
-    func download() async throws -> CloudRecord
+    func download(for uid: String) async throws -> CloudRecord
     /// Replaces the server's copy with `record`, including removing contacts it no longer has.
-    func upload(_ record: CloudRecord) async throws
+    func upload(_ record: CloudRecord, for uid: String) async throws
 }
 
 /// Where this device's push registration stands for the signed-in account.
@@ -67,6 +72,9 @@ protocol CloudPush: Sendable {
     /// Sends this device's push token for the signed-in account, now and whenever it rotates, with
     /// bounded retries. Calling it again after `failed` starts the retries over.
     func register()
+    /// APNs could not register this device: nothing can reach it, so the registration is `failed` until
+    /// `register()` is asked again.
+    func apnsRegistrationFailed()
     /// Where the registration stands, starting with now.
     func registration() -> AsyncStream<PushRegistration>
     /// Removes this device's registration, so the account's alerts stop reaching this phone. Before sign-out;

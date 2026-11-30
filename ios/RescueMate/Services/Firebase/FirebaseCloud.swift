@@ -134,17 +134,10 @@ nonisolated struct Backend: Sendable {
 /// `{}` for callables that take no arguments, and a reply whose fields the app does not need.
 nonisolated struct Empty: Codable, Sendable {}
 
-/// Runs `work`, or throws `NotReady.timedOut` after `seconds`. For Firestore writes, which wait for the
-/// server while offline instead of failing.
+/// Runs `work`, or throws `NotReady.timedOut` after `seconds`, even when `work` never returns (`withDeadline`).
+/// For Firestore writes, which wait for the server while offline instead of failing: a write abandoned at the
+/// deadline may still land later.
 nonisolated func withTimeout<T: Sendable>(_ seconds: Double, _ work: @escaping @Sendable () async throws -> T)
     async throws -> T {
-    try await withThrowingTaskGroup(of: T.self) { group in
-        group.addTask { try await work() }
-        group.addTask {
-            try await Task.sleep(for: .seconds(seconds))
-            throw NotReady.timedOut
-        }
-        defer { group.cancelAll() }
-        return try await group.next()!
-    }
+    try await withDeadline(seconds: seconds, orThrow: NotReady.timedOut, work)
 }

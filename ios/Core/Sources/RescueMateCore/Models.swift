@@ -591,6 +591,15 @@ public struct AppSnapshot: Codable, Sendable, Equatable {
         if holders.isEmpty || holders == [uid] { return .adopt }
         return unfinished.isEmpty ? .replace : .hold
     }
+
+    /// Signed out. Details still here stay bound to their account (a lost session gets them back on signing in
+    /// again), but a phone that holds nothing of it is nobody's: no profile, medical details, circle or
+    /// unfinished emergency. That covers a sign-in event queued before a sign-out and handled after it.
+    public mutating func signedOut(unfinished: [EmergencyEvent]) {
+        guard user == nil, medical.isEmpty, contacts.isEmpty, unfinished.isEmpty else { return }
+        account = nil
+        syncedAccount = nil
+    }
 }
 
 extension KeyedDecodingContainer {

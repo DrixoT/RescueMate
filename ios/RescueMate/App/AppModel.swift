@@ -33,6 +33,9 @@ final class AppModel {
     let emergency: EmergencyCoordinator
 
     private(set) var session: AuthState = .unknown
+    /// The account the hold last turned away (`AppSnapshot.SignIn.hold`), while this phone's emergency waits
+    /// for its own account. Cleared once that account or nobody is signed in.
+    private(set) var heldOut: AuthUser?
     /// Profile, medical details, circle, settings and history. Its `emergency` and `outbox` fields mirror
     /// the coordinator; change data through `update`.
     private(set) var data: AppSnapshot
@@ -196,6 +199,17 @@ final class AppModel {
         }
     }
 
+    /// What the emergency screens say while the emergency on them waits for its account to sign in again
+    /// (`EmergencySnapshot.waitsForAccount`): a lost session, or another account held off. `nil` otherwise.
+    var accountNotice: AccountNotice? {
+        guard session != .unknown else { return nil }
+        var signedIn: String?
+        if case .signedIn(let user) = session { signedIn = user.id }
+        guard EmergencySnapshot(current: emergency.state, outbox: emergency.outbox)
+            .waitsForAccount(holder: data.account, signedIn: signedIn) else { return nil }
+        return AccountNotice(heldOut: heldOut, ownerName: data.user?.name)
+    }
+
     // MARK: - Lifecycle
 
     func start() async {
@@ -280,18 +294,24 @@ final class AppModel {
     /// goes out only as that account, so it waits for it to sign in again, and the other account is not
     /// shown as signed in over them.
     private func sessionChanged(_ state: AuthState) {
+        // The held-off account signing out leaves the session as it was (signed out), but not who was held off.
+        if state == .signedOut { heldOut = nil }
         guard state != session else { return }
         // Automatic triggers follow who is signed in (`triggersAutomatically`).
         defer { applySettings() }
         guard case .signedIn(let user) = state else {
             session = state
+            // A phone emptied by a sign-out is nobody's, even after a sign-in queued before it was handled.
+            if state == .signedOut, data.account != nil {
+                data.signedOut(unfinished: unfinished)
+                if data.account == nil { Task { await save() } }
+            }
             return
         }
-        let unfinished = data.emergencySnapshot.unfinished
-            + EmergencySnapshot(current: emergency.state, outbox: emergency.outbox).unfinished
         switch data.signIn(as: user.id, unfinished: unfinished) {
         case .hold:
             log.notice("Another account signed in while this phone holds an emergency that is not theirs.")
+            heldOut = user
             session = .signedOut
             return
         case .replace:
@@ -299,6 +319,7 @@ final class AppModel {
         case .adopt:
             break
         }
+        heldOut = nil
         if data.account != user.id {
             data.account = user.id
             Task { await save() }
@@ -306,6 +327,11 @@ final class AppModel {
         session = state
         env.push.register()
         scheduleSync(after: .zero)
+    }
+
+    /// The emergencies that still have something to send, saved or running.
+    private var unfinished: [EmergencyEvent] {
+        data.emergencySnapshot.unfinished + EmergencySnapshot(current: emergency.state, outbox: emergency.outbox).unfinished
     }
 
     // MARK: - Notifications
@@ -368,12 +394,12 @@ final class AppModel {
         guard case .signedIn(let user) = session, data.account == user.id else { return }
         let local = data.cloudRecord
         do {
-            let remote = try await env.cloud.download()
+            let remote = try await env.cloud.download(for: user.id)
             guard !Task.isCancelled, session == .signedIn(user) else { return }
             let (record, upload) = CloudMerge.reconcile(local: local, remote: remote,
                                                         isFirstSync: data.syncedAccount != user.id,
                                                         hasLocalChanges: data.hasUnsyncedChanges)
-            if upload { try await env.cloud.upload(record) }
+            if upload { try await env.cloud.upload(record, for: user.id) }
             guard !Task.isCancelled, session == .signedIn(user), data.account == user.id,
                   data.cloudRecord == local else { return }
             data.cloudRecord = record
@@ -413,7 +439,7 @@ final class AppModel {
         try requireNoActiveEmergency()
         try await env.push.unregister()
         try await env.auth.signOut()
-        await clearAccountData().value
+        await leave()
     }
 
     /// The server deletes the account and everything stored with it (and the device's registration), then
@@ -421,8 +447,26 @@ final class AppModel {
     func deleteAccount() async throws {
         try requireNoActiveEmergency()
         try await env.auth.deleteAccount()
-        await clearAccountData().value
+        await leave()
     }
+
+    /// The session has ended: the account's work here stops (sync, the incoming alert and its watch), then its
+    /// cloud cache and its saved details are erased. An erasure that fails is a storage problem on screen,
+    /// never a cleanup claimed.
+    private func leave() async {
+        let sync = syncing
+        let erased = clearAccountData()
+        // Bounded: a Firestore call it is waiting on does not stop when cancelled.
+        _ = try? await withTimeout(5) { await sync?.value }
+        do {
+            try await env.auth.clearCloudCache()
+        } catch {
+            storageProblem = Self.notErased
+        }
+        await erased.value
+    }
+
+    private static let notErased = "Some of your details couldn't be erased from this iPhone. Delete RescueMate to remove them."
 
     /// An active emergency or an undelivered "I'm OK" belongs to this account; ending the session would strand it.
     private func requireNoActiveEmergency() throws {
@@ -475,10 +519,7 @@ final class AppModel {
         let task = Task { [weak self, store = env.store] in
             await previous?.value
             if erasingFirst {
-                do { try await store.erase() } catch {
-                    self?.storageProblem = "Some of your details couldn't be erased from this iPhone. "
-                        + "Delete RescueMate to remove them."
-                }
+                do { try await store.erase() } catch { self?.storageProblem = Self.notErased }
             }
             do {
                 try await store.save(snapshot)

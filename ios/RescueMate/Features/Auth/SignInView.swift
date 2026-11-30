@@ -188,6 +188,11 @@ struct SignInView: View {
                             offlineNotice
                         }
 
+                        // A sign-out that could not erase everything says so here, where the phone lands.
+                        if let storageProblem = model.storageProblem {
+                            errorNotice(storageProblem)
+                        }
+
                         if let bannerError {
                             errorNotice(bannerError)
                         }
