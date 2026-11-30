@@ -38,6 +38,9 @@ final class FirebasePush: NSObject, CloudPush, @preconcurrency MessagingDelegate
         didSet { Self.store(sessions) }
     }
     private static let sessionsKey = "rescuemate.push.sessions"
+    /// Closed while an account signs out, so nothing registers it in between (`RegistrationGate`).
+    private var gate = RegistrationGate()
+    private var authListener: (any NSObjectProtocol)?
     private let state = Broadcast<PushRegistration>(.idle)
 
     override init() {
@@ -45,6 +48,9 @@ final class FirebasePush: NSObject, CloudPush, @preconcurrency MessagingDelegate
             .flatMap { try? JSONDecoder().decode(PushSessions.self, from: $0) } ?? PushSessions()
         super.init()
         Messaging.messaging().delegate = self
+        authListener = Auth.auth().addStateDidChangeListener { [weak self] _, user in
+            self?.gate.authChanged(to: user?.uid)
+        }
     }
 
     private static func store(_ sessions: PushSessions) {
@@ -59,6 +65,8 @@ final class FirebasePush: NSObject, CloudPush, @preconcurrency MessagingDelegate
     }
 
     func register() {
+        // A retry (network back, app in front) while this account signs out registers nothing.
+        if let uid = try? FirebaseCloud.uid(), !gate.allowsRegistration(of: uid) { return }
         wantsRegistration = true
         state.send(.registering)
         UIApplication.shared.registerForRemoteNotifications()
@@ -84,6 +92,7 @@ final class FirebasePush: NSObject, CloudPush, @preconcurrency MessagingDelegate
     private func send(_ token: String) {
         for registration in registrations { registration.cancel() }
         guard let uid = try? FirebaseCloud.uid() else { return state.send(.failed) }
+        guard gate.allowsRegistration(of: uid) else { return }
         // Stored (didSet) before the request goes out, so a relaunch still knows which session to sign out.
         let session = sessions.session(for: uid, newID: { UUID().uuidString })
         let device = Device(token: token, session: session.id, ownerUid: uid)
@@ -120,6 +129,18 @@ final class FirebasePush: NSObject, CloudPush, @preconcurrency MessagingDelegate
     /// FCM token itself, so nothing addressed to this account reaches the phone after sign-out.
     func unregister() async throws {
         wantsRegistration = false
+        // Held across every wait below: no registration task or session is created until sign-out has failed
+        // (released) or the account is really signed out (`RegistrationGate.authChanged`).
+        if let uid = try? FirebaseCloud.uid() { gate.beginSignOut(of: uid) }
+        do {
+            try await endRegistration()
+        } catch {
+            gate.signOutFailed()
+            throw error
+        }
+    }
+
+    private func endRegistration() async throws {
         // Stopped and waited for, but only so long: a registration's server half can outlive its client, and the
         // signed-out session below is what refuses it.
         let running = registrations

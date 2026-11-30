@@ -8,7 +8,7 @@ import { applyEvidence, inFlight } from "./dispatch";
 import {
   alertTwiml, endedTwiml, goodbyeTwiml, messageTwiml, replyAmbiguousText, replyThanksText, respondingTwiml,
 } from "./messages";
-import { callStatusFrom, failureReason, messageStatusFrom, settled } from "./state";
+import { callStatusFrom, failureReason, messageStatusFrom, raise, settled } from "./state";
 import {
   Deps, SmsRoute, StoredAttempt, StoredEmergency, attemptRef, emergencyRef, privateRef, sha256, smsRoutesFrom, ts,
 } from "./store";
@@ -111,7 +111,13 @@ async function evidence(d: WebhookDeps, bound: Bound, status: AttemptStatus, pro
     if (earlier && inFlight(current, now)) {
       tx.update(ref, {
         uncertain: true, updatedAt: ts(now),
-        earlierEvidence: { status, ...(providerSid ? { providerSid } : {}), at: ts(now) },
+        // Monotonic: a later, lower callback (a completed call after its press 1) never erases a response.
+        earlierEvidence: {
+          status: raise(current.earlierEvidence?.status ?? "queued", status),
+          ...(providerSid ?? current.earlierEvidence?.providerSid
+            ? { providerSid: providerSid ?? current.earlierEvidence?.providerSid } : {}),
+          at: ts(now),
+        },
       });
       respond();
       return { changed: false, firstResponse };

@@ -265,3 +265,34 @@ import Testing
         #expect(sessions.beginSignOut(of: "a") == [fresh], "a's last session waits for a's own sign-out")
     }
 }
+
+@Suite struct RegistrationDuringSignOut {
+    @Test func aRetryWhileTheMarkerIsBeingWrittenRegistersNothing() {
+        var gate = RegistrationGate()
+        #expect(gate.allowsRegistration(of: "a"))
+        gate.beginSignOut(of: "a")
+        // Connectivity comes back mid sign-out while the app still reads as signed in as a.
+        #expect(!gate.allowsRegistration(of: "a"))
+        gate.authChanged(to: "a") // a listener repeat for the same account changes nothing
+        #expect(!gate.allowsRegistration(of: "a"))
+        // Sign-out finished: Firebase reports nobody; the next real sign-in registers again.
+        gate.authChanged(to: nil)
+        #expect(gate.allowsRegistration(of: "a"))
+    }
+
+    @Test func aFailedSignOutAllowsRegistrationAgain() {
+        var gate = RegistrationGate()
+        gate.beginSignOut(of: "a")
+        gate.signOutFailed()
+        #expect(gate.allowsRegistration(of: "a"))
+        #expect(!gate.allowsRegistration(of: nil))
+    }
+
+    @Test func anotherAccountIsNeverHeldByASignOut() {
+        var gate = RegistrationGate()
+        gate.beginSignOut(of: "a")
+        #expect(gate.allowsRegistration(of: "b"))
+        gate.authChanged(to: "b")
+        #expect(gate.signingOut == nil)
+    }
+}

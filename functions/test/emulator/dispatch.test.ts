@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as callables from "../../src/callables";
-import { DISPATCH_WINDOW, GRACE, advance } from "../../src/dispatch";
+import { DISPATCH_WINDOW, GRACE, LEASE, advance } from "../../src/dispatch";
 import { MINUTE, SECOND } from "../../src/state";
 import { callStatusWebhook, messageStatusWebhook, voiceWebhook } from "../../src/webhooks";
-import { PHONES, armRequest, attempts, db, dbWith, emergency, phoneProgress, twilioRequest, uid, world } from "./helpers";
+import { PHONES, armRequest, attempts, db, dbWith, emergency, phoneProgress, twilioRequest, uid, withQuery, world } from "./helpers";
 
 async function alerting(w: ReturnType<typeof world>, overrides: Record<string, unknown> = {}) {
   const owner = uid();
@@ -117,8 +117,9 @@ test("after a crash halfway, a send confirmed by its own callback is kept and an
   const { req, res } = twilioRequest(first.urls[0]!, { MessageSid: first.sid, MessageStatus: "sent" });
   await messageStatusWebhook(w.webhooks, req, res);
 
-  // After the grace period, only what nothing confirmed is sent again.
-  w.clock.tick(GRACE);
+  // A worker that died never said it finished, so its claim is taken over only once it can no longer run;
+  // then only what nothing confirmed is sent again.
+  w.clock.tick(LEASE);
   await advance(w.deps, task);
   await advance(w.deps, task);
   for (const phone of PHONES.slice(0, 3)) {
@@ -245,7 +246,7 @@ test("recoveryDoesNotAdoptAnotherEmergencyOrAllClearToTheSamePhone", async () =>
     await assert.rejects(advance(w.deps, { uid: alice, id: request.id }));
     w.clock.tick(1000);
     const bobSid = await bobAlerts(w);
-    w.clock.tick(GRACE);
+    w.clock.tick(LEASE); // the crashed worker's claim is taken over only once it can no longer run
     await advance(w.deps, { uid: alice, id: request.id });
     const a = await attempts(alice, request.id);
     assert.notEqual(a["sms-0"]?.providerSid, bobSid, "Bob's text is not Alice's");
@@ -265,7 +266,7 @@ test("recoveryDoesNotAdoptAnotherEmergencyOrAllClearToTheSamePhone", async () =>
     await assert.rejects(advance(w.deps, { uid: alice, id: request.id }));
     w.clock.tick(1000);
     const bobSid = await bobAlerts(w);
-    w.clock.tick(GRACE);
+    w.clock.tick(LEASE); // the crashed worker's claim is taken over only once it can no longer run
     await advance(w.deps, { uid: alice, id: request.id });
     const a = await attempts(alice, request.id);
     assert.notEqual(a["clear-0"]?.providerSid, bobSid);
@@ -473,16 +474,16 @@ test("overlappingPushWorkersNeverPutAnAlertAfterTheAllClear", async () => {
 });
 
 test("aLateRecordFromAnEarlierTextClaimCannotReleaseTheNewerOneBeforeTheAllClear", async () => {
+  // Its worker may still run, so the text is not taken over at GRACE (the slow record is that worker's own,
+  // and binds to its claim); and an older claim's late record never releases a newer one. The newer claim
+  // only exists once the first worker said it finished: here it returned ambiguous.
   const w = world();
   w.telephony.script = (channel) => (channel === "call" ? { ok: false, kind: "rejected", code: 21215 } : undefined);
   const events: string[] = [];
   const realSms = w.telephony.sms.bind(w.telephony);
   let releaseA!: () => void;
-  let releaseB!: () => void;
   let enteredA!: () => void;
-  let enteredB!: () => void;
   const inA = new Promise<void>((resolve) => (enteredA = resolve));
-  const inB = new Promise<void>((resolve) => (enteredB = resolve));
   let alerts = 0;
   w.telephony.sms = async (to, body, url) => {
     if (to !== PHONES[0]) return realSms(to, body, url);
@@ -491,18 +492,14 @@ test("aLateRecordFromAnEarlierTextClaimCannotReleaseTheNewerOneBeforeTheAllClear
       return realSms(to, body, url);
     }
     const n = ++alerts;
+    events.push(`alert sms ${n}`);
     if (n === 1) {
-      // Twilio answers well inside the request's bound, but this worker records the answer late.
-      events.push("alert sms 1");
+      // Twilio answers within the request's bound, but this worker gets to record it late.
       const result = await realSms(to, body, url);
       enteredA();
       await new Promise<void>((resolve) => (releaseA = resolve));
       return result;
     }
-    // The newer claim's request is still on its way to Twilio.
-    enteredB();
-    await new Promise<void>((resolve) => (releaseB = resolve));
-    events.push(`alert sms ${n}`);
     return realSms(to, body, url);
   };
   const owner = uid();
@@ -513,20 +510,17 @@ test("aLateRecordFromAnEarlierTextClaimCannotReleaseTheNewerOneBeforeTheAllClear
   const first = advance(w.deps, task);
   await inA;
   w.clock.tick(GRACE);
-  const second = advance(w.deps, task);
-  await inB;
+  await advance(w.deps, task); // the first worker may still run: nothing takes its claim over
   await callables.resolveEmergency(w.deps, owner, { id: request.id, outcome: "safe" });
+  await advance(w.deps, task);
+  assert.deepEqual(events, ["alert sms 1"], "no all-clear while the first worker may still record its text");
   releaseA();
   await first;
   await advance(w.deps, task);
-  assert.deepEqual(events, ["alert sms 1"], "no all-clear while the newer claim's text may still go");
-  releaseB();
-  await second;
-  await advance(w.deps, task);
-  assert.deepEqual(events, ["alert sms 1", "alert sms 2", "clear sms"]);
+  assert.deepEqual(events, ["alert sms 1", "clear sms"]);
   const a = await attempts(owner, request.id);
-  assert.equal(a["sms-0"]?.sends, 2);
-  assert.equal(a["sms-0"]?.providerSid, w.telephony.to(PHONES[0]!, "sms")[1]!.sid, "the newer claim keeps its own SID");
+  assert.equal(a["sms-0"]?.sends, 1, "never sent twice");
+  assert.equal(a["sms-0"]?.providerSid, w.telephony.to(PHONES[0]!, "sms")[0]!.sid);
 });
 
 test("anAmbiguousTextWhoseWorkerReturnedDoesNotHoldTheAllClear", async () => {
@@ -707,3 +701,115 @@ test("aCallbackFromAnEarlierClaimCannotReleaseTheNewerOneBeforeTheAllClear", asy
   a = await attempts(owner, request.id);
   assert.equal(a["sms-0"]?.providerSid, w.telephony.to(PHONES[0]!, "sms")[1]!.sid, "the newer claim keeps its own SID");
 });
+
+test("aSlowRetryAcknowledgementCannotLetTheFirstWorkersAlertLandAfterTheAllClear", async () => {
+  const w = world();
+  w.telephony.script = (channel) => (channel === "call" ? { ok: false, kind: "rejected", code: 21215 } : undefined);
+  const events: string[] = [];
+  const realSms = w.telephony.sms.bind(w.telephony);
+  let requests = 0;
+  w.telephony.sms = async (to, body, url) => {
+    if (/safe/.test(body)) {
+      events.push("clear");
+      return realSms(to, body, url);
+    }
+    // The first request is certainly refused (a 503); the retry goes through.
+    if (++requests === 1) return { ok: false, kind: "retryable", code: 20503 };
+    events.push("alert");
+    return realSms(to, body, url);
+  };
+  // The retry's `resume` commits while the emergency is still alerting, but its answer reaches the worker late.
+  let holdNextYes = false;
+  let release!: () => void;
+  let held!: () => void;
+  const isHeld = new Promise<void>((resolve) => (held = resolve));
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const slowAcks = dbWith({
+    runTransaction: async (fn: Parameters<typeof db.runTransaction>[0], options?: Parameters<typeof db.runTransaction>[1]) => {
+      const result = await db.runTransaction(fn, options);
+      if (holdNextYes && result === true) {
+        holdNextYes = false;
+        held();
+        await gate;
+      }
+      return result;
+    },
+  });
+  const deps = { ...w.deps, db: slowAcks, sleep: async () => { holdNextYes = true; } };
+  const contacts = [{ name: "Ana", phone: PHONES[0], relationship: "Sister" }];
+  const owner = uid();
+  const request = armRequest(w.clock, { contacts });
+  await callables.armEmergency(deps, owner, request);
+  w.clock.tick(2 * MINUTE);
+  const task = { uid: owner, id: request.id };
+  const first = advance(deps, task);
+  await isHeld;
+  w.clock.tick(GRACE + SECOND);
+  await advance(deps, task); // must not take over the claim of a worker that may still run
+  await callables.resolveEmergency(deps, owner, { id: request.id, outcome: "safe" });
+  await advance(deps, task);
+  assert.deepEqual(events, [], "nothing goes while the first worker may still send");
+  release();
+  await first;
+  await advance(deps, task);
+  await advance(deps, task);
+  assert.deepEqual(events, ["alert", "clear"], "the alert, then the all-clear, and nothing after");
+});
+
+/** Arms one contact whose text is refused, places a first call that ends ambiguous, and holds a second claim's call. */
+async function heldResponse(newer: "rejected" | "ambiguous") {
+  const w = world();
+  const contacts = [{ name: "Ana", phone: PHONES[0], relationship: "Sister" }];
+  let calls = 0;
+  let releaseB!: () => void;
+  let enteredB!: () => void;
+  const inB = new Promise<void>((resolve) => (enteredB = resolve));
+  const realCall = w.telephony.call.bind(w.telephony);
+  w.telephony.script = (channel) => (channel === "sms" ? { ok: false, kind: "rejected", code: 21610 } : undefined);
+  w.telephony.call = async (to, urls) => {
+    if (++calls === 1) {
+      await realCall(to, urls); // Twilio placed it; its answer was lost
+      return { ok: false, kind: "ambiguous" };
+    }
+    enteredB();
+    await new Promise<void>((resolve) => (releaseB = resolve));
+    return newer === "rejected" ? { ok: false, kind: "rejected", code: 21215 } : { ok: false, kind: "ambiguous" };
+  };
+  const owner = uid();
+  const request = armRequest(w.clock, { contacts });
+  await callables.armEmergency(w.deps, owner, request);
+  w.clock.tick(2 * MINUTE);
+  const task = { uid: owner, id: request.id };
+  await advance(w.deps, task);
+  w.clock.tick(GRACE + SECOND);
+  const second = advance(w.deps, task);
+  await inB;
+  // The first call is answered: they press 1 while the second claim's request is still in flight.
+  const first = w.telephony.sent.find((s) => s.channel === "call")!;
+  const { req, res, out } = twilioRequest(withQuery(first.urls[0]!, { s: "g", r: "1" }), { Digits: "1" });
+  await voiceWebhook(w.webhooks, req, res);
+  assert.match(out.body, /will be told you are responding/);
+  // A lower callback for that same call afterwards (it completed) must not erase the response.
+  const done = twilioRequest(first.urls[1]!, { CallSid: first.sid, CallStatus: "completed" });
+  await callStatusWebhook(w.webhooks, done.req, done.res);
+  releaseB();
+  await second;
+  for (let i = 0; i < 3; i++) {
+    w.clock.tick(GRACE + SECOND);
+    await advance(w.deps, task);
+  }
+  return { owner, request };
+}
+
+for (const newer of ["rejected", "ambiguous"] as const) {
+  test(`aHeldResponseBecomesDurableWhenTheNewerCallIs${newer === "rejected" ? "Rejected" : "Ambiguous"}`, async () => {
+    const { owner, request } = await heldResponse(newer);
+    const a = await attempts(owner, request.id);
+    assert.equal(a["call-0"]?.status, "reached", "the response the contact gave is what the phone shows");
+    const stored = await emergency(owner, request.id);
+    assert.notEqual(stored?.status, "failed", "a contact who responded was reached");
+    assert.equal(stored?.failureReason, undefined);
+    assert.ok(stored?.firstResponseAt);
+    assert.deepEqual(phoneProgress(a).unanswered, [], "no attempt is left waiting");
+  });
+}
