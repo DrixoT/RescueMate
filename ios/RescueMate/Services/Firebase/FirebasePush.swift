@@ -26,6 +26,7 @@ final class FirebasePush: NSObject, CloudPush, @preconcurrency MessagingDelegate
     private var wantsRegistration = false
     /// Every registration started since the last sign-out, finished or not: a replaced one may still be
     /// running, so sign-out stops and waits for all of them.
+    /// ponytail: finished tasks stay listed until sign-out (one per token or retry); prune if that ever grows.
     private var registrations: [Task<Void, Never>] = []
     /// Sent with every registration of this signed-in period. Signing out records it as ended on the server
     /// before the device record goes, so a registration the server is still running for it (its client gave
