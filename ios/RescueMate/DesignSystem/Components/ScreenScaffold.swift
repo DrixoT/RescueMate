@@ -135,23 +135,20 @@ extension View {
 }
 
 private struct PinnedBottomBar<Bar: View>: ViewModifier {
-    @State private var barHeight: CGFloat = 0
     let bar: Bar
 
     func body(content: Content) -> some View {
         content
-            // The mask is the viewport: opaque, a fade, then nothing behind the bar (or below the safe area,
-            // under the tab bar), so the bar needs no background of its own.
+            // The mask is the viewport. It is laid out inside the safe area, which the inset below already ends
+            // at the bar's top edge (or at the tab bar), so it is opaque and then a fade, and everything past
+            // it, behind the bar, is not drawn. The bar needs no background of its own.
             .mask {
                 VStack(spacing: 0) {
                     Color.black
                     LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
                         .frame(height: Metrics.viewportFade)
-                    Color.clear.frame(height: barHeight)
                 }
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                bar.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0 }
-            }
+            .safeAreaInset(edge: .bottom, spacing: 0) { bar }
     }
 }
