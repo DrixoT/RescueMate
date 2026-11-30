@@ -123,7 +123,11 @@ nonisolated struct Backend: Sendable {
             let ns = error as NSError
             guard ns.domain == FunctionsErrorDomain else { throw error }
             let reason = (ns.userInfo[FunctionsErrorDetailsKey] as? [String: Any])?["reason"] as? String
-            if reason == "app-check" && !hasAppCheckToken { throw NotReady.appCheck }
+            if reason == "app-check" && (!hasAppCheckToken || Refusal.appCheckIsTransient(for: name)) {
+                // The cached token may have gone stale: an emergency fetches a fresh one and tries again.
+                if hasAppCheckToken { _ = try? await AppCheck.appCheck().token(forcingRefresh: true) }
+                throw NotReady.appCheck
+            }
             guard let refusal = Refusal(reason: reason, message: ns.localizedDescription) else { throw error }
             FirebaseCloud.log.error("\(name, privacy: .public) refused: \(refusal.code, privacy: .public)")
             throw AlertDispatchError.refused(code: refusal.code, message: refusal.message)

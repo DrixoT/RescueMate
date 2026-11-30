@@ -21,6 +21,12 @@ extension Refusal {
         self.init(code: reason, message: text.isEmpty ? Self.fallbackMessage : text)
     }
 
+    /// The callables an app-check refusal never ends for good, even with a token in hand: the token may just
+    /// have gone stale, and an emergency keeps retrying (with a fresh token) while the screen offers the direct call.
+    public static func appCheckIsTransient(for callable: String) -> Bool {
+        callable == "armEmergency" || callable == "alertNow"
+    }
+
     static let fallbackMessage = "RescueMate couldn't send this alert. Call your circle or emergency services directly."
 }
 
@@ -96,8 +102,7 @@ public struct ArmPayload: Encodable, Equatable, Sendable {
                                                    accuracy: $0.accuracy >= 0 ? $0.accuracy : nil) }
         var phones = Set<String>()
         contacts = circle.compactMap { contact -> Contact? in
-            let phone = contact.phone.trimmingCharacters(in: .whitespaces)
-            guard !phone.isEmpty, phones.insert(phone).inserted else { return nil }
+            guard let phone = Self.phone(contact.phone), phones.insert(phone).inserted else { return nil }
             let uid = contact.linkedUID.flatMap { Contact.acceptsUID($0) ? $0 : nil }
             return Contact(name: Self.text(contact.name, 100) ?? "Contact", phone: phone,
                            relationship: Self.text(contact.relationship, 80) ?? "Contact", uid: uid)
@@ -128,11 +133,41 @@ public struct ArmPayload: Encodable, Equatable, Sendable {
         return medical == Medical() ? nil : medical
     }
 
-    /// Trimmed, without control characters, at most `limit` characters; `nil` when empty.
+    /// Trimmed, without control characters, at most `limit` UTF-16 units (the server's own count, so a name
+    /// with emoji or combining marks is never refused), cut on a character boundary; `nil` when empty.
     static func text(_ value: String, _ limit: Int) -> String? {
-        let cleaned = String(value.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) })
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return cleaned.isEmpty ? nil : String(cleaned.prefix(limit))
+        // Only what the server refuses (control characters and the two noncharacters): a joiner (U+200D) holds
+        // an emoji or a Devanagari conjunct together and must stay.
+        let cleaned = String(value.unicodeScalars.filter {
+            $0.properties.generalCategory != .control && $0.value != 0xFFFE && $0.value != 0xFFFF
+        }).trimmingCharacters(in: .whitespacesAndNewlines)
+        var clipped = ""
+        var units = 0
+        for character in cleaned {
+            units += character.utf16.count
+            guard units <= limit else { break }
+            clipped.append(character)
+        }
+        let result = clipped.trimmingCharacters(in: .whitespacesAndNewlines)
+        return result.isEmpty ? nil : result
+    }
+
+    /// A contact's phone as the server reads it: E.164 when `Validation.phone` can make it so (Android saves
+    /// numbers with spaces, brackets or a 00 prefix). One it cannot is sent as saved, so the server records
+    /// that contact's own failure; only one the server would refuse the whole alert for is left out (empty,
+    /// over its 32 units, or with control characters).
+    static func phone(_ saved: String) -> String? {
+        if let e164 = try? Validation.phone(saved) { return e164 }
+        guard let kept = text(saved, 64), kept.utf16.count <= 32 else { return nil }
+        return kept
+    }
+
+    /// The phone's language and region (`de-DE`), never its calendar, hour-cycle or unit extensions, which the
+    /// server's locale check does not take. `en-US` when the phone has no language.
+    public static func localeTag(_ locale: Locale) -> String {
+        guard let language = locale.language.languageCode?.identifier, !language.isEmpty else { return "en-US" }
+        guard let region = locale.region?.identifier else { return language }
+        return "\(language)-\(region)"
     }
 }
 
