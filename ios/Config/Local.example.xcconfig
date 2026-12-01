@@ -1,0 +1,4 @@
+// Copy to Local.xcconfig (git-ignored) and fill in from your GoogleService-Info.plist.
+
+// REVERSED_CLIENT_ID from GoogleService-Info.plist. It starts with com.googleusercontent.apps.
+GOOGLE_REVERSED_CLIENT_ID = com.googleusercontent.apps.YOUR-CLIENT-ID

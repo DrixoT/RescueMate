@@ -1,0 +1,126 @@
+name: RescueMate
+options:
+  bundleIdPrefix: com.drixot.rescuemate
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+  generateEmptyDirectories: true
+packages:
+  RescueMateCore:
+    path: Core
+  Firebase:
+    url: https://github.com/firebase/firebase-ios-sdk
+    exactVersion: 13.2.0
+  GoogleSignIn:
+    url: https://github.com/google/GoogleSignIn-iOS
+    exactVersion: 10.1.0
+  ElevenLabs:
+    url: https://github.com/elevenlabs/elevenlabs-swift-sdk
+    exactVersion: 4.0.0
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+    SWIFT_APPROACHABLE_CONCURRENCY: YES
+    DEVELOPMENT_TEAM: S2M8LM7YAW
+    MARKETING_VERSION: 1.0.0
+    CURRENT_PROJECT_VERSION: 1
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+targets:
+  RescueMate:
+    type: application
+    platform: iOS
+    sources:
+      - path: RescueMate
+        excludes:
+          - "**/*.md"
+          - "Resources/Fonts/*.txt"
+    configFiles:
+      Debug: Config/App.xcconfig
+      Release: Config/App.xcconfig
+    info:
+      path: RescueMate/Resources/Info.plist
+      properties:
+        CFBundleDisplayName: RescueMate
+        UILaunchScreen:
+          UIColorName: ""
+        UIUserInterfaceStyle: Dark
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UIAppFonts:
+          - Orbitron.ttf
+        ITSAppUsesNonExemptEncryption: false
+        # The app delegate hands the APNs token to Messaging itself.
+        FirebaseAppDelegateProxyEnabled: false
+        CFBundleURLTypes:
+          - CFBundleURLName: google-sign-in
+            CFBundleURLSchemes:
+              - $(GOOGLE_REVERSED_CLIENT_ID)
+        UIBackgroundModes:
+          - location
+          - bluetooth-central
+          - audio
+          - remote-notification
+        NSLocationWhenInUseUsageDescription: Your location is sent to the people in your circle only when you need help, so they can find you.
+        NSLocationAlwaysAndWhenInUseUsageDescription: During an emergency, RescueMate keeps sending your location to your circle while it is in the background, so they can find you.
+        NSMotionUsageDescription: RescueMate uses motion to notice a hard fall, so it can check on you and alert your circle if you don't answer.
+        NSMicrophoneUsageDescription: The assistant listens when you talk to it, so you can ask for help hands-free.
+        NSSpeechRecognitionUsageDescription: Your words are turned into text on this iPhone so the assistant can understand you.
+        NSBluetoothAlwaysUsageDescription: RescueMate connects to your heart-rate sensor to watch for an unusual heart rate.
+        NSCameraUsageDescription: RescueMate uses the camera only to scan a RescueMate code, so you can add that person to your circle.
+        NSContactsUsageDescription: Choose people from your contacts to add to your circle. Only the people you pick are saved.
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.drixot.rescuemate.ios
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+    dependencies:
+      - package: RescueMateCore
+      - package: Firebase
+        product: FirebaseAuth
+      - package: Firebase
+        product: FirebaseFirestore
+      - package: Firebase
+        product: FirebaseFunctions
+      - package: Firebase
+        product: FirebaseMessaging
+      - package: Firebase
+        product: FirebaseAppCheck
+      - package: GoogleSignIn
+        product: GoogleSignIn
+      - package: ElevenLabs
+        product: ElevenLabs
+    entitlements:
+      path: RescueMate/App/RescueMate.entitlements
+      properties:
+        com.apple.developer.applesignin:
+          - Default
+        aps-environment: development
+        com.apple.developer.usernotifications.time-sensitive: true
+        # Firebase App Check accepts only production App Attest; a development-signed build would use the sandbox.
+        com.apple.developer.devicecheck.appattest-environment: production
+  RescueMateTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - RescueMateTests
+    dependencies:
+      - target: RescueMate
+    info:
+      path: RescueMateTests/Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.drixot.rescuemate.ios.tests
+schemes:
+  RescueMate:
+    build:
+      targets:
+        RescueMate: all
+        RescueMateTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - RescueMateTests

@@ -1,0 +1,77 @@
+rules_version = '2';
+
+// Clients read and write only their own profile data. Emergencies, attempts,
+// rate limits (limits/), deletion barriers (deletedUsers/) and reply routes
+// are written only by Cloud Functions (the Admin SDK bypasses these rules).
+// Anything not matched here is denied.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isOwner(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
+    match /users/{uid} {
+      allow read, write: if isOwner(uid);
+
+      // Paths the Android app already uses.
+      match /contacts/{contactId} {
+        allow read, write: if isOwner(uid);
+      }
+      match /medical_info/{docId} {
+        allow read, write: if isOwner(uid) && docId == 'default';
+      }
+      match /logs/{logId} {
+        allow read, write: if isOwner(uid);
+      }
+
+      // Registered only through registerDevice, which moves a token between
+      // accounts; the owner may read or remove their own devices.
+      match /devices/{deviceId} {
+        allow read, delete: if isOwner(uid);
+      }
+
+      // Created by the app at sign-out, before it deletes its device, so a
+      // registration for that sign-in landing later is refused. Create only:
+      // nobody reads, changes or removes one (TTL does, on expiresAt).
+      match /signedOutSessions/{session} {
+        allow create: if isOwner(uid) && session.matches('^[A-Za-z0-9_-]{16,64}$') &&
+          request.resource.data.keys().hasOnly(['at', 'expiresAt']) &&
+          request.resource.data.at == request.time &&
+          request.resource.data.expiresAt is timestamp;
+      }
+
+      match /emergencies/{emergencyId} {
+        allow read: if isOwner(uid);
+        // A linked contact may fetch this one document by path once it is
+        // alerting (or has ended), and nothing else of the owner's.
+        allow get: if request.auth != null &&
+          request.auth.uid in resource.data.linkedUids &&
+          resource.data.status in ['alerting', 'resolved', 'failed'];
+
+        match /attempts/{attemptId} {
+          allow read: if isOwner(uid);
+        }
+        match /private/{docId} {
+          allow read: if isOwner(uid);
+        }
+        // What the owner chose to share with the people alerted (medical
+        // details). A linked contact may fetch it by path only while the
+        // owner still needs help: alerting, or failed (nobody was reached by
+        // call or text, so the person with the app is the help). Once the
+        // owner is safe the read is refused again, and once the emergency is
+        // past its retention deadline (set when its alert started) even if
+        // nobody ever marked it safe.
+        match /shared/{docId} {
+          allow read: if isOwner(uid);
+          allow get: if request.auth != null && needsHelpFrom(request.auth.uid);
+        }
+
+        function needsHelpFrom(viewer) {
+          let emergency = get(/databases/$(database)/documents/users/$(uid)/emergencies/$(emergencyId)).data;
+          return emergency.status in ['alerting', 'failed'] && viewer in emergency.linkedUids &&
+            emergency.get('expiresAt', null) != null && request.time < emergency.expiresAt;
+        }
+      }
+    }
+  }
+}

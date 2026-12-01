@@ -1,0 +1,168 @@
+import SwiftUI
+
+/// Semantic visual tones for `StatusPill`. Always paired with an SF Symbol and text label.
+enum StatusTone: Sendable {
+    case signal
+    case amber
+    case pink
+    case neutral
+
+    var foreground: Color {
+        switch self {
+        case .signal: Color.rm.signal
+        case .amber: Color.rm.amber
+        case .pink: Color.rm.pink
+        case .neutral: Color.rm.textSecondary
+        }
+    }
+
+    var softBackground: Color {
+        switch self {
+        case .signal: Color.rm.signalSoft
+        case .amber: Color.rm.amberSoft
+        case .pink: Color.rm.pinkSoft
+        case .neutral: Color.rm.neutralSoft
+        }
+    }
+
+    var defaultSymbol: String {
+        switch self {
+        case .signal: "checkmark.shield.fill"
+        case .amber: "exclamationmark.triangle.fill"
+        case .pink: "exclamationmark.circle.fill"
+        case .neutral: "pause.circle.fill"
+        }
+    }
+}
+
+/// Compact status pill: a dot (live) or an SF Symbol (still) + a monospaced telemetry word (DESIGN.md §2, §6).
+/// A glass capsule whose edge carries the tone; the neutral tone keeps the plain lit edge.
+struct StatusPill: View {
+    let label: String
+    let tone: StatusTone
+    let systemImage: String
+    let isLive: Bool
+
+    init(
+        _ label: String,
+        tone: StatusTone,
+        systemImage: String? = nil,
+        isLive: Bool = false
+    ) {
+        self.label = label
+        self.tone = tone
+        self.systemImage = systemImage ?? tone.defaultSymbol
+        self.isLive = isLive
+    }
+
+    // Convenience presets matching DESIGN.md §6 and §7.
+    static var protected: StatusPill {
+        StatusPill("Protected", tone: .signal, systemImage: "checkmark.shield.fill", isLive: true)
+    }
+
+    /// Protection is on but something it depends on is missing (location, notifications, a contact).
+    static var needsAttention: StatusPill {
+        StatusPill("Needs attention", tone: .amber, systemImage: "exclamationmark.triangle.fill", isLive: false)
+    }
+
+    static var paused: StatusPill {
+        StatusPill("Paused", tone: .neutral, systemImage: "pause.circle.fill", isLive: false)
+    }
+
+    static var offline: StatusPill {
+        StatusPill("Offline", tone: .amber, systemImage: "wifi.slash", isLive: false)
+    }
+
+    static var online: StatusPill {
+        StatusPill("Online", tone: .neutral, systemImage: "dot.radiowaves.left.and.right", isLive: true)
+    }
+
+    static var onDevice: StatusPill {
+        StatusPill("On device", tone: .neutral, systemImage: "iphone", isLive: true)
+    }
+
+    static var alerting: StatusPill {
+        StatusPill("Alerting", tone: .pink, systemImage: "bell.and.waves.left.and.right.fill", isLive: true)
+    }
+
+    var body: some View {
+        HStack(spacing: Spacing.s) {
+            // One mark, not two: a breathing dot for a live state, a symbol for a still one.
+            if isLive {
+                LiveDot(color: tone.foreground)
+            } else {
+                Image(systemName: systemImage)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(tone.foreground)
+                    .accessibilityHidden(true)
+            }
+            Text(label)
+                .textStyle(.telemetry)
+                .foregroundStyle(tone == .neutral ? Color.rm.textSecondary : Color.rm.textPrimary)
+                .lineLimit(2)
+                .minimumScaleFactor(0.85)
+        }
+        .padding(.horizontal, Spacing.m)
+        .padding(.vertical, Spacing.s)
+        .glassCapsule(edgeTint: tone == .neutral ? nil : tone.foreground)
+        // A badge beside a title cannot keep growing: past AX1 a single word breaks mid-word. The system's
+        // large content viewer shows it at full size on a long press instead.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        .accessibilityShowsLargeContentViewer {
+            Label(label, systemImage: systemImage)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Status: \(label)")
+    }
+}
+
+/// The breathing dot of a live state (a status pill, a contact being called). A ring leaves the dot once a
+/// second; under Reduce Motion the dot is still.
+struct LiveDot: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let color: Color
+
+    @State private var isPulsing = false
+
+    var body: some View {
+        ZStack {
+            if !reduceMotion {
+                Circle()
+                    .stroke(color, lineWidth: Stroke.hairline)
+                    .scaleEffect(isPulsing ? Metrics.statusDotPulseScale : 1.0)
+                    .opacity(isPulsing ? 0.0 : 0.75)
+            }
+            Circle()
+                .fill(color)
+        }
+        .frame(width: Metrics.statusDotSize, height: Metrics.statusDotSize)
+        .accessibilityHidden(true)
+        .onAppear { startPulse() }
+        .onChange(of: reduceMotion) { _, _ in startPulse() }
+    }
+
+    private func startPulse() {
+        isPulsing = false
+        guard !reduceMotion else { return }
+        withAnimation(.easeOut(duration: Motion.statusPulseDuration).repeatForever(autoreverses: false)) {
+            isPulsing = true
+        }
+    }
+}
+
+#Preview("StatusPill") {
+    VStack(spacing: Spacing.m) {
+        StatusPill.protected
+        StatusPill.needsAttention
+        StatusPill.paused
+        StatusPill.offline
+        StatusPill.online
+        StatusPill.onDevice
+        StatusPill.alerting
+    }
+    .padding(Spacing.xl)
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .background(Color.rm.void)
+    .preferredColorScheme(.dark)
+}
